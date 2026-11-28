@@ -155,6 +155,42 @@ class FourPhasePromptPolicyTests(unittest.TestCase):
         self.assertIn("direct/adjacent compatibility and distribution matrix", recheck)
         self.assertIn("finite tasks", recheck)
 
+    def test_research_requires_visible_report_and_stage_specific_evidence(self):
+        for filename in RESEARCH:
+            with self.subTest(filename=filename):
+                prompt = read(filename)
+                for requirement in (
+                    "Mandatory research execution and visible report",
+                    "outside any code block",
+                    "A project-text-only response fails",
+                    "15–25 directly inspected relevant pages",
+                    "Stage 2 (release):",
+                    "Stage 3 (marketing):",
+                    "8–15 directly inspected relevant pages",
+                    "actual counts per stage",
+                    "PASS / FAIL / UNKNOWN / TESTABLE",
+                    "actual observed evidence, not time elapsed",
+                    "After the mandatory readable report outside the code block",
+                    "Do not declare a GO or verified import on incomplete research",
+                ):
+                    self.assertIn(requirement, prompt)
+                self.assertLess(prompt.index("Mandatory research execution"),
+                                prompt.index("## Output contract"))
+        for filename in RESEARCH[:2]:
+            prompt = read(filename)
+            self.assertIn("Phase 1a user-facing research and verification report", prompt)
+            self.assertIn("Phase 1a is an internally checked draft, NOT Phase 1b approval", prompt)
+        prompt = read(RECHECKS[0])
+        for requirement in (
+            "Phase 1b user-facing independent verification report",
+            "earlier sources count only if actually reopened",
+            "NEW, RECHECKED and UNVERIFIED",
+            "Changes and re-verification",
+            "state exactly whether the verified marker is present",
+            "the stage-specific evidence ledgers and independent report substantiate the checks",
+        ):
+            self.assertIn(requirement, prompt)
+
     def test_each_goal_has_only_its_own_sequential_evidence_handoff(self):
         for phase, (filename, next_phase) in EXECUTION.items():
             with self.subTest(phase=phase):

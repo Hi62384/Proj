@@ -4,6 +4,8 @@ Use Portfolio Manager's **New project** on the selected niche to create a valid 
 
 Current records live at `business_portfolio/niches/<niche>/<stable-id>-<slug>/project.md` with all project-owned artifacts in `work/`. The project appears directly under its niche in the Manager. There is no intermediary `projects/` folder.
 
+The example below illustrates the product model. For content, service, investment or reward, the Manager generates an adaptive empty record; use the model-specific research headings and completion requirements in [the universal workflow](../docs/PORTFOLIO_MANAGER_WORKFLOW.md#universal-income-opportunity-workflow). Do not force product, public release or marketing evidence into an investment or reward record. The same full-record JSON, protected fields and verification requirements apply.
+
 The following complete record illustrates the format; it is not an already researched product and must not be imported unchanged. Keep every actual record's protected existing field, financial evidence, permissions and work history when adapting it. Empty `source_ids` is valid with `workflow_version: 3`; put new dated research URLs in the body without inventing source-register IDs.
 
 ````markdown

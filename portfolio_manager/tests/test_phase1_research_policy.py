@@ -227,6 +227,23 @@ class FourPhasePromptPolicyTests(unittest.TestCase):
                 self.assertIn("preserve the current phase", prompt)
                 self.assertIn("Never save passwords", prompt)
 
+    def test_all_prompts_keep_model_specific_gates_and_investment_permissions(self):
+        for filename in RESEARCH:
+            text = read(filename)
+            for concept in ("Universal income-opportunity scope", "INCOME_MODEL",
+                            "**investment**", "**content**", "**service**", "**reward**",
+                            "complete free/native/open-source/AI", "cheapest capable comparable paid alternative",
+                            "unrealized changes", "No transactions, trades, funding",
+                            "### Stage 1 — Opportunity research", "### Stage 2 — Implementation research",
+                            "### Stage 3 — Optimization research", 'record_type "income_opportunity"'):
+                self.assertIn(concept, text, (filename, concept))
+        for phase, (filename, _) in EXECUTION.items():
+            text = read(filename)
+            self.assertIn("Universal execution routing", text)
+            self.assertIn("No automatic", text) if phase == 4 else self.assertIn("no automatic trades", text)
+            self.assertIn("Investment:", text)
+        self.assertIn("--outcome-evidence", read(EXECUTION[4][0]))
+
     def test_old_filename_redirects_cannot_execute_obsolete_goals(self):
         redirects = (
             "BUSINESS_OPPORTUNITY_RESEARCH_MEGAPROMPT.md",

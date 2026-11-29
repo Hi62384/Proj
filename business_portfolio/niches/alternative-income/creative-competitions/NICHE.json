@@ -1,0 +1,9 @@
+{
+  "id": "N-income-creative-competitions",
+  "title": "Creative Competitions",
+  "parent": "N-income-alternative-income",
+  "path": "alternative-income/creative-competitions",
+  "priority": 200,
+  "working": true,
+  "description": "Original eligible entries; verify rights, terms and prize evidence."
+}

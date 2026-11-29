@@ -4,6 +4,6 @@
   "parent": null,
   "path": "investing",
   "priority": 5,
-  "working": false,
+  "working": true,
   "description": "Primary business category."
 }

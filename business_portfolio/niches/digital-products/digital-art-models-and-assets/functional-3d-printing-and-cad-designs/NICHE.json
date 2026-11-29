@@ -1,0 +1,9 @@
+{
+  "id": "N-income-functional-3d-printing-and-cad-designs",
+  "title": "Functional 3D Printing & CAD Designs",
+  "parent": "N-required-digital-art-models-and-assets",
+  "path": "digital-products/digital-art-models-and-assets/functional-3d-printing-and-cad-designs",
+  "priority": 200,
+  "working": true,
+  "description": "Functional designs with feasible physical verification; no unsafe claims."
+}

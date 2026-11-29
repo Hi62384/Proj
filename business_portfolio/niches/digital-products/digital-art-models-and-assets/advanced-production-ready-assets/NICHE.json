@@ -1,0 +1,9 @@
+{
+  "id": "N-income-advanced-production-ready-assets",
+  "title": "Advanced Production-Ready Assets",
+  "parent": "N-required-digital-art-models-and-assets",
+  "path": "digital-products/digital-art-models-and-assets/advanced-production-ready-assets",
+  "priority": 200,
+  "working": true,
+  "description": "Tested, integrated, optimized assets with meaningful production value."
+}

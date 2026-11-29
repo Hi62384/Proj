@@ -1,0 +1,9 @@
+{
+  "id": "N-income-software-bug-bounties",
+  "title": "Software Bug Bounties",
+  "parent": "N-income-alternative-income",
+  "path": "alternative-income/software-bug-bounties",
+  "priority": 200,
+  "working": true,
+  "description": "Only explicitly authorized programs and in-scope testing; never access third-party systems without permission."
+}

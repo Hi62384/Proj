@@ -1,0 +1,9 @@
+{
+  "id": "N-income-desktop-and-offline-applications",
+  "title": "Desktop & Offline Applications",
+  "parent": "N-required-software-apps-and-extensions",
+  "path": "digital-products/software-apps-and-extensions/desktop-and-offline-applications",
+  "priority": 200,
+  "working": true,
+  "description": "Defensible, tested offline software."
+}

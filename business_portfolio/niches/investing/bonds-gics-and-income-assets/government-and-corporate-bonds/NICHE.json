@@ -1,0 +1,9 @@
+{
+  "id": "N-income-government-and-corporate-bonds",
+  "title": "Government & Corporate Bonds",
+  "parent": "N-required-bonds-gics-and-income-assets",
+  "path": "investing/bonds-gics-and-income-assets/government-and-corporate-bonds",
+  "priority": 200,
+  "working": true,
+  "description": "Compare credit, duration, liquidity and net return."
+}

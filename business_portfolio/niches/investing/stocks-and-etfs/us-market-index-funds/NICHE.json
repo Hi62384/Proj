@@ -1,0 +1,9 @@
+{
+  "id": "N-income-us-market-index-funds",
+  "title": "US Market Index Funds",
+  "parent": "N-required-stocks-and-etfs",
+  "path": "investing/stocks-and-etfs/us-market-index-funds",
+  "priority": 200,
+  "working": true,
+  "description": "Compare diversified US index exposure against global alternatives; research only."
+}

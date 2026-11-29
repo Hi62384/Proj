@@ -1,0 +1,9 @@
+{
+  "id": "N-income-small-standalone-games",
+  "title": "Small Standalone Games",
+  "parent": "N-required-games-and-interactive-products",
+  "path": "digital-products/games-and-interactive-products/small-standalone-games",
+  "priority": 200,
+  "working": true,
+  "description": "Original, bounded, replayable games."
+}

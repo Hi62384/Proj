@@ -1,0 +1,9 @@
+{
+  "id": "N-income-reit-investing",
+  "title": "REIT Investing",
+  "parent": "N-required-real-estate-and-reits",
+  "path": "investing/real-estate-and-reits/reit-investing",
+  "priority": 200,
+  "working": true,
+  "description": "Diversified listed real estate exposure; assess leverage and distribution risk."
+}

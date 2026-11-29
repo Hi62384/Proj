@@ -1,0 +1,9 @@
+{
+  "id": "N-income-original-serialized-fiction-and-web-comics",
+  "title": "Original Serialized Fiction & Web Comics",
+  "parent": "N-required-original-images-video-and-entertainment",
+  "path": "digital-content/original-images-video-and-entertainment/original-serialized-fiction-and-web-comics",
+  "priority": 200,
+  "working": true,
+  "description": "Original serialized creative works."
+}

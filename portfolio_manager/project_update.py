@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from business_portfolio.tools import build_browser
+from business_portfolio.tools.income_models import income_model, research_patterns, PRODUCT
 from .project_lifecycle import _single_writer, project_phase, record_path
 from business_portfolio.tools.project_workflow import VERSION, PHASE_1, PHASE_2, RESEARCH_KEYS, upgrade_record
 from .project_management import (_atomic_bytes, _backup_record, _record_text,
@@ -107,17 +108,11 @@ def replace_project_text(repo, selection, text: str, *, expected_sha256: str | N
                     updated.get('research_verdict') != 'GO' or updated.get('draft') is not False or
                     updated.get('record_type') in (None, 'empty_project') or
                     updated['title'].casefold() == 'empty project'):
-                raise ValueError('Phase 1b must approve product, release and marketing research with a GO verdict before advancing.')
-            required = (r'^##[ \t]+Phase 1[ \t]*[-—:][ \t]*Research\b',
-                        r'^###[ \t]+Stage 1[ \t]*[-—:][ \t]*Product research\b',
-                        r'^###[ \t]+Stage 2[ \t]*[-—:][ \t]*Release research\b',
-                        r'^###[ \t]+Stage 3[ \t]*[-—:][ \t]*Marketing research\b',
-                        r'^##[ \t]+Phase 1b verification\b',
-                        r'^##[ \t]+Phase 2[ \t]*[-—:][ \t]*Build\b',
-                        r'^##[ \t]+Phase 3[ \t]*[-—:][ \t]*Release\b',
-                        r'^##[ \t]+Phase 4[ \t]*[-—:][ \t]*Marketing\b',
-                        r'^##[ \t]+Important data and URLs\b',
-                        r'^##[ \t]+Decisions and work log\b')
+                raise ValueError('Phase 1b must approve all three applicable research stages with a GO verdict before advancing.')
+            model = income_model(old)
+            if model != PRODUCT and updated.get('record_type') != 'income_opportunity':
+                raise ValueError('Verified non-product research must use record_type income_opportunity.')
+            required = research_patterns(old)
             headings = list(re.finditer(r'^#{1,6}[ \t]+[^\n]+', body, re.M))
             for pattern in required:
                 heading = next((h for h in headings if re.match(pattern, h.group(), re.I)), None)
@@ -135,7 +130,9 @@ def replace_project_text(repo, selection, text: str, *, expected_sha256: str | N
         if marker == VERIFIED_VALUE:
             phase = PHASE_2
             updated['project_phase'] = phase
-            updated['next_action'] = 'Copy the Phase 2 build prompt; implement and test the verified research plan.'
+            updated['next_action'] = ('Copy the Phase 2 build prompt; implement and test the verified research plan.'
+                                      if income_model(old) == PRODUCT else
+                                      'Copy the Phase 2 preparation prompt; prepare and verify the approved opportunity plan.')
             history = updated.setdefault('phase_history', [])
             if not isinstance(history, list):
                 raise ValueError('Project phase_history must be a list.')

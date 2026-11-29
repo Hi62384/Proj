@@ -10,7 +10,7 @@ PHASE_3 = "working_phase_3"
 PHASE_4 = "working_phase_4"
 COMPLETE = "complete"
 PHASES = (PHASE_1, PHASE_2, PHASE_3, PHASE_4, COMPLETE)
-RESEARCH_KEYS = ("phase_1", "phase_2", "phase_3")  # product, release, marketing checks
+RESEARCH_KEYS = ("phase_1", "phase_2", "phase_3")  # model-specific sequential research checks
 LEGACY_V2 = {PHASE_1: PHASE_1, PHASE_2: PHASE_1, PHASE_3: PHASE_1,
              PHASE_4: PHASE_2, "working_phase_5": PHASE_3,
              "working_phase_6": PHASE_4, COMPLETE: COMPLETE}

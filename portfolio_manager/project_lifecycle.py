@@ -9,13 +9,15 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import tempfile
 from urllib.parse import urlsplit
 
-from business_portfolio.tools.build_browser import parse_project, project_record_path
+from business_portfolio.tools.build_browser import parse_project, project_record_path, linked_input
+from business_portfolio.tools.income_models import income_model, PRODUCT, CONTENT
 from .workspace import context_path
 
 from business_portfolio.tools.project_workflow import (
@@ -111,10 +113,40 @@ def read_completions(repo: Path) -> list[dict]:
     return results
 
 
+def _outcome_evidence(repo: Path, record: Path, value: str) -> dict:
+    """Verify a sanitized local evidence reference, not the external claim.
+
+    Keep only a safe relative path and hash in the durable receipt. No raw
+    statements, private account links, or personal data belong in this file.
+    """
+    if not isinstance(value, str) or "\\" in value or not value.strip():
+        raise ValueError("Non-product completion requires a sanitized work/ outcome evidence file.")
+    rel = PurePosixPath(value)
+    if rel.is_absolute() or len(rel.parts) < 2 or rel.parts[0] != "work" or ".." in rel.parts:
+        raise ValueError("Outcome evidence must be a project-owned relative work/ file.")
+    target = record.parent
+    for part in rel.parts:
+        target = target / part
+        if not target.exists() or linked_input(target):
+            raise ValueError("Outcome evidence is missing or linked.")
+    if (not target.is_file() or target.suffix.lower() not in {".md", ".txt"} or
+            target.stat().st_size > 1_000_000 or not target.resolve().is_relative_to(record.parent.resolve() / "work")):
+        raise ValueError("Outcome evidence must be a regular sanitized Markdown/text file under work/.")
+    raw = target.read_bytes()
+    try:
+        if not raw.decode("utf-8").strip():
+            raise ValueError("Outcome evidence cannot be empty.")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Outcome evidence must be UTF-8 text.") from exc
+    return {"path": target.relative_to(repo).as_posix(),
+            "sha256": hashlib.sha256(raw).hexdigest()}
+
+
 def set_phase(repo: Path, selection: str | Path, phase: str, *,
               description: str | None = None, sale_urls=(),
               marketing_urls=(), other_urls=(), actor: str = "user",
-              evidence: str | None = None, title: str | None = None) -> dict:
+              evidence: str | None = None, title: str | None = None,
+              outcome_evidence: str | None = None) -> dict:
     """Apply one handoff; execution transitions belong to the Codex work prompt.
 
     ``actor`` identifies the caller for the audit trail, not an authorization
@@ -132,6 +164,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
         meta, body = parse_project(raw, str(path))
         meta, body = upgrade_record(meta, body)
         old = project_phase(meta)
+        model = income_model(meta)
         old_number, new_number = PHASES.index(old), PHASES.index(phase)
         if new_number > old_number + 1:
             raise ValueError(f"Invalid phase transition from {old} to {phase}.")
@@ -160,7 +193,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
         if advancing and old == PHASE_2 and (
                 not str(meta.get("title", "")).strip() or
                 str(meta.get("title", "")).strip().lower() == "empty project"):
-            raise ValueError("Phase 2 must assign an appropriate product name before release.")
+            raise ValueError("Phase 2 must assign an appropriate product name before release." if model == PRODUCT else
+                             "Phase 2 must assign an appropriate opportunity name before execution.")
         completion = repo / "business_portfolio" / "completed_projects" / (meta["id"] + ".json")
         if old == COMPLETE and phase != COMPLETE:
             # A demoted project must no longer appear in Completed Projects.
@@ -174,18 +208,26 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 raise ValueError("Completion receipt does not match the selected project.")
         if phase == COMPLETE:
             if old not in {PHASE_4, COMPLETE}:
-                raise ValueError("Completion requires verified Phase 4 marketing.")
+                raise ValueError("Completion requires verified Phase 4 initial review.")
             if actor != "codex":
-                raise ValueError("Codex marks Complete after verifying release and marketing evidence.")
+                raise ValueError("Codex marks Complete after verifying applicable execution and review evidence.")
             if not isinstance(description, str) or not description.strip():
                 raise ValueError("Completion requires a short, factual project description.")
             sale = _urls(sale_urls)
             marketing = _urls(marketing_urls)
             other = _urls(other_urls)
-            if not sale and not other:
-                raise ValueError("Completion requires at least one verified sale, download or delivery link.")
-            if not marketing:
-                raise ValueError("Completion requires at least one verified marketing link.")
+            proof = None
+            if model == PRODUCT:
+                if not sale and not other:
+                    raise ValueError("Completion requires at least one verified sale, download or delivery link.")
+                if not marketing:
+                    raise ValueError("Completion requires at least one verified marketing link.")
+            else:
+                if not isinstance(evidence, str) or not evidence.strip():
+                    raise ValueError("Non-product completion requires factual execution and initial review evidence.")
+                proof = _outcome_evidence(repo, path, outcome_evidence)
+                if model == CONTENT and not sale and not other:
+                    raise ValueError("Content completion requires a verified public content/access link.")
             if completion.exists():
                 raise ValueError("Completed project already has a snapshot; edit its JSON on disk if necessary.")
             receipt = {
@@ -199,7 +241,11 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 "marketing_links": marketing,
                 "other_links": other,
                 "source_project": path.relative_to(repo).as_posix(),
+                "income_model": model,
             }
+            if proof is not None:
+                receipt["outcome_evidence"] = proof
+                receipt["completion_scope"] = "Verified initial execution and review only; future returns are not verified."
         else:
             receipt = None
         meta["project_phase"] = phase
@@ -253,6 +299,7 @@ def main(argv=None):
     parser.add_argument("--sale-url", action="append", default=[], help="Public store or purchase URL")
     parser.add_argument("--marketing-url", action="append", default=[], help="Public promotion URL")
     parser.add_argument("--other-url", action="append", default=[], help="Other relevant public URL")
+    parser.add_argument("--outcome-evidence", help="Sanitized non-product execution/review report, relative to project work/")
     args = parser.parse_args(argv)
     try:
         if args.command == "list-completed":
@@ -265,7 +312,8 @@ def main(argv=None):
             result = set_phase(args.repo, args.project, args.phase,
                                description=args.description, sale_urls=args.sale_url,
                                marketing_urls=args.marketing_url, other_urls=args.other_url,
-                               actor=args.actor, evidence=args.evidence, title=args.title)
+                               actor=args.actor, evidence=args.evidence, title=args.title,
+                               outcome_evidence=args.outcome_evidence)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, ValueError) as error:

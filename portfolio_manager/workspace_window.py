@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBo
                                QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .workspace import context_path
+from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
 
 
 ROLE = int(Qt.ItemDataRole.UserRole)
@@ -40,6 +41,7 @@ def configure_project_day_limit(prompt, days):
     replacements = (
         ('2 days to 3 weeks (2–21 calendar days total)', f'up to {days} calendar days total'),
         ('2 days to 3 weeks total', f'up to {days} calendar days total'),
+        ('2–21 calendar days total', f'up to {days} calendar days total'),
         ('2–21-day', f'{days}-day'),
         ('2–21 days', f'up to {days} days'),
         ('another three weeks for each phase', 'a new full window for each phase'),
@@ -551,7 +553,7 @@ class WorkspaceWindow(QMainWindow):
                 label = meta.get('id', record.stem.upper()) + ' · ' + meta.get('title', record.stem)
                 stage = project_phase(meta)
                 icon = self._phase_icons[stage]
-                tooltip = PHASE_LABELS[stage]
+                tooltip = display_phase(meta, stage)
             except (OSError, ValueError, KeyError, TypeError):
                 label = PurePosixPath(name).stem.replace('-', ' ').title()
         if not directory and self._tree_mode == 'completed' and '/completed_projects/' in name:
@@ -1067,7 +1069,7 @@ class WorkspaceWindow(QMainWindow):
                         stage = project_phase(meta)
                         item.setIcon(0, self._phase_icons[stage])
                         item.setText(0, meta.get('id', path.stem.upper()) + ' · ' + meta.get('title', path.stem))
-                        item.setToolTip(0, PHASE_LABELS[stage])
+                        item.setToolTip(0, display_phase(meta, stage))
                     except (OSError, ValueError, KeyError, TypeError):
                         pass
         if self.workspace_state:
@@ -1188,6 +1190,16 @@ class WorkspaceWindow(QMainWindow):
             'working_phase_3': ('Copy release prompt', (('Release the project · /goal', 'phase3'),)),
             'working_phase_4': ('Copy marketing prompt', (('Carry out the marketing plan · /goal', 'phase4'),)),
         }
+        if income_model(current[2]) != PRODUCT:
+            choices.update({
+                'working_phase_1': ('Copy research prompt', (
+                    ('Phase 1a · Research an income opportunity', 'research'),
+                    ('Phase 1a · Research my existing idea', 'idea'),
+                    ('Phase 1b · Verify all research', 'recheck'))),
+                'working_phase_2': ('Copy preparation prompt', (('Prepare and verify the opportunity · /goal', 'phase2'),)),
+                'working_phase_3': ('Copy execution prompt', (('Execute the approved plan · /goal', 'phase3'),)),
+                'working_phase_4': ('Copy optimization prompt', (('Carry out initial optimization and monitoring · /goal', 'phase4'),)),
+            })
         label, options = choices[phase]
         self.copy_prompt.setText(label)
         self.copy_prompt.setAccessibleName(label)
@@ -1199,7 +1211,7 @@ class WorkspaceWindow(QMainWindow):
         dialog.setWindowTitle('Research my idea')
         dialog.resize(560, 360)
         layout = QVBoxLayout(dialog)
-        label = QLabel('Describe your product idea:')
+        label = QLabel('Describe your income opportunity or product idea:')
         layout.addWidget(label)
         text = QPlainTextEdit()
         text.setAccessibleName('Product idea')
@@ -1243,6 +1255,7 @@ class WorkspaceWindow(QMainWindow):
                     raise ValueError('The execution prompt must start with /goal.')
                 prompt += ('\n\nSelected canonical project: ' + selection +
                            '\nStable project ID: ' + meta['id'] +
+                           '\nINCOME_MODEL: ' + income_model(meta) +
                            '\nPlanning budget ceiling (CAD): ' + budget +
                            '. Apply any lower existing budget or spending authorization; this planning ceiling does not authorize spending.' +
                            '\nTotal project day limit across all four phases: ' + days_text + ' calendar days.' +
@@ -1261,6 +1274,7 @@ class WorkspaceWindow(QMainWindow):
                 # The complete record is intentionally read from disk; previews may be shorter.
                 fence = '`' * (max([len(t) for t in re.findall(r'`+', raw)] + [4]) + 1)
                 prompt += ('\n\n## Selected project context\nBUSINESS_NICHE: ' + niche +
+                           '\nINCOME_MODEL: ' + income_model(meta) +
                            '\nBUDGET_CEILING_CAD: ' + budget +
                            '\nTOTAL_PROJECT_WINDOW: Up to ' + days_text + ' calendar days across all four phases.\n'
                            'Use this current owner-selected limit for delivery_window_days even if the record below contains an older limit; preserve historical facts.\n'
@@ -1437,7 +1451,7 @@ class WorkspaceWindow(QMainWindow):
             dialog.deleteLater()
         if result == QDialog.DialogCode.Accepted and saved:
             self._refresh_after_edit(selection)
-            self.notice.setText('Verified research saved. Phase 2 · Build & test is ready.'
+            self.notice.setText('Verified research saved. Phase 2 is ready.'
                                 if saved[-1]['advanced'] else
                                 'Research draft saved in Phase 1. Run Phase 1b verification before advancing.')
             self.notice.show()
@@ -1499,12 +1513,18 @@ class WorkspaceWindow(QMainWindow):
                         continue
                     safe = [str(link) for link in links if isinstance(link, str)
                             and link.startswith(('https://', 'http://'))]
+                    if not safe and record.get('income_model', PRODUCT) != PRODUCT:
+                        continue  # No invented sale or marketing link for private income.
                     rows.append(f'<h3>{heading}</h3>')
                     if safe:
                         rows.extend(f'<p><a href="{html.escape(link, quote=True)}">{html.escape(link)}</a></p>'
                                     for link in safe)
                     else:
                         rows.append('<p>Not recorded.</p>')
+                if record.get('outcome_evidence'):
+                    proof = record['outcome_evidence']
+                    rows.append('<h3>Initial scope verification</h3><p>' + html.escape(str(record.get('completion_scope', ''))) + '</p>')
+                    rows.append('<p>Sanitized evidence reference: ' + html.escape(str(proof.get('path', ''))) + '</p>')
                 rows.append('<p><small>Saved completion record · remains after the work folder is deleted</small></p>')
                 self.completed_detail.setHtml(''.join(rows))
                 self.completed_detail.show()
@@ -1555,7 +1575,7 @@ class WorkspaceWindow(QMainWindow):
         purpose = re.search(r'^\*\*Purpose:\*\*\s*(.+)$', body, re.M)
         overview = [meta['title'], '', 'Preserved history' if archived else 'Current project',
                     'Niche: ' + meta['niche_path'].replace('-', ' '),
-                    'Phase: ' + (meta.get('project_phase', 'Historical') if archived else PHASE_LABELS[project_phase(meta)]),
+                    'Phase: ' + (meta.get('project_phase', 'Historical') if archived else display_phase(meta, project_phase(meta))),
                     'Work status: ' + meta['work_state'].replace('_', ' '),
                     'Evidence: ' + meta['commercial_validation'].replace('_', ' '),
                     'Supported platforms: ' + (', '.join(meta.get('platforms_supported', [])) or 'None verified'),
@@ -1593,6 +1613,7 @@ class WorkspaceWindow(QMainWindow):
             phase_number = int(stage[-1]) if stage != 'complete' else 5
             for index in range(self.phase_selector.count()):
                 value = self.phase_selector.itemData(index)
+                self.phase_selector.setItemText(index, display_phase(meta, value))
                 number = int(value[-1]) if value != 'complete' else 5
                 self.phase_selector.model().item(index).setEnabled(
                     number <= 4 and (number <= phase_number or
@@ -1653,7 +1674,7 @@ class WorkspaceWindow(QMainWindow):
             override = not backwards and current in {'working_phase_2', 'working_phase_3'}
             if override and QMessageBox.question(
                     self, 'Manually advance unverified phase',
-                    f'Advance from {PHASE_LABELS[current]} to {PHASE_LABELS[target]} '
+                    f'Advance from {display_phase(metadata, current)} to {display_phase(metadata, target)} '
                     'without verified completion of the current phase?\n\n'
                     'This is a recovery override, NOT proof that build, release or marketing '
                     'was finished. Any unfinished tasks and blockers must be checked '
@@ -1664,14 +1685,14 @@ class WorkspaceWindow(QMainWindow):
                 return
             if backwards and QMessageBox.question(
                     self, 'Change project phase',
-                    f'Move this project from {PHASE_LABELS[current]} back to {PHASE_LABELS[target]}?'
+                    f'Move this project from {display_phase(metadata, current)} back to {display_phase(metadata, target)}?'
                     + (' This removes its verified Completed Projects receipt until Codex verifies completion again.' if current == 'complete' else '')
                     + ' The canonical record will be updated.') != QMessageBox.StandardButton.Yes:
                 self._preview(selection)
                 return
             set_phase(self.repo, selection, target, actor='user')
             self.notice.setText(('Manual override recorded as NOT VERIFIED. ' if override else '') +
-                                PHASE_LABELS[target] + ' is ready. Copy its prompt to continue.')
+                                display_phase(metadata, target) + ' is ready. Copy its prompt to continue.')
             self.notice.show()
             self._preview(selection)
             self._refresh_project_phase_rows()

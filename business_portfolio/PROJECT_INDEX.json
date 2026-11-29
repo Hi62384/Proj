@@ -14533,7 +14533,7 @@
       "parent": null,
       "path": "digital-content",
       "priority": 2,
-      "working": false,
+      "working": true,
       "description": "Primary business category."
     },
     {
@@ -14587,7 +14587,7 @@
       "parent": "N-category-digital-products",
       "path": "digital-products/digital-art-models-and-assets",
       "priority": 5,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14596,8 +14596,17 @@
       "parent": null,
       "path": "investing",
       "priority": 5,
-      "working": false,
+      "working": true,
       "description": "Primary business category."
+    },
+    {
+      "id": "N-income-alternative-income",
+      "title": "Alternative Income",
+      "parent": null,
+      "path": "alternative-income",
+      "priority": 6,
+      "working": true,
+      "description": "Legitimate non-business income opportunities. No spending or participation is authorized by Working."
     },
     {
       "id": "N-required-games-and-interactive-products",
@@ -14605,7 +14614,7 @@
       "parent": "N-category-digital-products",
       "path": "digital-products/games-and-interactive-products",
       "priority": 6,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14614,7 +14623,7 @@
       "parent": "N-category-digital-products",
       "path": "digital-products/data-products-and-apis",
       "priority": 7,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14623,7 +14632,7 @@
       "parent": "N-category-digital-content",
       "path": "digital-content/youtube-channels",
       "priority": 8,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14632,7 +14641,7 @@
       "parent": "N-category-digital-content",
       "path": "digital-content/tiktok-and-short-form-video",
       "priority": 9,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14641,7 +14650,7 @@
       "parent": "N-category-digital-content",
       "path": "digital-content/instagram-and-social-accounts",
       "priority": 10,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14650,7 +14659,7 @@
       "parent": "N-category-digital-content",
       "path": "digital-content/blogs-newsletters-and-websites",
       "priority": 11,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14659,7 +14668,7 @@
       "parent": "N-category-digital-content",
       "path": "digital-content/original-images-video-and-entertainment",
       "priority": 12,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14668,7 +14677,7 @@
       "parent": "N-category-services",
       "path": "services/ai-assisted-freelancing",
       "priority": 13,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14686,7 +14695,7 @@
       "parent": "N-category-services",
       "path": "services/business-automation-services",
       "priority": 15,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14695,7 +14704,7 @@
       "parent": "N-category-services",
       "path": "services/research-and-data-services",
       "priority": 16,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14704,7 +14713,7 @@
       "parent": "N-category-services",
       "path": "services/lead-generation-services",
       "priority": 17,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14749,7 +14758,7 @@
       "parent": "N-category-investing",
       "path": "investing/stocks-and-etfs",
       "priority": 22,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14758,7 +14767,7 @@
       "parent": "N-category-investing",
       "path": "investing/bonds-gics-and-income-assets",
       "priority": 23,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14767,7 +14776,7 @@
       "parent": "N-category-investing",
       "path": "investing/real-estate-and-reits",
       "priority": 24,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14785,7 +14794,7 @@
       "parent": "N-required-software-apps-and-extensions",
       "path": "digital-products/software-apps-and-extensions/advanced-online-products-and-software",
       "priority": 101,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14812,7 +14821,7 @@
       "parent": "N-required-data-products-and-apis",
       "path": "digital-products/data-products-and-apis/usage-based-apis",
       "priority": 104,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14821,7 +14830,7 @@
       "parent": "N-required-games-and-interactive-products",
       "path": "digital-products/games-and-interactive-products/online-games-and-virtual-economies",
       "priority": 105,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14830,7 +14839,7 @@
       "parent": "N-category-digital-content",
       "path": "digital-content/online-content-and-media",
       "priority": 106,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14839,7 +14848,7 @@
       "parent": "N-business-11",
       "path": "digital-content/online-content-and-media/affiliate-and-referral-businesses",
       "priority": 107,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14848,7 +14857,7 @@
       "parent": "N-required-blogs-newsletters-and-websites",
       "path": "digital-content/blogs-newsletters-and-websites/advertising-supported-utility-websites",
       "priority": 108,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
     },
     {
@@ -14857,8 +14866,341 @@
       "parent": "N-category-digital-products",
       "path": "digital-products/licensing-and-royalties",
       "priority": 109,
-      "working": false,
+      "working": true,
       "description": "No active projects. Research and validate this niche before adding a project."
+    },
+    {
+      "id": "N-income-asset-rental",
+      "title": "Asset Rental",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/asset-rental",
+      "priority": 200,
+      "working": false,
+      "description": "Defer capital-intensive rentals; research only when assets and operating risk are known."
+    },
+    {
+      "id": "N-income-creative-competitions",
+      "title": "Creative Competitions",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/creative-competitions",
+      "priority": 200,
+      "working": true,
+      "description": "Original eligible entries; verify rights, terms and prize evidence."
+    },
+    {
+      "id": "N-income-open-source-bounties",
+      "title": "Open-Source Bounties",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/open-source-bounties",
+      "priority": 200,
+      "working": true,
+      "description": "Verified issue bounties and legitimate sponsored contributions."
+    },
+    {
+      "id": "N-income-programming-competitions",
+      "title": "Programming Competitions",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/programming-competitions",
+      "priority": 200,
+      "working": true,
+      "description": "Verify eligibility, prize conditions, AI rules and realistic expected value."
+    },
+    {
+      "id": "N-income-referral-and-reward-programs",
+      "title": "Referral & Reward Programs",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/referral-and-reward-programs",
+      "priority": 200,
+      "working": true,
+      "description": "Legitimate non-affiliate rewards and rebates; no spam, fabricated referrals or circular transactions."
+    },
+    {
+      "id": "N-income-research-competitions",
+      "title": "Research Competitions",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/research-competitions",
+      "priority": 200,
+      "working": true,
+      "description": "Legitimate research challenges with attainable scope and eligibility."
+    },
+    {
+      "id": "N-income-software-bug-bounties",
+      "title": "Software Bug Bounties",
+      "parent": "N-income-alternative-income",
+      "path": "alternative-income/software-bug-bounties",
+      "priority": 200,
+      "working": true,
+      "description": "Only explicitly authorized programs and in-scope testing; never access third-party systems without permission."
+    },
+    {
+      "id": "N-income-advanced-interactive-websites",
+      "title": "Advanced Interactive Websites",
+      "parent": "N-required-blogs-newsletters-and-websites",
+      "path": "digital-content/blogs-newsletters-and-websites/advanced-interactive-websites",
+      "priority": 200,
+      "working": true,
+      "description": "Interactive experiences and complex tools; reject generic calculators and AI content farms."
+    },
+    {
+      "id": "N-income-original-animated-entertainment",
+      "title": "Original Animated Entertainment",
+      "parent": "N-required-original-images-video-and-entertainment",
+      "path": "digital-content/original-images-video-and-entertainment/original-animated-entertainment",
+      "priority": 200,
+      "working": true,
+      "description": "Distinctive original animation."
+    },
+    {
+      "id": "N-income-original-audio-entertainment-and-podcasts",
+      "title": "Original Audio Entertainment & Podcasts",
+      "parent": "N-required-original-images-video-and-entertainment",
+      "path": "digital-content/original-images-video-and-entertainment/original-audio-entertainment-and-podcasts",
+      "priority": 200,
+      "working": true,
+      "description": "Original audio with a credible audience and workload plan."
+    },
+    {
+      "id": "N-income-original-serialized-fiction-and-web-comics",
+      "title": "Original Serialized Fiction & Web Comics",
+      "parent": "N-required-original-images-video-and-entertainment",
+      "path": "digital-content/original-images-video-and-entertainment/original-serialized-fiction-and-web-comics",
+      "priority": 200,
+      "working": true,
+      "description": "Original serialized creative works."
+    },
+    {
+      "id": "N-income-virtual-creators-and-ai-influencers",
+      "title": "Virtual Creators & AI Influencers",
+      "parent": "N-category-digital-content",
+      "path": "digital-content/virtual-creators-and-ai-influencers",
+      "priority": 200,
+      "working": true,
+      "description": "Original, disclosed fictional creator brands."
+    },
+    {
+      "id": "N-income-ai-creator-subscription-businesses",
+      "title": "AI OFM & Creator Subscription Businesses",
+      "parent": "N-income-virtual-creators-and-ai-influencers",
+      "path": "digital-content/virtual-creators-and-ai-influencers/ai-creator-subscription-businesses",
+      "priority": 200,
+      "working": true,
+      "description": "Research only; assess platform eligibility, privacy and disclosure; identity verification and account creation require separate owner approval. No impersonation or nonconsensual material."
+    },
+    {
+      "id": "N-income-fictional-character-brands",
+      "title": "Fictional Character Brands",
+      "parent": "N-income-virtual-creators-and-ai-influencers",
+      "path": "digital-content/virtual-creators-and-ai-influencers/fictional-character-brands",
+      "priority": 200,
+      "working": true,
+      "description": "Original IP and character-led media or licensing."
+    },
+    {
+      "id": "N-income-virtual-entertainers-and-vtubers",
+      "title": "Virtual Entertainers & VTubers",
+      "parent": "N-income-virtual-creators-and-ai-influencers",
+      "path": "digital-content/virtual-creators-and-ai-influencers/virtual-entertainers-and-vtubers",
+      "priority": 200,
+      "working": true,
+      "description": "Original fictional entertainment."
+    },
+    {
+      "id": "N-income-virtual-social-media-influencers",
+      "title": "Virtual Social Media Influencers",
+      "parent": "N-income-virtual-creators-and-ai-influencers",
+      "path": "digital-content/virtual-creators-and-ai-influencers/virtual-social-media-influencers",
+      "priority": 200,
+      "working": true,
+      "description": "Disclosed fictional influencers with original audience value."
+    },
+    {
+      "id": "N-income-specialized-data-and-intelligence-products",
+      "title": "Specialized Data & Intelligence Products",
+      "parent": "N-required-data-products-and-apis",
+      "path": "digital-products/data-products-and-apis/specialized-data-and-intelligence-products",
+      "priority": 200,
+      "working": true,
+      "description": "Lawfully sourced differentiated datasets and monitoring; reject easily generated equivalents."
+    },
+    {
+      "id": "N-income-advanced-production-ready-assets",
+      "title": "Advanced Production-Ready Assets",
+      "parent": "N-required-digital-art-models-and-assets",
+      "path": "digital-products/digital-art-models-and-assets/advanced-production-ready-assets",
+      "priority": 200,
+      "working": true,
+      "description": "Tested, integrated, optimized assets with meaningful production value."
+    },
+    {
+      "id": "N-income-functional-3d-printing-and-cad-designs",
+      "title": "Functional 3D Printing & CAD Designs",
+      "parent": "N-required-digital-art-models-and-assets",
+      "path": "digital-products/digital-art-models-and-assets/functional-3d-printing-and-cad-designs",
+      "priority": 200,
+      "working": true,
+      "description": "Functional designs with feasible physical verification; no unsafe claims."
+    },
+    {
+      "id": "N-income-original-audio-and-sound-libraries",
+      "title": "Original Audio & Sound Libraries",
+      "parent": "N-required-digital-art-models-and-assets",
+      "path": "digital-products/digital-art-models-and-assets/original-audio-and-sound-libraries",
+      "priority": 200,
+      "working": true,
+      "description": "Original, licensed production-ready audio."
+    },
+    {
+      "id": "N-income-procedural-asset-generators",
+      "title": "Procedural Asset Generators",
+      "parent": "N-required-digital-art-models-and-assets",
+      "path": "digital-products/digital-art-models-and-assets/procedural-asset-generators",
+      "priority": 200,
+      "working": true,
+      "description": "Substantive generators with tested outputs."
+    },
+    {
+      "id": "N-income-browser-games",
+      "title": "Browser Games",
+      "parent": "N-required-games-and-interactive-products",
+      "path": "digital-products/games-and-interactive-products/browser-games",
+      "priority": 200,
+      "working": true,
+      "description": "Original games; verify engagement and monetization access."
+    },
+    {
+      "id": "N-income-game-mods-and-creator-rewards",
+      "title": "Game Mods & Creator Rewards",
+      "parent": "N-required-games-and-interactive-products",
+      "path": "digital-products/games-and-interactive-products/game-mods-and-creator-rewards",
+      "priority": 200,
+      "working": true,
+      "description": "Original game extensions with permitted rewards or licensing."
+    },
+    {
+      "id": "N-income-small-standalone-games",
+      "title": "Small Standalone Games",
+      "parent": "N-required-games-and-interactive-products",
+      "path": "digital-products/games-and-interactive-products/small-standalone-games",
+      "priority": 200,
+      "working": true,
+      "description": "Original, bounded, replayable games."
+    },
+    {
+      "id": "N-income-desktop-and-offline-applications",
+      "title": "Desktop & Offline Applications",
+      "parent": "N-required-software-apps-and-extensions",
+      "path": "digital-products/software-apps-and-extensions/desktop-and-offline-applications",
+      "priority": 200,
+      "working": true,
+      "description": "Defensible, tested offline software."
+    },
+    {
+      "id": "N-income-micro-saas",
+      "title": "Micro-SaaS",
+      "parent": "N-required-software-apps-and-extensions",
+      "path": "digital-products/software-apps-and-extensions/micro-saas",
+      "priority": 200,
+      "working": true,
+      "description": "Recurring specialized functionality; verify hosting and support economics."
+    },
+    {
+      "id": "N-income-professional-creative-software-add-ons",
+      "title": "Professional Creative Software Add-ons",
+      "parent": "N-business-04",
+      "path": "digital-products/software-apps-and-extensions/platform-specific-apps-and-extensions/professional-creative-software-add-ons",
+      "priority": 200,
+      "working": true,
+      "description": "Substantial integrated tools, not commodity AI wrappers."
+    },
+    {
+      "id": "N-income-government-and-corporate-bonds",
+      "title": "Government & Corporate Bonds",
+      "parent": "N-required-bonds-gics-and-income-assets",
+      "path": "investing/bonds-gics-and-income-assets/government-and-corporate-bonds",
+      "priority": 200,
+      "working": true,
+      "description": "Compare credit, duration, liquidity and net return."
+    },
+    {
+      "id": "N-income-guaranteed-investment-certificates",
+      "title": "Guaranteed Investment Certificates",
+      "parent": "N-required-bonds-gics-and-income-assets",
+      "path": "investing/bonds-gics-and-income-assets/guaranteed-investment-certificates",
+      "priority": 200,
+      "working": true,
+      "description": "Verify insurance, maturity, redemption terms and interest."
+    },
+    {
+      "id": "N-income-high-interest-savings",
+      "title": "High-Interest Savings",
+      "parent": "N-required-bonds-gics-and-income-assets",
+      "path": "investing/bonds-gics-and-income-assets/high-interest-savings",
+      "priority": 200,
+      "working": true,
+      "description": "Verify eligible deposit insurance, rates, liquidity and restrictions."
+    },
+    {
+      "id": "N-income-money-market-funds",
+      "title": "Money Market Funds",
+      "parent": "N-required-bonds-gics-and-income-assets",
+      "path": "investing/bonds-gics-and-income-assets/money-market-funds",
+      "priority": 200,
+      "working": true,
+      "description": "Check yield, liquidity, fees and differences from insured deposits."
+    },
+    {
+      "id": "N-income-reit-investing",
+      "title": "REIT Investing",
+      "parent": "N-required-real-estate-and-reits",
+      "path": "investing/real-estate-and-reits/reit-investing",
+      "priority": 200,
+      "working": true,
+      "description": "Diversified listed real estate exposure; assess leverage and distribution risk."
+    },
+    {
+      "id": "N-income-balanced-portfolio-etfs",
+      "title": "Balanced Portfolio ETFs",
+      "parent": "N-required-stocks-and-etfs",
+      "path": "investing/stocks-and-etfs/balanced-portfolio-etfs",
+      "priority": 200,
+      "working": true,
+      "description": "Diversified stock/bond allocations; evaluate horizon and risk."
+    },
+    {
+      "id": "N-income-dividend-investing",
+      "title": "Dividend Investing",
+      "parent": "N-required-stocks-and-etfs",
+      "path": "investing/stocks-and-etfs/dividend-investing",
+      "priority": 200,
+      "working": true,
+      "description": "Assess total return, distribution sustainability and concentration risk."
+    },
+    {
+      "id": "N-income-global-index-funds",
+      "title": "Global Index Funds",
+      "parent": "N-required-stocks-and-etfs",
+      "path": "investing/stocks-and-etfs/global-index-funds",
+      "priority": 200,
+      "working": true,
+      "description": "Diversified long-horizon investing; research only, no trade authorization."
+    },
+    {
+      "id": "N-income-individual-stock-investing",
+      "title": "Individual Stock Investing",
+      "parent": "N-required-stocks-and-etfs",
+      "path": "investing/stocks-and-etfs/individual-stock-investing",
+      "priority": 200,
+      "working": false,
+      "description": "Deferred at Milestone 1 in favor of diversified funds; no speculative trading."
+    },
+    {
+      "id": "N-income-us-market-index-funds",
+      "title": "US Market Index Funds",
+      "parent": "N-required-stocks-and-etfs",
+      "path": "investing/stocks-and-etfs/us-market-index-funds",
+      "priority": 200,
+      "working": true,
+      "description": "Compare diversified US index exposure against global alternatives; research only."
     }
   ],
   "sources": [
@@ -16515,7 +16857,7 @@
     {
       "path": "README.md",
       "title": "Business Portfolio — four-phase projects and editable niches",
-      "body": "# Business Portfolio — four-phase projects and editable niches\n\nThe active portfolio is organized as **Digital Products, Digital Content, Services, Ecommerce and Investing**, with the original 25 niche folders plus nine nested legacy niches retained by stable ID. The owner can create subniches or recoverably delete a selected subtree. Browse Category → Niche → Project. The active portfolio includes GDM-002, BOOK-001, GDM-004 and BOOK-002 in individual project folders. GDM-001 and GDM-003 were explicitly deleted from the active project folders together with their project-specific results. Each project folder contains its canonical `project.md` record and a `work/` folder for project-owned artifacts. Their IDs, plans, status, and progress remain intact. Historical archived projects are intentionally not included in this active-project count.\n\nEach category and niche has a `working` boolean in its `NICHE.json`, initially `false`. Portfolio Manager shows a checkbox and Working/Not Working label in Projects and Niches. Enabling a node enables all its parent niches; disable Working descendants before disabling a parent. Turning off a child leaves its parents enabled. A toggle never starts or stops a worker. Working folders show a green badge on their icon. Settings are atomically written and shared across windows. Category summaries count working descendant leaf niches without counting a parent and its nested legacy children twice. The generated browser displays these values read-only and updates when rebuilt or served live.\n\nOpen Portfolio Manager in any Codex chat to use **Projects**, **Niches**, **History & Existing Work**, or **Repository files**. Each chat keeps its own selection. The [project browser](PROJECT_BROWSER.html) shows the category tree; double-click [Open_Project_Browser.cmd](Open_Project_Browser.cmd) for live updates. Empty niches remain selectable.\n\nThe 36-category/144-subcategory taxonomy remains in [`opportunity_library/data/taxonomy.json`](../opportunity_library/data/taxonomy.json) as research, separate from the active hierarchy. The [previous 182-node view](archive/2026-11-15-taxonomy-view-v1/README.md), the 139-record archive and the older project records remain preserved and searchable in History. The independent historical snapshots were not modified.\n\nCurrent authorized spending is CAD0. The CAD100 planning ceiling grants no permission to spend. Existing project records retain their own evidence and authorization boundaries.\n\n## Current project workflow\n\nSelect a niche to use **New project**, **New niche folder** or **Delete niche**. New projects start as **Empty project** in Phase 1 and appear directly under the niche. The disk layout is `<niche>/<stable-id>-<slug>/project.md` plus `work/`, without an intermediate `projects/` directory. Deletion moves a confirmed subtree into local recovery storage; historical archives and completed receipts remain intact.\n\nThe current sequence is **1 research → 2 build → 3 release → 4 marketing → Complete**. Phase 1a performs product, release and marketing research sequentially, verifying each internal stage before proceeding. Phase 1b independently rechecks all three in the same ChatGPT chat and returns one complete final record even if unchanged. Paste that record once; a verified valid import automatically advances to Phase 2. The remaining phases each have a separate Codex /goal, with verified automatic handoffs, actual evidence, important data/URLs and best-guess checkpoint percentages.\n\nScope all four phases together for **2 days to 3 weeks**. Every accepted version, release and initial marketing task must fit the finite scope; deferred opportunities remain documented. Planning budgets grant no spending authority. A complete project is not proof of paid demand.\n\nSee [Portfolio Manager workflow](../docs/PORTFOLIO_MANAGER_WORKFLOW.md), [record schema](SCHEMA.md), and [project template](PROJECT_TEMPLATE.md) for the full contract. Old phase references below are historical package descriptions, not instructions for the current workflow.\n\n## Earlier 182-node view (historical description)\n\nThe following section describes the immediately prior taxonomy-oriented active view and is retained as migration context. It is not the current navigation.\n\n# Business Portfolio — active niche overhaul (2026-11-15)\n\nThe active view contains **three planned game-development product families**: GDM-001 Historical Save Regression Lab (first validation focus), GDM-002 Capacity-Aware NPC Transport System (queued), and GDM-003 Native Dependency Preflight Verifier (queued). None is built, commercially validated, priced for sale or authorized for launch. The owner's marketplace workbook supports research hypotheses, not paid demand.\n\n**Browse:** Open `Open_Project_Browser.cmd`. **Projects** shows the three active records. **Niches** shows 36 taxonomy categories, their 144 subcategories, Game Development Marketplaces and AI Workflow Automation. Empty niches contain no invented project records. **History & Existing Work** searches all 139 preserved prior records by name or stable ID. A record's Overview, Files & Results, Tasks & Progress and Complete record are separate views. The generated `PROJECT_INDEX.json` and `PROJECT_BROWSER.html` are read-only views of canonical files.\n\nThe prior 139 records and 301 original niche files were moved byte-for-byte to [`archive/2026-11-15-legacy/`](archive/2026-11-15-legacy/). [`PROJECT_CROSSWALK.json`](archive/2026-11-15-legacy/PROJECT_CROSSWALK.json) maps each stable ID and former path to its archived path; [`FILE_MANIFEST.json`](archive/2026-11-15-legacy/FILE_MANIFEST.json) records each original file's hash and size. The builder verifies both before showing history. Underlying Payhip files, source releases, private checkpoints, Computer Bridge and legacy recovery systems remain in their original locations. The archive is a view change, not a reversal of published or completed work. To restore one record to active planning, review its current private checkpoint and external state, assign a valid current niche, and move a **copy** back with the same ID after checking for collisions; do not replay uploads, orders or publication.\n\nThe active spend authorization is CAD0; CAD100 is only a cumulative planning ceiling. No outreach, accounts, ads, uploads, production operation, purchase or publication is approved by this taxonomy change.\n\n## Historical revision 2 notes\n\nThe following notes describe the November 5 package and its then-current active view. Its 139 records are now in History, and source counts and project suggestions below are historical rather than current priorities.\n\n# Business Portfolio — revision 2\n**Research-informed plans and a local project explorer · November 5, 2026**\n\n**Double-click [Open_Project_Browser.cmd](Open_Project_Browser.cmd) for the live project explorer.** It starts or reuses the read-only local service. Changes to canonical Markdown appear within a few seconds. The [static snapshot](PROJECT_BROWSER.html) remains available offline, clearly labelled as a snapshot. The complete ZIP retains individual Markdown files and rebuild tools. No customer workflow, advertisement, account or payment executes from the browser.\n\n## What is in this revision\n**139 resumable records:** 56 scoped service candidates (including one explicit audit follow-on), 58 bundled components, six deferred downloads, six deferred software ideas, 12 existing-work records and one integration record. All 133 prior IDs/progress records are retained; AWA-121 through AWA-126 are new. These are not 139 independent businesses or validated income sources.\n\nEach applicable record has a buyer-specific outcome, proof asset, native-first delivery shortcut, acquisition route/draft, effort boundary, budget gate, measurement/stop rule and honest economic sensitivity. Bundle/internal records explicitly do not need independent advertising. Existing product records contain specific launch/promotion drafts without changing their approved releases.\n\n**Budget:** CAD0 preferred, CAD100 absolute cumulative owner-launch ceiling per selected project, no automatic reset. Current authorized spend is CAD0 portfolio-wide. Proposed service prices are separate from startup costs. Production costs must be identified and accepted by the customer; free prototypes do not establish affordable production. Six software candidates remain discovery-only.\n\n**Evidence:** 108 source records, including 41 additional policy/technical/competitor/channel/buyer/repository records reviewed for this revision. The other 67 are carried forward, not newly reverified. No new paid order or measured success probability is claimed.\n\n## Start with the evidence and a small test\n[Research findings](research/RESEARCH_V2.md) · [Priorities](research/PRIORITIES_V2.md) · [Marketing and advertising](research/MARKETING_PLAYBOOK.md) · [Budget policy](research/BUDGET_POLICY.md) · [Economics](research/ECONOMICS_V2.md) · [Validation gates](research/VALIDATION_GATES.md) · [New sources](research/SOURCES_V2.md).\n\nAn eligible requested problem, scoped skill proof and buyer-funded delivery are stronger starting points than a generic “AI agent” catalogue. Consider AWA-005, AWA-001, AWA-007 or AWA-012; AWA-122 is a narrower new document-assembly option. Choose one primary and at most one related fallback. Existing EX-001/EX-002 promotions should reuse assets, not restart product development.\n\n## Existing work is preserved\nPublished calculator/inventory records retain their reported status and unknown paid demand. Storefront, prototype, supplier reality-check, current Computer Bridge and legacy tools remain traceable. No local Windows, native Excel, private order or live-store re-verification was performed here. Checkmarks keep their original evidence basis; no fictional progress percentage or revenue is added.\n\n## Install or merge safely\nRead [REPO_PLACEMENT.md](REPO_PLACEMENT.md). The ZIP contains the outer `business_portfolio/` directory. If no local folder exists, extract into the repository root. If a prior package or newer local changes exist, **stage outside the checkout and merge by ID** using [CODEX_IMPLEMENTATION_PROMPT.md](CODEX_IMPLEMENTATION_PROMPT.md). Never overwrite newer local progress.\n\n```powershell\npython business_portfolio/tools/build_browser.py\npython business_portfolio/tools/build_browser.py --check\npython -m unittest discover -s business_portfolio/tests -v\npython business_portfolio/tools/commercial_checks.py --portfolio business_portfolio\n```\n\nThe tools require Python 3.10+ and only its standard library. They validate local records and arithmetic; they do not spend, enforce bank/provider limits, contact prospects or operate the bridge. The optional developer browser QA uses a separately available Playwright environment; no browser-test dependency is needed to browse/rebuild this package.\n\nRead [QA_REPORT.md](QA_REPORT.md) for checks actually run and remaining acceptance limitations. Source Markdown is canonical; the HTML/JSON are generated. Keep all credentials, customer documents, real leads, orders, consent evidence and financial ledgers outside the public repository.\n\n## Local integration and live view\n\nRead [INTEGRATION_STATUS.md](INTEGRATION_STATUS.md) for current local tests, state preservation and limits. The supplied MANIFEST.json, CHECKSUMS.sha256 and QA_REPORT.md are historical delivery-snapshot evidence after local edits; they are not claims that edited files still match the ZIP. LOCAL_MANIFEST.json records the edited local snapshot separately.\n\nThe service listens only on http://127.0.0.1:22841 and uses the Python standard library. It serves validated portfolio data plus explicitly listed source guides and public product links. It never serves arbitrary paths, private releases, customer records or a filesystem browser. There is no account, scheduler, AI engine or spending capability. No dependencies were installed.\n\nEach intentional launcher run opens or requests reuse of the browser page while reusing the running service. The default browser may create another tab; reliable tab detection is not available, so the launcher does not suppress reopening. The service stops at Windows sign-out/restart; the next launcher run starts it again. Temporary incomplete/invalid edits keep the last valid view and display a warning. A developer can run `python business_portfolio/tools/serve_browser.py` in a console and use Ctrl+C to stop it.\n\nFiles & Results labels source guides separately from actual delivery assets. Paid customer archives and the private demo stay protected; no containing-folder OS command is exposed through HTTP. Additional deliverables need a specific safe entry in the service guide registry, not a broad folder permission.\n\nDeclared non-sensitive text results can appear automatically; see [the public-results format](SCHEMA.md). The service does not guess at paid releases, private videos or complete build folders. Those remain explicitly withheld or unverified.\n\nStartup failures keep the CMD window open with an error. Background service startup output is written to the ignored `.local/browser-startup.log` when available. The visible Python launcher checks service health before requesting the page; it no longer hides all failures behind pythonw.\n"
+      "body": "# Business Portfolio — four-phase projects and editable niches\n\nThe active portfolio is organized as **Digital Products, Digital Content, Services, Ecommerce, Investing and Alternative Income**, with existing niche IDs retained and Milestone 1 focus expanded to technical products, original content, services, diversified investments and eligible rewards. The owner can create subniches or recoverably delete a selected subtree. Browse Category → Niche → Project. The active portfolio includes GDM-002, BOOK-001, GDM-004 and BOOK-002 in individual project folders. GDM-001 and GDM-003 were explicitly deleted from the active project folders together with their project-specific results. Each project folder contains its canonical `project.md` record and a `work/` folder for project-owned artifacts. Their IDs, plans, status, and progress remain intact. Historical archived projects are intentionally not included in this active-project count.\n\nEach category and niche has a `working` boolean in its `NICHE.json`. Newly created owner folders default to `false`; the committed Milestone 1 focus is explicitly configured. Portfolio Manager shows a checkbox and Working/Not Working label in Projects and Niches. Enabling a node enables all its parent niches; disable Working descendants before disabling a parent. Turning off a child leaves its parents enabled. A toggle never starts or stops a worker. Working folders show a green badge on their icon. Settings are atomically written and shared across windows. Category summaries count working descendant leaf niches without counting a parent and its nested legacy children twice. The generated browser displays these values read-only and updates when rebuilt or served live.\n\nOpen Portfolio Manager in any Codex chat to use **Projects**, **Niches**, **History & Existing Work**, or **Repository files**. Each chat keeps its own selection. The [project browser](PROJECT_BROWSER.html) shows the category tree; double-click [Open_Project_Browser.cmd](Open_Project_Browser.cmd) for live updates. Empty niches remain selectable.\n\nThe 36-category/144-subcategory taxonomy remains in [`opportunity_library/data/taxonomy.json`](../opportunity_library/data/taxonomy.json) as research, separate from the active hierarchy. The [previous 182-node view](archive/2026-11-15-taxonomy-view-v1/README.md), the 139-record archive and the older project records remain preserved and searchable in History. The independent historical snapshots were not modified.\n\nCurrent authorized spending is CAD0. The CAD100 planning ceiling grants no permission to spend. Existing project records retain their own evidence and authorization boundaries.\n\nSee [Milestone 1 focus and operating policy](../docs/INCOME_PORTFOLIO_MILESTONE_1.md) for the initial selection and [the workflow](../docs/PORTFOLIO_MANAGER_WORKFLOW.md#universal-income-opportunity-workflow) for model-specific evidence and completion.\n\n## Current project workflow\n\nSelect a niche to use **New project**, **New niche folder** or **Delete niche**. New projects start as **Empty project** in Phase 1 and appear directly under the niche. The disk layout is `<niche>/<stable-id>-<slug>/project.md` plus `work/`, without an intermediate `projects/` directory. Deletion moves a confirmed subtree into local recovery storage; historical archives and completed receipts remain intact.\n\nThe current sequence is **1 research → 2 preparation → 3 execution → 4 optimization → Complete** (build/release/marketing for products). Phase 1a performs the three applicable research stages sequentially, verifying each before proceeding. Phase 1b independently rechecks all three in the same ChatGPT chat and returns one complete final record even if unchanged. Paste that record once; a verified valid import automatically advances to Phase 2. The remaining phases each have a separate Codex /goal, with verified automatic handoffs, actual evidence, important data/URLs and best-guess checkpoint percentages.\n\nScope all four phases together for **2 days to 3 weeks**. Every accepted initial setup, execution and review task must fit the finite scope; long-term growth, returns and recurring operations may take much longer. Deferred opportunities remain documented. Planning budgets grant no spending authority. A complete project is not proof of paid demand.\n\nSee [Portfolio Manager workflow](../docs/PORTFOLIO_MANAGER_WORKFLOW.md), [record schema](SCHEMA.md), and [project template](PROJECT_TEMPLATE.md) for the full contract. Old phase references below are historical package descriptions, not instructions for the current workflow.\n\n## Earlier 182-node view (historical description)\n\nThe following section describes the immediately prior taxonomy-oriented active view and is retained as migration context. It is not the current navigation.\n\n# Business Portfolio — active niche overhaul (2026-11-15)\n\nThe active view contains **three planned game-development product families**: GDM-001 Historical Save Regression Lab (first validation focus), GDM-002 Capacity-Aware NPC Transport System (queued), and GDM-003 Native Dependency Preflight Verifier (queued). None is built, commercially validated, priced for sale or authorized for launch. The owner's marketplace workbook supports research hypotheses, not paid demand.\n\n**Browse:** Open `Open_Project_Browser.cmd`. **Projects** shows the three active records. **Niches** shows 36 taxonomy categories, their 144 subcategories, Game Development Marketplaces and AI Workflow Automation. Empty niches contain no invented project records. **History & Existing Work** searches all 139 preserved prior records by name or stable ID. A record's Overview, Files & Results, Tasks & Progress and Complete record are separate views. The generated `PROJECT_INDEX.json` and `PROJECT_BROWSER.html` are read-only views of canonical files.\n\nThe prior 139 records and 301 original niche files were moved byte-for-byte to [`archive/2026-11-15-legacy/`](archive/2026-11-15-legacy/). [`PROJECT_CROSSWALK.json`](archive/2026-11-15-legacy/PROJECT_CROSSWALK.json) maps each stable ID and former path to its archived path; [`FILE_MANIFEST.json`](archive/2026-11-15-legacy/FILE_MANIFEST.json) records each original file's hash and size. The builder verifies both before showing history. Underlying Payhip files, source releases, private checkpoints, Computer Bridge and legacy recovery systems remain in their original locations. The archive is a view change, not a reversal of published or completed work. To restore one record to active planning, review its current private checkpoint and external state, assign a valid current niche, and move a **copy** back with the same ID after checking for collisions; do not replay uploads, orders or publication.\n\nThe active spend authorization is CAD0; CAD100 is only a cumulative planning ceiling. No outreach, accounts, ads, uploads, production operation, purchase or publication is approved by this taxonomy change.\n\n## Historical revision 2 notes\n\nThe following notes describe the November 5 package and its then-current active view. Its 139 records are now in History, and source counts and project suggestions below are historical rather than current priorities.\n\n# Business Portfolio — revision 2\n**Research-informed plans and a local project explorer · November 5, 2026**\n\n**Double-click [Open_Project_Browser.cmd](Open_Project_Browser.cmd) for the live project explorer.** It starts or reuses the read-only local service. Changes to canonical Markdown appear within a few seconds. The [static snapshot](PROJECT_BROWSER.html) remains available offline, clearly labelled as a snapshot. The complete ZIP retains individual Markdown files and rebuild tools. No customer workflow, advertisement, account or payment executes from the browser.\n\n## What is in this revision\n**139 resumable records:** 56 scoped service candidates (including one explicit audit follow-on), 58 bundled components, six deferred downloads, six deferred software ideas, 12 existing-work records and one integration record. All 133 prior IDs/progress records are retained; AWA-121 through AWA-126 are new. These are not 139 independent businesses or validated income sources.\n\nEach applicable record has a buyer-specific outcome, proof asset, native-first delivery shortcut, acquisition route/draft, effort boundary, budget gate, measurement/stop rule and honest economic sensitivity. Bundle/internal records explicitly do not need independent advertising. Existing product records contain specific launch/promotion drafts without changing their approved releases.\n\n**Budget:** CAD0 preferred, CAD100 absolute cumulative owner-launch ceiling per selected project, no automatic reset. Current authorized spend is CAD0 portfolio-wide. Proposed service prices are separate from startup costs. Production costs must be identified and accepted by the customer; free prototypes do not establish affordable production. Six software candidates remain discovery-only.\n\n**Evidence:** 108 source records, including 41 additional policy/technical/competitor/channel/buyer/repository records reviewed for this revision. The other 67 are carried forward, not newly reverified. No new paid order or measured success probability is claimed.\n\n## Start with the evidence and a small test\n[Research findings](research/RESEARCH_V2.md) · [Priorities](research/PRIORITIES_V2.md) · [Marketing and advertising](research/MARKETING_PLAYBOOK.md) · [Budget policy](research/BUDGET_POLICY.md) · [Economics](research/ECONOMICS_V2.md) · [Validation gates](research/VALIDATION_GATES.md) · [New sources](research/SOURCES_V2.md).\n\nAn eligible requested problem, scoped skill proof and buyer-funded delivery are stronger starting points than a generic “AI agent” catalogue. Consider AWA-005, AWA-001, AWA-007 or AWA-012; AWA-122 is a narrower new document-assembly option. Choose one primary and at most one related fallback. Existing EX-001/EX-002 promotions should reuse assets, not restart product development.\n\n## Existing work is preserved\nPublished calculator/inventory records retain their reported status and unknown paid demand. Storefront, prototype, supplier reality-check, current Computer Bridge and legacy tools remain traceable. No local Windows, native Excel, private order or live-store re-verification was performed here. Checkmarks keep their original evidence basis; no fictional progress percentage or revenue is added.\n\n## Install or merge safely\nRead [REPO_PLACEMENT.md](REPO_PLACEMENT.md). The ZIP contains the outer `business_portfolio/` directory. If no local folder exists, extract into the repository root. If a prior package or newer local changes exist, **stage outside the checkout and merge by ID** using [CODEX_IMPLEMENTATION_PROMPT.md](CODEX_IMPLEMENTATION_PROMPT.md). Never overwrite newer local progress.\n\n```powershell\npython business_portfolio/tools/build_browser.py\npython business_portfolio/tools/build_browser.py --check\npython -m unittest discover -s business_portfolio/tests -v\npython business_portfolio/tools/commercial_checks.py --portfolio business_portfolio\n```\n\nThe tools require Python 3.10+ and only its standard library. They validate local records and arithmetic; they do not spend, enforce bank/provider limits, contact prospects or operate the bridge. The optional developer browser QA uses a separately available Playwright environment; no browser-test dependency is needed to browse/rebuild this package.\n\nRead [QA_REPORT.md](QA_REPORT.md) for checks actually run and remaining acceptance limitations. Source Markdown is canonical; the HTML/JSON are generated. Keep all credentials, customer documents, real leads, orders, consent evidence and financial ledgers outside the public repository.\n\n## Local integration and live view\n\nRead [INTEGRATION_STATUS.md](INTEGRATION_STATUS.md) for current local tests, state preservation and limits. The supplied MANIFEST.json, CHECKSUMS.sha256 and QA_REPORT.md are historical delivery-snapshot evidence after local edits; they are not claims that edited files still match the ZIP. LOCAL_MANIFEST.json records the edited local snapshot separately.\n\nThe service listens only on http://127.0.0.1:22841 and uses the Python standard library. It serves validated portfolio data plus explicitly listed source guides and public product links. It never serves arbitrary paths, private releases, customer records or a filesystem browser. There is no account, scheduler, AI engine or spending capability. No dependencies were installed.\n\nEach intentional launcher run opens or requests reuse of the browser page while reusing the running service. The default browser may create another tab; reliable tab detection is not available, so the launcher does not suppress reopening. The service stops at Windows sign-out/restart; the next launcher run starts it again. Temporary incomplete/invalid edits keep the last valid view and display a warning. A developer can run `python business_portfolio/tools/serve_browser.py` in a console and use Ctrl+C to stop it.\n\nFiles & Results labels source guides separately from actual delivery assets. Paid customer archives and the private demo stay protected; no containing-folder OS command is exposed through HTTP. Additional deliverables need a specific safe entry in the service guide registry, not a broad folder permission.\n\nDeclared non-sensitive text results can appear automatically; see [the public-results format](SCHEMA.md). The service does not guess at paid releases, private videos or complete build folders. Those remain explicitly withheld or unverified.\n\nStartup failures keep the CMD window open with an error. Background service startup output is written to the ignored `.local/browser-startup.log` when available. The visible Python launcher checks service health before requesting the page; it no longer hides all failures behind pythonw.\n"
     },
     {
       "path": "research/RESEARCH_V2.md",
@@ -16625,7 +16967,7 @@
     {
       "path": "SCHEMA.md",
       "title": "Project format and recursive architecture",
-      "body": "# Project format and recursive architecture\n\n## Current editable business view\n\n`niches/` initially has five primary categories: Digital Products, Digital Content, Services, Ecommerce and Investing. Together they contain the original 25 niche folders; nine narrower legacy niches are nested below the closest equivalent and retain their previous stable IDs. Every node has a `working` boolean, initially false for newly created nodes. Enabling a niche also enables its ancestors. Disable Working descendants before disabling a parent. The Working flag is informational focus only and does not represent project completion, authorization or worker activity. `digital-products/game-development-marketplaces` retains stable ID `N-gdm-20261115`; active projects are read from current records, not historical fixed counts. The owner can create nested niches or recoverably delete a selected subtree through Portfolio Manager. Sibling `priority` values control display order. The opportunity library's 36 categories and 144 subcategories remain independent research.\n\nThe previous 182-node active tree, including the original GDM record bytes, is preserved in `archive/2026-11-15-taxonomy-view-v1/` with a 185-file checksum manifest and GDM ID/path crosswalk. The older 139-record archive at `archive/2026-11-15-legacy/` is unchanged. The builder validates both snapshots and exposes the 139 older records under `archived_records`; the prior taxonomy snapshot remains a rollback/evidence source, not another active project list. Product implementation specifications were appended to the moved GDM records; their IDs, planned/unvalidated status, commercial permissions and original planning history remain intact.\n\n## Prior taxonomy-view notes (historical)\n\n## Earlier active taxonomy and history (2026-11-15)\n\n`niches/` contains the current 36-category / 144-subcategory taxonomy, Game Development Marketplaces, AI Workflow Automation, and only GDM-001 through GDM-003 as active project-family records. Empty niches need only `NICHE.json`. Prior canonical records retain their original IDs, bytes, metadata and checklist history in `archive/2026-11-15-legacy/niches/`. The dated crosswalk maps former and archived paths; the manifest contains SHA-256 and byte length for all 301 original niche files. `build_browser.py` validates these before including `archived_records` in the generated read-only index. Do not edit the archive in place or treat an archived published record as cancelled. A restored project must be reviewed against the latest private checkpoint and current external state, assigned a valid active niche ID/path, and checked for an ID collision. Private receipts and customer material remain outside the public index.\n\nThe generated index has `records` for active projects and `archived_records` for preserved history. Consumers must not infer that absence from `records` means deletion. Niche nodes may have zero projects. `planning_lane` on the three new families distinguishes the first validation focus from queued ideas; it is not commercial authorization. An intentionally restored active copy with an old ID must include `restored_from_archive_sha256` matching the archived crosswalk, so the builder can distinguish restoration from accidental ID reuse.\n\n## Layout\n\n```\nbusiness_portfolio/\n  README.md\n  PROJECT_TEMPLATE.md\n  PROJECT_BROWSER.html           generated, read-only, offline\n  PROJECT_INDEX.json             generated; never the progress source of truth\n  SCHEMA.md\n  CODEX_IMPLEMENTATION_PROMPT.md\n  REPO_PLACEMENT.md\n  QA_REPORT.md\n  research/                     evidence, assumptions, reconciliation, crosswalk\n  fixtures/                     fictional acceptance specifications, not workflows\n  tools/                        standard-library builder + browser template\n  tests/                        package tests, not customer workflow tests\n  niches/\n    <niche>/NICHE.json\n    <niche>/README.md\n    <niche>/<stable-id>-<slug>/project.md\n    <niche>/<stable-id>-<slug>/work/.gitkeep\n    <niche>/<child>/NICHE.json\n    <niche>/<child>/<stable-id>-<slug>/project.md\n    <niche>/<child>/<stable-id>-<slug>/work/.gitkeep\n    <niche>/<child>/<grandchild>/...\n  .local/                       optional private operational references; ignored\n```\n\nAny niche can contain projects, child niches, both or neither. There is **no fixed number of nesting levels**. The filesystem is the canonical hierarchy; `NICHE.json` records its identity and parent. OS path/filename limits still apply. Use short lowercase folder slugs and never use `projects`, `private` or `local` as a niche name. Dot-directories and private folders are excluded from browser indexing. Symlinks are rejected rather than followed.\n\n## Niche metadata\n\n`NICHE.json` has `id`, `title`, `parent`, `path`, integer `priority`, and boolean `working`. IDs are assigned once and remain immutable on a rename/move. `path` is relative to `niches/`; `parent` is the immediate parent node ID or null for one of the five root categories. Parent references, IDs and directory paths must agree. New nodes default to `working: false`. Portfolio Manager updates this boolean in the selected node and, when enabling it, its ancestors through validated atomic metadata updates guarded against concurrent writers. The generated project browser displays the flag read-only. Do not create duplicate directory aliases to make a project appear in several categories; use project links/tags.\n\n## Markdown with JSON frontmatter\n\nEvery project begins with `---`, a JSON object, and another `---`. JSON is deliberately used as a strict subset of YAML so Python’s standard library can parse it without PyYAML or permissive object deserialization. No comments, trailing commas, duplicate keys, NaN or Infinity in metadata. Markdown below contains the living human-readable record.\n\nRequired fields:\n- `id`, `title`, `schema_version` (1), `niche_id`, `niche_path`.\n- `record_type`, `origin`, `priority`, `work_state`, `commercial_validation`, `evidence_basis`.\n- `source_ids`, `parent_project` (ID or null), `related_projects` (IDs), `next_action`, `last_reviewed` (date).\n- `execution_authorized` (boolean), `privacy`.\n\nFor the four-phase workflow, new records also set `workflow_version: 3`, `project_phase: \"working_phase_1\"`, `draft: true`, `record_type: \"empty_project\"`, and `delivery_window_days: {\"minimum\": 2, \"maximum\": 21}`. Empty projects are valid planning records; no GO verdict, source or completed work is invented. They cannot advance until replaced with meaningful research and a descriptive title. A researched record uses `draft: false` and an appropriate record type such as `product_candidate`.\n\nVersion-2 and version-3 records may use an empty `source_ids` array: direct dated research URLs can be recorded in the Markdown. Nonempty source IDs must still exist in SOURCE_REGISTER.json; preserve original IDs when updating. Optional `research_verification` uses `phase_1`, `phase_2`, `phase_3` with values `unreviewed`, `approved`, `needs_revision` or `blocked`. This is research assessment, not execution authorization or proof of commercial success. `research_verdict` records the evidence-based recommendation; inherited GO_TO_PHASE_B wording is historical, not a current phase name. `platforms_proposed` lists planning targets; `platforms_supported` requires observed product evidence.\n\nThe supplied records also include historical IDs, owner, hypothetical quote/hour ranges, verified-pilot count and unknown actual revenue/profit. Null means unknown/not established, never zero. `verified_paid_pilots: 0` for candidates means this research verified none; it does not claim to inspect all user accounts.\n\n`record_type` describes whether a record is a standalone service candidate, bundled component, deferred download/software, existing product/tool/operation, inventory-only record or system task. Classification is a planning judgement, not a license or a measured success probability. The browser supports further non-empty record types; add meaningful types rather than duplicating offers.\n\n`origin` distinguishes `revised_candidate`, `existing_work` and `current_package`. `priority` is one of P1, P2, P3, BUNDLE, DEFER, PRESERVE or INTEGRATE. The first three are proposed commercial sequencing, not automatic execution priority. PRESERVE is explicitly not “start over.”\n\n## Work and commercial state are independent\n\nAllowed work states: planned, deferred, active, blocked, ready_for_test, completed, cancelled, archived, paused, published_reported, operational_reported, prototype_reported, legacy_preserved, needs_reconciliation, package_ready.\n\nAllowed commercial states: unvalidated, published_unvalidated, not_applicable, unknown, unvalidated_catalogue, buyer_signal, paid_pilot, repeat_paid, commercially_validated.\n\nA product can be published and commercially unvalidated. A prototype can pass tests and have no buyers. Internal tooling has no commercial validation requirement. `commercially_validated` must not imply guaranteed future profit; document the exact evidence and remaining uncertainty.\n\nPaid/repeat/commercial validation requires a `validation_evidence_ref` pointing to a non-sensitive reference for reconciled private evidence. Never put receipts, buyer identity or payment details in public records. The validator can require the reference’s presence but **cannot verify the payment**. A human/authorized evidence review still must establish the claim.\n\n`execution_authorized` is descriptive metadata, never an access-control grant. Even setting it true does not authorize a purchase, message, publication or customer-account action. Existing permission systems remain authoritative.\n\n## Resumable body requirements\n\nKeep purpose/buyer, evidence and alternatives, scope/exclusions, acceptance tests, costs/owner labor, completed work, remaining checklist, blocker, next action, decisions, deliverable locations, uncertain external effects and dated work log. Distinguish observed events from estimates. A parent project can have separately tracked components, but do not double-count their hypothetical revenue.\n\nBefore resuming: read the whole record and relevant later private checkpoint; inspect the actual owned artifacts; reconcile uncertain external effects; preserve completed work; append new evidence; update one concrete next action. Use one writer per record or compare the expected file hash/version before replacing it. Do not mark old work incomplete merely because it was absent from a new conversation.\n\n## Fast build-and-learn default\n\nFor new product projects, do not make interviews, outreach, or access to another person's project a prerequisite for starting useful work. Prefer a small local prototype, synthetic or public test data with clear rights, automated checks, and a written record of what worked or failed. Build breadth through bounded experiments, then use those results to decide what to improve, pause, or revisit. Keep demand and technical evidence separate: a passing prototype does not prove buyers, and a failed prototype is useful learning rather than a reason to require a survey before the next idea.\n\nHuman participation is required only where the task itself depends on consent, private/customer data, access to a third party's project or account, a legally required review, or a real buyer's acceptance/payment. In those cases, keep the dependency narrowly scoped and owner-approved. Interviews and buyer feedback can be optional evidence, but must not block a local prototype by default. Existing budget, privacy, licensing, publication, contact, and safety permissions remain unchanged; this policy does not authorize spending or external actions.\n\n## Derived views and integrity\n\nThe builder recursively discovers `NICHE.json` and direct niche-owned `<stable-id>-<slug>/project.md` records, while recognizing old `projects/*/project.md` and standalone `projects/*.md` layouts during migration, validates identifiers, paths, parents, sources, states and evidence-reference requirements, then generates the index and browser. It makes no network calls and cannot refresh market evidence. It ignores private folders, rejects symlinks, embeds escaped JSON and renders content through DOM text nodes; links allow only safe web/relative destinations. A content-security policy blocks cross-origin connections and forms; the live view polls only its own loopback service.\n\nRebuild after record changes. `--check` fails on stale/missing generated views and invalid records without writing source files. Generated views include public record bodies; marking a public file “private” is not a substitute for keeping actual sensitive data outside the indexed tree.\n\n`MANIFEST.json` and `CHECKSUMS.sha256` describe this delivered snapshot. They are not a runtime signature, encryption or a paid-validation certificate. If Codex edits the package, it must regenerate/reconcile the manifest or label it historical rather than pretend the original hashes still match.\n\n\n## Revision 2 commercial fields\nSchema version 1 remains readable; `commercial_revision: 2` enables stricter optional commercial metadata checks. No project or niche ID changes are needed.\n\n`owner_budget` contains currency (CAD), preferred/planned upfront amounts, authorized spending, cumulative hard ceiling (at most 100), optional itemized envelope and its total, budget fit, review window, recurring owner allocation and production-cost responsibility. A later positive authorization needs an explicit approval reference; data fields do not themselves authorize a tool or payment. Unknown costs must remain unknown until preflight, not silently become zero.\n\n`launch_gate`, `marketing_lane`, `pre_sale_work_cap_hours`, `ad_test_cap_cad`, `production_budget_verified`, `marketing_execution_authorized`, `success_probability` and `offer_price_cad_hypothesis` keep marketing readiness distinct from execution/commercial state. `historical_price_usd_hypothesis` preserves an old proposed price; `offer_price_usd` is null in v2 candidates to prevent treating it as the current quote. Current CAD quotes are editorial hypotheses, not FX conversions or verified buyer acceptance.\n\n`economics_scenarios` and `stress_quote_floor_cad_assumption` are optional explicit sensitivity calculations, not actual financial records. No scenario may populate `actual_revenue`, `actual_profit` or paid-pilot counts. Follow-on AWA-126 points to AWA-095; components retain their parent-only classification. The local validator is not a transaction-control system.\n\n\n## Live view and public results\n\n`Open_Project_Browser.cmd` starts/reuses the standard-library, read-only loopback service. It rescans public inputs, debounces edits and retains the last valid snapshot on incomplete writes. The browser preserves stable selection, search and expanded niche folders during updates. Generated HTML/JSON remain offline snapshots, not an editable database. Direct HTML opening clearly says live updates require the launcher.\n\nA record may declare up to 20 explicitly public text results:\n\n```json\n\"public_results\": [\n  {\"label\": \"Fictional acceptance report\", \"path\": \"results/AWA-001/acceptance.md\"}\n]\n```\n\nUse only reviewed, non-sensitive `.md`, `.txt`, `.csv` or `.json` files inside `business_portfolio/results/<the same stable project ID>/`. The record and result file are watched; a new file appears without a browser rebuild. This declaration is not an external publication, spending or filesystem-permission grant. Do not put credentials, real leads/customer documents, private receipts, account information or paid product packages here. The namespace is public planning content, not protected private storage. A narrow secret-pattern check is a safeguard, not privacy certification.\n\nThe local service rejects cross-project paths, traversal, symlinks/reparse points, hard-linked files, private folders, unsupported binary releases and recognizable credentials/private buyer links. Files & Results separately labels canonical records/source guides, public results, existing product URLs and withheld/missing assets. Existing arbitrary repository folders are never automatically exposed. Adding another existing asset requires an explicit safe source-guide registry entry and review. No OS folder-open or arbitrary command endpoint exists.\n\n\n## Project folders, phases and retained completions\n\nCurrent projects use `niches/<niche>/<stable-id>-<slug>/project.md` plus a sibling `work/`. There is no active `projects/` intermediary folder. The manager shows the record directly beneath its niche. Every niche may contain child niches and projects; the builder identifies their metadata and rejects duplicate IDs and unsafe linked paths. All project-owned implementation, content, tests, assets, builds, releases and marketing files belong in `work/`, which is required for folder-based canonical records.\n\nworkflow_version 3 defines four phases independently of work state and commercial validation:\n\n| Value | Meaning | Forward handoff |\n| --- | --- | --- |\n| working_phase_1 | Phase 1a product, release and marketing research, with each stage verified before proceeding; Phase 1b independent verification of all three | Verified final paste automatically advances to Phase 2 |\n| working_phase_2 | Build, test and package accepted versions | Codex to Phase 3 |\n| working_phase_3 | Actually release and verify accepted destinations | Codex to Phase 4 |\n| working_phase_4 | Execute and verify the finite initial marketing plan | Codex to Complete |\n| complete | Verified delivery/release/initial marketing receipt | Reopen explicitly for corrections |\n\nForward handoffs are sequential. Research cannot be advanced via the phase control or execution command. Codex execution handoffs require --workflow-version 3, actor codex and factual evidence, recorded in phase_history; the actor label is not authentication or independent verification. Build completion may supply a meaningful title without changing ID/path. Confirmed owner execution overrides remain unverified. Reopening preserves work and revokes a matching completion receipt when applicable.\n\nVersion 2 maps old Phases 1–3 to research Phase 1, old 4 to build Phase 2, old 5 to release Phase 3 and old 6 to marketing Phase 4. Complete is unchanged. Older local records are interpreted according to their original workflow version and upgraded on save, preserving historical evidence, work and progress without inferring approvals.\n\n### Pasted research updates\n\nOnly Phase 1 accepts complete replacement research text, with strict JSON frontmatter, optionally enclosed in one Markdown fence. Preserve identity, current phase, workflow, work state, financial evidence, permissions, source IDs and existing history. Planning fields can be revised, including title, draft, record_type, priority, evidence_basis, source_ids, research_verification, research_verdict, platforms_proposed, next_action, last_reviewed and the delivery window. The day limit is shared across all stages and phases.\n\nproject_update_base_sha256 is the exact temporary BASE_SHA256 fingerprint from the copied prompt. Phase 1a must not declare verification complete. In Phase 1b only, project_update_phase_1b may be \"verified\" after all three internal stage approvals (research_verification.phase_1 product, phase_2 release, phase_3 marketing), a GO verdict, a substantive non-draft record and complete required headings with content and research URLs. A verified valid paste automatically advances to Phase 2 in one transaction. Other drafts remain in Phase 1. Even a no-change Phase 1b review returns the full record. Both transport fields are removed. The importer checks schema, identity, snapshot and structure, not independent truth of market claims. The original bytes are backed up under ignored .local/project_backups/<ID>/. Invalid metadata, concurrent edits and rebuild failure leave the prior record/views intact. Work artifacts, execution permissions and paid evidence are never created or replaced by paste.\n\n### Progress, important data and URLs\n\nEach execution-phase checkpoint records the exact plain-text line `Phase N completion estimate: X% (best guess)` for N=2,3,4. Include the basis, completed and remaining checklist, evidence, blockers, decisions, external-effect state and one next action. This is an estimate, not a measured fact or evidence of completion. The owner-selected project day limit covers all four phases; required external delays remain visible.\n\nMaintain an Important data and URLs ledger incrementally for useful artifact paths, versions/hashes, IDs, configuration/results/commands/costs and source/docs/build/preview/live/upload/purchase/download/edit/admin/marketing/support/analytics links. Record purpose, status and last checked date, preserve retired URLs, and distinguish planned destinations from observed live pages. Do not put passwords, tokens, signed session URLs or private customer/payment data in public records.\n\n### Durable completion receipts and recoverable niche deletion\n\nOn verified Phase 4 completion, `completed_projects/<PROJECT-ID>.json` records a factual description, actual verified public sale/download/delivery URLs, verified public marketing links and other relevant URLs. Completion requires the factual summary plus at least one sale/access link and at least one marketing link. Codex supplies them after checking; the owner is not asked to enter links or click Complete. A receipt is independent of the original project folder and survives its removal. Completion does not assert sales, profit or commercial validation.\n\nA confirmed niche/subniche deletion moves the selected subtree to `.local/deleted_niches/` and rebuilds the active view. Historical archives and completion receipts remain independent. References from surviving active projects must be resolved before deletion; restoration requires reviewing original paths and ID collisions. New niches start Not Working. The original taxonomy counts are historical starting structure, not a restriction against owner-created or deleted niches.\n"
+      "body": "# Project format and recursive architecture\n\n## Current editable business view\n\n`niches/` contains six primary categories: Digital Products, Digital Content, Services, Ecommerce, Investing and Alternative Income. Earlier niche folders retain stable IDs; additional folders and focus settings are editable. Every node has a `working` boolean, initially false for newly created nodes. Enabling a niche also enables its ancestors. Disable Working descendants before disabling a parent. The Working flag is informational focus only and does not represent project completion, authorization or worker activity. `digital-products/game-development-marketplaces` retains stable ID `N-gdm-20261115`; active projects are read from current records, not historical fixed counts. The owner can create nested niches or recoverably delete a selected subtree through Portfolio Manager. Sibling `priority` values control display order. The opportunity library's 36 categories and 144 subcategories remain independent research.\n\nThe previous 182-node active tree, including the original GDM record bytes, is preserved in `archive/2026-11-15-taxonomy-view-v1/` with a 185-file checksum manifest and GDM ID/path crosswalk. The older 139-record archive at `archive/2026-11-15-legacy/` is unchanged. The builder validates both snapshots and exposes the 139 older records under `archived_records`; the prior taxonomy snapshot remains a rollback/evidence source, not another active project list. Product implementation specifications were appended to the moved GDM records; their IDs, planned/unvalidated status, commercial permissions and original planning history remain intact.\n\n## Prior taxonomy-view notes (historical)\n\n## Earlier active taxonomy and history (2026-11-15)\n\n`niches/` contains the current 36-category / 144-subcategory taxonomy, Game Development Marketplaces, AI Workflow Automation, and only GDM-001 through GDM-003 as active project-family records. Empty niches need only `NICHE.json`. Prior canonical records retain their original IDs, bytes, metadata and checklist history in `archive/2026-11-15-legacy/niches/`. The dated crosswalk maps former and archived paths; the manifest contains SHA-256 and byte length for all 301 original niche files. `build_browser.py` validates these before including `archived_records` in the generated read-only index. Do not edit the archive in place or treat an archived published record as cancelled. A restored project must be reviewed against the latest private checkpoint and current external state, assigned a valid active niche ID/path, and checked for an ID collision. Private receipts and customer material remain outside the public index.\n\nThe generated index has `records` for active projects and `archived_records` for preserved history. Consumers must not infer that absence from `records` means deletion. Niche nodes may have zero projects. `planning_lane` on the three new families distinguishes the first validation focus from queued ideas; it is not commercial authorization. An intentionally restored active copy with an old ID must include `restored_from_archive_sha256` matching the archived crosswalk, so the builder can distinguish restoration from accidental ID reuse.\n\n## Layout\n\n```\nbusiness_portfolio/\n  README.md\n  PROJECT_TEMPLATE.md\n  PROJECT_BROWSER.html           generated, read-only, offline\n  PROJECT_INDEX.json             generated; never the progress source of truth\n  SCHEMA.md\n  CODEX_IMPLEMENTATION_PROMPT.md\n  REPO_PLACEMENT.md\n  QA_REPORT.md\n  research/                     evidence, assumptions, reconciliation, crosswalk\n  fixtures/                     fictional acceptance specifications, not workflows\n  tools/                        standard-library builder + browser template\n  tests/                        package tests, not customer workflow tests\n  niches/\n    <niche>/NICHE.json\n    <niche>/README.md\n    <niche>/<stable-id>-<slug>/project.md\n    <niche>/<stable-id>-<slug>/work/.gitkeep\n    <niche>/<child>/NICHE.json\n    <niche>/<child>/<stable-id>-<slug>/project.md\n    <niche>/<child>/<stable-id>-<slug>/work/.gitkeep\n    <niche>/<child>/<grandchild>/...\n  .local/                       optional private operational references; ignored\n```\n\nAny niche can contain projects, child niches, both or neither. There is **no fixed number of nesting levels**. The filesystem is the canonical hierarchy; `NICHE.json` records its identity and parent. OS path/filename limits still apply. Use short lowercase folder slugs and never use `projects`, `private` or `local` as a niche name. Dot-directories and private folders are excluded from browser indexing. Symlinks are rejected rather than followed.\n\n## Niche metadata\n\n`NICHE.json` has `id`, `title`, `parent`, `path`, integer `priority`, and boolean `working`. IDs are assigned once and remain immutable on a rename/move. `path` is relative to `niches/`; `parent` is the immediate parent node ID or null for a root category. Parent references, IDs and directory paths must agree. New nodes default to `working: false`. Portfolio Manager updates this boolean in the selected node and, when enabling it, its ancestors through validated atomic metadata updates guarded against concurrent writers. The generated project browser displays the flag read-only. Do not create duplicate directory aliases to make a project appear in several categories; use project links/tags.\n\n## Markdown with JSON frontmatter\n\nEvery project begins with `---`, a JSON object, and another `---`. JSON is deliberately used as a strict subset of YAML so Python’s standard library can parse it without PyYAML or permissive object deserialization. No comments, trailing commas, duplicate keys, NaN or Infinity in metadata. Markdown below contains the living human-readable record.\n\nRequired fields:\n- `id`, `title`, `schema_version` (1), `niche_id`, `niche_path`.\n- `record_type`, `origin`, `priority`, `work_state`, `commercial_validation`, `evidence_basis`.\n- `source_ids`, `parent_project` (ID or null), `related_projects` (IDs), `next_action`, `last_reviewed` (date).\n- `execution_authorized` (boolean), `privacy`.\n\nFor the four-phase workflow, new records also set `workflow_version: 3`, `project_phase: \"working_phase_1\"`, `draft: true`, `record_type: \"empty_project\"`, and `delivery_window_days: {\"minimum\": 2, \"maximum\": 21}`. Empty projects are valid planning records; no GO verdict, source or completed work is invented. They cannot advance until replaced with meaningful research and a descriptive title. A researched record uses `draft: false` and an appropriate record type such as `product_candidate` for products or `income_opportunity` for adaptive income models.\n\nVersion-2 and version-3 records may use an empty `source_ids` array: direct dated research URLs can be recorded in the Markdown. Nonempty source IDs must still exist in SOURCE_REGISTER.json; preserve original IDs when updating. Optional `research_verification` uses `phase_1`, `phase_2`, `phase_3` with values `unreviewed`, `approved`, `needs_revision` or `blocked`. This is research assessment, not execution authorization or proof of commercial success. `research_verdict` records the evidence-based recommendation; inherited GO_TO_PHASE_B wording is historical, not a current phase name. `platforms_proposed` lists planning targets; `platforms_supported` requires observed product evidence.\n\nThe supplied records also include historical IDs, owner, hypothetical quote/hour ranges, verified-pilot count and unknown actual revenue/profit. Null means unknown/not established, never zero. `verified_paid_pilots: 0` for candidates means this research verified none; it does not claim to inspect all user accounts.\n\n`record_type` describes whether a record is a standalone service candidate, bundled component, deferred download/software, existing product/tool/operation, inventory-only record or system task. Classification is a planning judgement, not a license or a measured success probability. The browser supports further non-empty record types; add meaningful types rather than duplicating offers.\n\n`origin` distinguishes `revised_candidate`, `existing_work` and `current_package`. `priority` is one of P1, P2, P3, BUNDLE, DEFER, PRESERVE or INTEGRATE. The first three are proposed commercial sequencing, not automatic execution priority. PRESERVE is explicitly not “start over.”\n\n## Work and commercial state are independent\n\nAllowed work states: planned, deferred, active, blocked, ready_for_test, completed, cancelled, archived, paused, published_reported, operational_reported, prototype_reported, legacy_preserved, needs_reconciliation, package_ready.\n\nAllowed commercial states: unvalidated, published_unvalidated, not_applicable, unknown, unvalidated_catalogue, buyer_signal, paid_pilot, repeat_paid, commercially_validated.\n\nA product can be published and commercially unvalidated. A prototype can pass tests and have no buyers. Internal tooling has no commercial validation requirement. `commercially_validated` must not imply guaranteed future profit; document the exact evidence and remaining uncertainty.\n\nPaid/repeat/commercial validation requires a `validation_evidence_ref` pointing to a non-sensitive reference for reconciled private evidence. Never put receipts, buyer identity or payment details in public records. The validator can require the reference’s presence but **cannot verify the payment**. A human/authorized evidence review still must establish the claim.\n\n`execution_authorized` is descriptive metadata, never an access-control grant. Even setting it true does not authorize a purchase, message, publication or customer-account action. Existing permission systems remain authoritative.\n\n## Resumable body requirements\n\nKeep purpose/buyer, evidence and alternatives, scope/exclusions, acceptance tests, costs/owner labor, completed work, remaining checklist, blocker, next action, decisions, deliverable locations, uncertain external effects and dated work log. Distinguish observed events from estimates. A parent project can have separately tracked components, but do not double-count their hypothetical revenue.\n\nBefore resuming: read the whole record and relevant later private checkpoint; inspect the actual owned artifacts; reconcile uncertain external effects; preserve completed work; append new evidence; update one concrete next action. Use one writer per record or compare the expected file hash/version before replacing it. Do not mark old work incomplete merely because it was absent from a new conversation.\n\n## Fast build-and-learn default\n\nFor new product projects, do not make interviews, outreach, or access to another person's project a prerequisite for starting useful work. Prefer a small local prototype, synthetic or public test data with clear rights, automated checks, and a written record of what worked or failed. Build breadth through bounded experiments, then use those results to decide what to improve, pause, or revisit. Keep demand and technical evidence separate: a passing prototype does not prove buyers, and a failed prototype is useful learning rather than a reason to require a survey before the next idea.\n\nHuman participation is required only where the task itself depends on consent, private/customer data, access to a third party's project or account, a legally required review, or a real buyer's acceptance/payment. In those cases, keep the dependency narrowly scoped and owner-approved. Interviews and buyer feedback can be optional evidence, but must not block a local prototype by default. Existing budget, privacy, licensing, publication, contact, and safety permissions remain unchanged; this policy does not authorize spending or external actions.\n\n## Derived views and integrity\n\nThe builder recursively discovers `NICHE.json` and direct niche-owned `<stable-id>-<slug>/project.md` records, while recognizing old `projects/*/project.md` and standalone `projects/*.md` layouts during migration, validates identifiers, paths, parents, sources, states and evidence-reference requirements, then generates the index and browser. It makes no network calls and cannot refresh market evidence. It ignores private folders, rejects symlinks, embeds escaped JSON and renders content through DOM text nodes; links allow only safe web/relative destinations. A content-security policy blocks cross-origin connections and forms; the live view polls only its own loopback service.\n\nRebuild after record changes. `--check` fails on stale/missing generated views and invalid records without writing source files. Generated views include public record bodies; marking a public file “private” is not a substitute for keeping actual sensitive data outside the indexed tree.\n\n`MANIFEST.json` and `CHECKSUMS.sha256` describe this delivered snapshot. They are not a runtime signature, encryption or a paid-validation certificate. If Codex edits the package, it must regenerate/reconcile the manifest or label it historical rather than pretend the original hashes still match.\n\n\n## Revision 2 commercial fields\nSchema version 1 remains readable; `commercial_revision: 2` enables stricter optional commercial metadata checks. No project or niche ID changes are needed.\n\n`owner_budget` contains currency (CAD), preferred/planned upfront amounts, authorized spending, cumulative hard ceiling (at most 100), optional itemized envelope and its total, budget fit, review window, recurring owner allocation and production-cost responsibility. A later positive authorization needs an explicit approval reference; data fields do not themselves authorize a tool or payment. Unknown costs must remain unknown until preflight, not silently become zero.\n\n`launch_gate`, `marketing_lane`, `pre_sale_work_cap_hours`, `ad_test_cap_cad`, `production_budget_verified`, `marketing_execution_authorized`, `success_probability` and `offer_price_cad_hypothesis` keep marketing readiness distinct from execution/commercial state. `historical_price_usd_hypothesis` preserves an old proposed price; `offer_price_usd` is null in v2 candidates to prevent treating it as the current quote. Current CAD quotes are editorial hypotheses, not FX conversions or verified buyer acceptance.\n\n`economics_scenarios` and `stress_quote_floor_cad_assumption` are optional explicit sensitivity calculations, not actual financial records. No scenario may populate `actual_revenue`, `actual_profit` or paid-pilot counts. Follow-on AWA-126 points to AWA-095; components retain their parent-only classification. The local validator is not a transaction-control system.\n\n\n## Live view and public results\n\n`Open_Project_Browser.cmd` starts/reuses the standard-library, read-only loopback service. It rescans public inputs, debounces edits and retains the last valid snapshot on incomplete writes. The browser preserves stable selection, search and expanded niche folders during updates. Generated HTML/JSON remain offline snapshots, not an editable database. Direct HTML opening clearly says live updates require the launcher.\n\nA record may declare up to 20 explicitly public text results:\n\n```json\n\"public_results\": [\n  {\"label\": \"Fictional acceptance report\", \"path\": \"results/AWA-001/acceptance.md\"}\n]\n```\n\nUse only reviewed, non-sensitive `.md`, `.txt`, `.csv` or `.json` files inside `business_portfolio/results/<the same stable project ID>/`. The record and result file are watched; a new file appears without a browser rebuild. This declaration is not an external publication, spending or filesystem-permission grant. Do not put credentials, real leads/customer documents, private receipts, account information or paid product packages here. The namespace is public planning content, not protected private storage. A narrow secret-pattern check is a safeguard, not privacy certification.\n\nThe local service rejects cross-project paths, traversal, symlinks/reparse points, hard-linked files, private folders, unsupported binary releases and recognizable credentials/private buyer links. Files & Results separately labels canonical records/source guides, public results, existing product URLs and withheld/missing assets. Existing arbitrary repository folders are never automatically exposed. Adding another existing asset requires an explicit safe source-guide registry entry and review. No OS folder-open or arbitrary command endpoint exists.\n\n\n## Project folders, phases and retained completions\n\nCurrent projects use `niches/<niche>/<stable-id>-<slug>/project.md` plus a sibling `work/`. There is no active `projects/` intermediary folder. The manager shows the record directly beneath its niche. Every niche may contain child niches and projects; the builder identifies their metadata and rejects duplicate IDs and unsafe linked paths. All project-owned implementation, content, tests, assets, builds, releases and marketing files belong in `work/`, which is required for folder-based canonical records.\n\nworkflow_version 3 defines four phases independently of work state and commercial validation:\n\n| Value | Meaning | Forward handoff |\n| --- | --- | --- |\n| working_phase_1 | Phase 1a product, release and marketing research, with each stage verified before proceeding; Phase 1b independent verification of all three | Verified final paste automatically advances to Phase 2 |\n| working_phase_2 | Build, test and package accepted versions | Codex to Phase 3 |\n| working_phase_3 | Actually release and verify accepted destinations | Codex to Phase 4 |\n| working_phase_4 | Execute and verify the finite initial marketing plan | Codex to Complete |\n| complete | Verified delivery/release/initial marketing receipt | Reopen explicitly for corrections |\n\nForward handoffs are sequential. Research cannot be advanced via the phase control or execution command. Codex execution handoffs require --workflow-version 3, actor codex and factual evidence, recorded in phase_history; the actor label is not authentication or independent verification. Build completion may supply a meaningful title without changing ID/path. Confirmed owner execution overrides remain unverified. Reopening preserves work and revokes a matching completion receipt when applicable.\n\nVersion 2 maps old Phases 1–3 to research Phase 1, old 4 to build Phase 2, old 5 to release Phase 3 and old 6 to marketing Phase 4. Complete is unchanged. Older local records are interpreted according to their original workflow version and upgraded on save, preserving historical evidence, work and progress without inferring approvals.\n\n### Income-model routing\n\nThe protected niche_path selects the model; it is not editable through the paste. The same workflow_version 3 and phase IDs apply. Product headings and completion requirements remain unchanged. Non-product verified records use record_type income_opportunity and the opportunity/implementation/optimization research headings, preparation/execution/optimization phase headings from income_models.py. See [universal workflow](../docs/PORTFOLIO_MANAGER_WORKFLOW.md#universal-income-opportunity-workflow). The day limit is for initial scope; ongoing operation is not an implied completed return. No authorization or actual financial result is inferred from any phase or working flag.\n\n### Pasted research updates\n\nOnly Phase 1 accepts complete replacement research text, with strict JSON frontmatter, optionally enclosed in one Markdown fence. Preserve identity, current phase, workflow, work state, financial evidence, permissions, source IDs and existing history. Planning fields can be revised, including title, draft, record_type, priority, evidence_basis, source_ids, research_verification, research_verdict, platforms_proposed, next_action, last_reviewed and the delivery window. The day limit is shared across all stages and phases.\n\nproject_update_base_sha256 is the exact temporary BASE_SHA256 fingerprint from the copied prompt. Phase 1a must not declare verification complete. In Phase 1b only, project_update_phase_1b may be \"verified\" after all three internal stage approvals (research_verification.phase_1, phase_2, phase_3 applicable research stages), a GO verdict, a substantive non-draft record and complete required headings with content and research URLs. A verified valid paste automatically advances to Phase 2 in one transaction. Other drafts remain in Phase 1. Even a no-change Phase 1b review returns the full record. Both transport fields are removed. The importer checks schema, identity, snapshot and structure, not independent truth of market claims. The original bytes are backed up under ignored .local/project_backups/<ID>/. Invalid metadata, concurrent edits and rebuild failure leave the prior record/views intact. Work artifacts, execution permissions and paid evidence are never created or replaced by paste.\n\n### Progress, important data and URLs\n\nEach execution-phase checkpoint records the exact plain-text line `Phase N completion estimate: X% (best guess)` for N=2,3,4. Include the basis, completed and remaining checklist, evidence, blockers, decisions, external-effect state and one next action. This is an estimate, not a measured fact or evidence of completion. The owner-selected project day limit covers all four phases; required external delays remain visible.\n\nMaintain an Important data and URLs ledger incrementally for useful artifact paths, versions/hashes, IDs, configuration/results/commands/costs and source/docs/build/preview/live/upload/purchase/download/edit/admin/marketing/support/analytics links. Record purpose, status and last checked date, preserve retired URLs, and distinguish planned destinations from observed live pages. Do not put passwords, tokens, signed session URLs or private customer/payment data in public records.\n\n### Durable completion receipts and recoverable niche deletion\n\nOn verified Phase 4 completion, `completed_projects/<PROJECT-ID>.json` records a factual description and model-specific evidence. Products require at least one verified sale/access link and one verified marketing link. Non-products require a factual execution/review summary and a sanitized, regular, nonempty UTF-8 Markdown/text file in their own work/ supplied via --outcome-evidence (receipt stores its path and SHA-256). Content also requires a public content/access link; service, investment and reward do not require fictional marketing URLs. Codex supplies them after checking; the owner is not asked to enter links or click Complete. A receipt is independent of the original project folder and survives its removal. Completion does not assert sales, profit or commercial validation.\n\nA confirmed niche/subniche deletion moves the selected subtree to `.local/deleted_niches/` and rebuilds the active view. Historical archives and completion receipts remain independent. References from surviving active projects must be resolved before deletion; restoration requires reviewing original paths and ID collisions. New niches start Not Working. The original taxonomy counts are historical starting structure, not a restriction against owner-created or deleted niches.\n"
     },
     {
       "path": "QA_REPORT.md",

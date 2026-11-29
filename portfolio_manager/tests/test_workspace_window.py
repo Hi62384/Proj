@@ -350,6 +350,45 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(reopened.research_budget.text(), '50.25')
             reopened._test_close()
 
+    def test_investment_prompt_and_phase_controls_use_adaptive_labels(self):
+        from business_portfolio.tools.build_browser import parse_project
+        from portfolio_manager.project_management import create_project
+        from portfolio_manager.project_update import snapshot_sha256, replace_project_text
+        from business_portfolio.tools.income_models import research_sections
+        from portfolio_manager.tests.test_project_update import verified_fields
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-085')
+            self._copy_templates(repo)
+            folder = repo / 'business_portfolio/niches/investing'
+            folder.mkdir()
+            (folder / 'NICHE.json').write_text(json.dumps(dict(
+                id='N-test-investing', title='Investing', parent=None, path='investing',
+                priority=1, working=True)), encoding='utf-8')
+            project = create_project(repo, folder.relative_to(repo).as_posix())
+            path = repo / project['path']
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(project['path']))
+            window._copy_megaprompt('research')
+            copied = self.app.clipboard().text()
+            self.assertIn('INCOME_MODEL: investment', copied)
+            self.assertIn('### Stage 1 — Opportunity research', copied)
+            self.assertIn('Research an income opportunity', window.prompt_menu.actions()[0].text())
+            raw = path.read_text(encoding='utf-8')
+            meta, _ = parse_project(raw)
+            body = '# Fictional fund research\n\n' + '\n\n'.join(
+                h + '\n\nFictional check: https://example.org/evidence' for h in research_sections(meta))
+            meta.update(title='Fictional fund', record_type='income_opportunity', draft=False,
+                        project_update_base_sha256=snapshot_sha256(raw), **verified_fields())
+            replace_project_text(repo, project['path'], '---\n' + json.dumps(meta) + '\n---\n' + body)
+            window._refresh_prompt_menu(project['path'])
+            window._preview(project['path'])
+            self.assertEqual(window.copy_prompt.text(), 'Copy preparation prompt')
+            window._copy_megaprompt('phase2')
+            self.assertIn('INCOME_MODEL: investment', self.app.clipboard().text())
+            self.assertIn('Preparation & verification', window.phase_selector.currentText())
+            window._test_close()
+
     def test_idea_dialog_wraps_long_text_and_preserves_input(self):
         from PySide6.QtCore import QTimer
         from PySide6.QtGui import QTextOption

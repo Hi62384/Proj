@@ -1,0 +1,9 @@
+{
+  "id": "N-income-professional-creative-software-add-ons",
+  "title": "Professional Creative Software Add-ons",
+  "parent": "N-business-04",
+  "path": "digital-products/software-apps-and-extensions/platform-specific-apps-and-extensions/professional-creative-software-add-ons",
+  "priority": 200,
+  "working": true,
+  "description": "Substantial integrated tools, not commodity AI wrappers."
+}

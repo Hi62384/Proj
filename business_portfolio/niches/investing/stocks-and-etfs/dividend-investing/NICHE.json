@@ -1,0 +1,9 @@
+{
+  "id": "N-income-dividend-investing",
+  "title": "Dividend Investing",
+  "parent": "N-required-stocks-and-etfs",
+  "path": "investing/stocks-and-etfs/dividend-investing",
+  "priority": 200,
+  "working": true,
+  "description": "Assess total return, distribution sustainability and concentration risk."
+}

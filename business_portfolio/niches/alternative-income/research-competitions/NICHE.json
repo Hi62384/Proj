@@ -1,0 +1,9 @@
+{
+  "id": "N-income-research-competitions",
+  "title": "Research Competitions",
+  "parent": "N-income-alternative-income",
+  "path": "alternative-income/research-competitions",
+  "priority": 200,
+  "working": true,
+  "description": "Legitimate research challenges with attainable scope and eligibility."
+}

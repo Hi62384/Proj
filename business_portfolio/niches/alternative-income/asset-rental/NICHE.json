@@ -1,0 +1,9 @@
+{
+  "id": "N-income-asset-rental",
+  "title": "Asset Rental",
+  "parent": "N-income-alternative-income",
+  "path": "alternative-income/asset-rental",
+  "priority": 200,
+  "working": false,
+  "description": "Defer capital-intensive rentals; research only when assets and operating risk are known."
+}

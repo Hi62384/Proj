@@ -1,0 +1,9 @@
+{
+  "id": "N-income-micro-saas",
+  "title": "Micro-SaaS",
+  "parent": "N-required-software-apps-and-extensions",
+  "path": "digital-products/software-apps-and-extensions/micro-saas",
+  "priority": 200,
+  "working": true,
+  "description": "Recurring specialized functionality; verify hosting and support economics."
+}

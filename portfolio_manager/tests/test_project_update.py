@@ -265,5 +265,128 @@ class ResearchUpdateTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
 
+class AdaptiveIncomeWorkflowTests(unittest.TestCase):
+    setUp = ResearchUpdateTests.setUp
+    replacement = ResearchUpdateTests.replacement
+
+    def make_income_project(self, category):
+        folder = self.repo / 'business_portfolio/niches' / category
+        folder.mkdir()
+        (folder / 'NICHE.json').write_text(json.dumps({
+            'id': 'N-test-' + category, 'title': category.title(),
+            'parent': None, 'path': category, 'priority': 1, 'working': True,
+        }), encoding='utf-8')
+        project = create_project(self.repo, folder.relative_to(self.repo).as_posix())
+        self.selection = project['path']
+        self.path = self.repo / self.selection
+        meta, body = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
+        self.assertIn('### Stage 1 — Opportunity research', body)
+        self.assertIn('## Phase 3 — Execution', body)
+        self.assertFalse(meta['execution_authorized'])
+        return meta, body
+
+    def income_payload(self, *, body=None, updates=None):
+        from business_portfolio.tools.income_models import research_sections
+        raw = self.path.read_text(encoding='utf-8')
+        meta, _ = build_browser.parse_project(raw)
+        if body is None:
+            body = '# Fictional income opportunity\n\n' + '\n\n'.join(
+                heading + '\n\nFictional fixture evidence, not a real financial outcome. '
+                'Source: https://example.org/research-' + str(i)
+                for i, heading in enumerate(research_sections(meta))
+            )
+        meta.update(title='Fictional income opportunity', draft=False,
+                    record_type='income_opportunity', **verified_fields())
+        meta['project_update_base_sha256'] = snapshot_sha256(raw)
+        if updates:
+            meta.update(updates)
+        return '---\n' + json.dumps(meta) + '\n---\n\n' + body + '\n'
+
+    def test_adaptive_models_complete_initial_scope_without_fake_marketing(self):
+        from portfolio_manager.project_lifecycle import set_phase, read_completions
+        from business_portfolio.tools.income_models import income_model
+        for category, model in (('investing', 'investment'), ('digital-content', 'content'),
+                                ('services', 'service'), ('alternative-income', 'reward')):
+            with self.subTest(model=model):
+                meta, _ = self.make_income_project(category)
+                self.assertEqual(income_model(meta), model)
+                original = self.path.read_bytes()
+                for bad in (
+                    self.income_payload(body=VERIFIED_BODY),
+                    self.income_payload(updates={'record_type': 'product_candidate'}),
+                    self.income_payload(updates={'research_verdict': 'NO_GO'}),
+                    self.income_payload(updates={'niche_path': 'demo'}),
+                    self.income_payload(updates={'execution_authorized': True}),
+                    self.income_payload(updates={'research_verification': {'phase_1':'approved','phase_2':'blocked','phase_3':'approved'}}),
+                ):
+                    with self.assertRaises(ValueError):
+                        replace_project_text(self.repo, self.selection, bad)
+                    self.assertEqual(self.path.read_bytes(), original)
+                result = replace_project_text(self.repo, self.selection, self.income_payload())
+                self.assertTrue(result['advanced'])
+                new, _ = build_browser.parse_project(self.path.read_text())
+                self.assertEqual(new['project_phase'], 'working_phase_2')
+                self.assertEqual(new['commercial_validation'], 'unvalidated')
+                self.assertFalse(new['execution_authorized'])
+                self.assertIn('preparation prompt', new['next_action'])
+                for n in (3, 4):
+                    set_phase(self.repo, self.selection, f'working_phase_{n}', actor='codex',
+                              evidence='Fictional fixture for this phase; no external actions.')
+                options = dict(actor='codex', description='Fictional initial scope',
+                               evidence='Fictional verified execution and initial review.')
+                links = {'other_urls': ['https://example.org/content']} if model == 'content' else {}
+                for ref in (None, '../project.md', 'work/missing.md', 'work/../project.md'):
+                    with self.assertRaises(ValueError):
+                        set_phase(self.repo, self.selection, 'complete', outcome_evidence=ref, **options, **links)
+                self.assertEqual(build_browser.parse_project(self.path.read_text())[0]['project_phase'], 'working_phase_4')
+                proof = self.path.parent / 'work/verification.md'
+                proof.write_text('Fictional sanitized initial execution and review evidence.\n', encoding='utf-8')
+                if model == 'content':
+                    with self.assertRaisesRegex(ValueError, 'public content/access'):
+                        set_phase(self.repo, self.selection, 'complete', outcome_evidence='work/verification.md', **options)
+                result = set_phase(self.repo, self.selection, 'complete',
+                                   outcome_evidence='work/verification.md', **options, **links)
+                self.assertEqual(result['project_phase'], 'complete')
+                receipt = next(r for r in read_completions(self.repo) if r['id'] == meta['id'])
+                self.assertEqual(receipt['income_model'], model)
+                self.assertEqual(receipt['marketing_links'], [])
+                self.assertEqual(receipt['sale_links'], [])
+                self.assertEqual(len(receipt['outcome_evidence']['sha256']), 64)
+                self.assertTrue(receipt['outcome_evidence']['path'].endswith('/work/verification.md'))
+                self.assertIn('future returns are not verified', receipt['completion_scope'])
+
+    def test_product_cannot_use_private_evidence_to_bypass_public_links(self):
+        from portfolio_manager.project_lifecycle import set_phase
+        result = replace_project_text(self.repo, self.selection,
+                                      self.replacement(change=verified_fields(), body=VERIFIED_BODY))
+        self.assertTrue(result['advanced'])
+        for n in (3, 4):
+            set_phase(self.repo, self.selection, f'working_phase_{n}', actor='codex', evidence='Fixture')
+        (self.path.parent / 'work/verification.md').write_text('Fixture evidence.')
+        with self.assertRaisesRegex(ValueError, 'marketing link'):
+            set_phase(self.repo, self.selection, 'complete', actor='codex', description='Fixture',
+                      evidence='Fixture', outcome_evidence='work/verification.md',
+                      sale_urls=['https://example.org/store'])
+
+    def test_investment_evidence_rejects_empty_or_linked_files(self):
+        from portfolio_manager.project_lifecycle import set_phase
+        self.make_income_project('investing')
+        replace_project_text(self.repo, self.selection, self.income_payload())
+        for n in (3, 4):
+            set_phase(self.repo, self.selection, f'working_phase_{n}', actor='codex', evidence='Fixture')
+        proof = self.path.parent / 'work/verification.md'
+        proof.write_text('  \n')
+        opts = dict(actor='codex', description='Fixture', evidence='Fixture',
+                    outcome_evidence='work/verification.md')
+        with self.assertRaisesRegex(ValueError, 'empty'):
+            set_phase(self.repo, self.selection, 'complete', **opts)
+        proof.unlink()
+        try:
+            proof.symlink_to(self.path)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        with self.assertRaisesRegex(ValueError, 'linked'):
+            set_phase(self.repo, self.selection, 'complete', **opts)
+
 if __name__ == '__main__':
     unittest.main()

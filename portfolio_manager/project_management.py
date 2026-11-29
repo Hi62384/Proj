@@ -13,6 +13,7 @@ import unicodedata
 import uuid
 
 from business_portfolio.tools import build_browser
+from business_portfolio.tools.income_models import income_model, adaptive_draft_body, PRODUCT
 from .project_lifecycle import _single_writer
 from .workspace import context_path
 
@@ -226,6 +227,9 @@ No project URLs or operational data have been recorded yet. Keep useful non-sens
 
 Completed: empty planning record created. Remaining: all research and execution. Next: copy a Phase 1 prompt.
 '''
+        if income_model(meta) != PRODUCT:
+            meta['evidence_basis'] = 'No income-opportunity research has been performed yet.'
+            body = adaptive_draft_body(title, niche_meta['title'], meta)
         views = _view_snapshot(portfolio)
         folder.mkdir()
         try:

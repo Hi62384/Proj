@@ -1,0 +1,9 @@
+{
+  "id": "N-income-guaranteed-investment-certificates",
+  "title": "Guaranteed Investment Certificates",
+  "parent": "N-required-bonds-gics-and-income-assets",
+  "path": "investing/bonds-gics-and-income-assets/guaranteed-investment-certificates",
+  "priority": 200,
+  "working": true,
+  "description": "Verify insurance, maturity, redemption terms and interest."
+}

@@ -40,6 +40,8 @@ jobs:
         run: python business_portfolio/tools/build_browser.py
       - name: Validate generated index and browser
         run: python business_portfolio/tools/build_browser.py --check
+      - name: Commercial arithmetic and record validation
+        run: python business_portfolio/tools/commercial_checks.py --portfolio business_portfolio
       - name: Offline regression suites
         run: |
           python -m unittest discover -s business_portfolio/tests -v

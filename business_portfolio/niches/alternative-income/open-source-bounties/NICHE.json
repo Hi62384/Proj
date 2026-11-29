@@ -1,0 +1,9 @@
+{
+  "id": "N-income-open-source-bounties",
+  "title": "Open-Source Bounties",
+  "parent": "N-income-alternative-income",
+  "path": "alternative-income/open-source-bounties",
+  "priority": 200,
+  "working": true,
+  "description": "Verified issue bounties and legitimate sponsored contributions."
+}

@@ -1,0 +1,9 @@
+{
+  "id": "N-income-procedural-asset-generators",
+  "title": "Procedural Asset Generators",
+  "parent": "N-required-digital-art-models-and-assets",
+  "path": "digital-products/digital-art-models-and-assets/procedural-asset-generators",
+  "priority": 200,
+  "working": true,
+  "description": "Substantive generators with tested outputs."
+}

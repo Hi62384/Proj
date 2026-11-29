@@ -1,0 +1,9 @@
+{
+  "id": "N-income-balanced-portfolio-etfs",
+  "title": "Balanced Portfolio ETFs",
+  "parent": "N-required-stocks-and-etfs",
+  "path": "investing/stocks-and-etfs/balanced-portfolio-etfs",
+  "priority": 200,
+  "working": true,
+  "description": "Diversified stock/bond allocations; evaluate horizon and risk."
+}

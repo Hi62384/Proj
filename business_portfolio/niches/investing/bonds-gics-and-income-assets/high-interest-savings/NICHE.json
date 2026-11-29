@@ -1,0 +1,9 @@
+{
+  "id": "N-income-high-interest-savings",
+  "title": "High-Interest Savings",
+  "parent": "N-required-bonds-gics-and-income-assets",
+  "path": "investing/bonds-gics-and-income-assets/high-interest-savings",
+  "priority": 200,
+  "working": true,
+  "description": "Verify eligible deposit insurance, rates, liquidity and restrictions."
+}

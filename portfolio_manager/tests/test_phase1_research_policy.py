@@ -191,6 +191,49 @@ class FourPhasePromptPolicyTests(unittest.TestCase):
         ):
             self.assertIn(requirement, prompt)
 
+    def test_phase_one_requires_autonomous_readiness_decision(self):
+        for filename in RESEARCH:
+            with self.subTest(filename=filename):
+                prompt = read(filename)
+                for requirement in (
+                    "Autonomous research decision and Phase 2 readiness",
+                    "The AI, not the owner",
+                    "authorize a Phase 1 technical proof",
+                    "first Phase 2 task",
+                    "No additional owner verification",
+                    "a proposed experiment alone is NOT sufficient for GO",
+                    "next genuinely distinct viable candidate in the SAME invocation",
+                    "CONDITIONAL_PROOF_ONLY is a legacy or intermediate diagnostic label",
+                    "not a completed Phase 1 result",
+                    "Do not loosen any evidence gate",
+                    "Genuine permissions",
+                ):
+                    self.assertIn(requirement, prompt)
+                self.assertLess(prompt.index("Autonomous research decision"),
+                                prompt.index("## Mandatory research execution"))
+        recheck = read(RECHECKS[0])
+        for requirement in (
+            "GO — SAFE TO START PHASE 2",
+            "NO_GO — DO NOT ADVANCE",
+            "RESEARCH_BLOCKED — DO NOT ADVANCE",
+            "Re-run all applicable dependent stages and independent verification",
+            "do not assign research or verification to the owner",
+            "research independently establishes why that experiment is worthwhile",
+        ):
+            self.assertIn(requirement, recheck)
+
+    def test_phase_two_executes_approved_proof_and_stops_if_it_fails(self):
+        prompt = read(EXECUTION[2][0])
+        for requirement in (
+            "automatically perform and evaluate the bounded proof",
+            "do not request a second research approval",
+            "do not proceed to full production or Phase 3",
+            "Genuine access, safety, payment, publication",
+        ):
+            self.assertIn(requirement, prompt)
+        self.assertLess(prompt.index("automatically perform and evaluate the bounded proof"),
+                        prompt.index("2. Implement the complete selected product"))
+
     def test_each_goal_has_only_its_own_sequential_evidence_handoff(self):
         for phase, (filename, next_phase) in EXECUTION.items():
             with self.subTest(phase=phase):

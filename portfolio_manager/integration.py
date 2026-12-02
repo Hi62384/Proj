@@ -30,6 +30,7 @@ class ManagerHost:
         from .accounts import Accounts
         from .coordinator import Coordinator
         from .conversations import Conversations
+        from .communications import Communications
         from .runner import Supervisor
         from .research import ResearchJobs
 
@@ -41,6 +42,7 @@ class ManagerHost:
         self.income_accounts = Accounts(self.coordinator)
         self.research = ResearchJobs(self.coordinator)
         self.conversations = Conversations(self.coordinator, self.research._official_turn)
+        self.communications = Communications(self.coordinator)
         self.workspace_lock = threading.RLock()
 
     def get_workspace(self, ident):
@@ -292,6 +294,7 @@ class ManagerHost:
         return self.coordinator.control()
 
     def emergency_stop(self):
+        self.communications.stop_all()
         self.research.stop_all()
         self.conversations.stop_all()
         self.supervisor.stop_all(emergency=True)
@@ -300,6 +303,7 @@ class ManagerHost:
         self.supervisor.restore()
 
     def close(self):
+        self.communications.close()
         self.conversations.close()
         self.research.close()
         self.supervisor.close()

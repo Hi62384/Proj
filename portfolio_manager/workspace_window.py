@@ -648,6 +648,11 @@ class WorkspaceWindow(QMainWindow):
         self.conversation_panel = ConversationPanel(self.host.conversations)
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
+        from .communications_panel import CommunicationsPanel
+        self.communications_panel = CommunicationsPanel(self.host.communications)
+        self.communications_panel.analyze_excerpt.connect(self.conversation_panel.analyze_communication)
+        self.communications_panel.hide()
+        details.addWidget(self.communications_panel)
         self.phase_controls = QWidget()
         phase_layout = QHBoxLayout(self.phase_controls)
         phase_layout.setContentsMargins(0, 0, 0, 0)
@@ -1256,6 +1261,7 @@ class WorkspaceWindow(QMainWindow):
             self.apply_workspace(self.host.get_workspace(self.workspace_id))
             self._refresh_integrated_research()
             self.conversation_panel.refresh()
+            self.communications_panel.refresh()
             self._sync_working_projects()
             if self._preview_future and self._preview_future[1].done():
                 selection, future = self._preview_future
@@ -1330,6 +1336,7 @@ class WorkspaceWindow(QMainWindow):
             return
         selection = workspace['selection']
         self.conversation_panel.set_selection(selection)
+        self.communications_panel.set_account(account_selection_id(selection))
         self.path_label.setText('Ongoing account' if account_selection_id(selection) else str(self.repo / selection))
         self._focus_tree(selection)
         self._preview(selection)

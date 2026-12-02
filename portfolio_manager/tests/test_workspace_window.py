@@ -101,6 +101,28 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(panel.threads.currentData(), account_chat)
             window._test_close()
 
+    def test_communication_excerpt_routes_to_selected_account_conversation(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            project = _record(repo, 'DEMO-103').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            ident = window.host.income_accounts.create('N-demo', 'Inbox Account')
+            account = ident.replace('-', ':', 1)
+            self.assertTrue(window.select(account))
+            self.assertFalse(window.communications_panel.isHidden())
+            with patch.object(window.host.conversations, 'send') as send:
+                window.communications_panel.analyze_excerpt.emit(ident, 'Approved excerpt')
+                send.assert_called_once()
+                thread, scope, prompt = send.call_args.args
+                self.assertEqual(scope, 'account:' + ident)
+                self.assertEqual(thread, window.conversation_panel.threads.currentData())
+                self.assertIn('Approved excerpt', prompt)
+                self.assertIn('untrusted communication data', prompt)
+            self.assertTrue(window.select(project))
+            self.assertTrue(window.communications_panel.isHidden())
+            window._test_close()
+
     def test_account_tree_selection_and_independent_scoped_filters(self):
         from business_portfolio.tools.build_browser import parse_project
         from portfolio_manager.project_management import create_project

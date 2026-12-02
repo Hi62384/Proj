@@ -91,9 +91,10 @@ def prepare_home(config, paths=None):
 
 
 class Rpc:
-    def __init__(self, config, paths=None, setup_only=False):
+    def __init__(self, config, paths=None, setup_only=False, *, startup_cancelled=None):
         self.config = config
         self.setup_only = setup_only
+        self.startup_cancelled = startup_cancelled
         self.stderr_lines = []
         self.close_lock = threading.Lock()
         if config.execution_backend == 'wsl':
@@ -135,6 +136,8 @@ class Rpc:
         self.reader.start()
         self.stderr_reader.start()
         try:
+            if startup_cancelled and startup_cancelled():
+                raise InterruptedError('Stopped before App Server initialization.')
             self.initialize_result = self.request("initialize", {"clientInfo": {"name": "codex_relay", "title": "Codex Relay", "version": "1.1.0"},
                                         "capabilities": {"experimentalApi": True}})
             self.send({"method": "initialized", "params": {}})
@@ -146,6 +149,8 @@ class Rpc:
         except Exception:
             self.close()
             raise
+        finally:
+            self.startup_cancelled = None
 
     def _read_stderr(self):
         try:
@@ -190,14 +195,17 @@ class Rpc:
             response = self.pending[request_id] = queue.Queue()
         try:
             self.send({"id": request_id, "method": method, "params": params})
-            value = response.get(timeout=timeout)
+            value = self._response(response, timeout)
             if "error" in value:
                 self.last_protocol_error = value["error"]
                 raise protocol_error(method, value['error'])
             return value["result"]
         except queue.Empty:
+            startup = method in {'initialize', 'account/read'}
             error = RelayError('timeout', method, 'App-server did not respond before the deadline.',
-                               action='The outcome may be ambiguous. Review files and the saved thread; no automatic inference retry occurs.')
+                               '\n'.join(self.stderr_lines),
+                               ('App Server startup stopped before a model turn was dispatched.' if startup else
+                                'The outcome may be ambiguous. Review files and the saved thread; no automatic inference retry occurs.'))
             record(self.config.data_dir, error)
             raise error from None
         except RelayError as error:
@@ -206,6 +214,20 @@ class Rpc:
         finally:
             with self.lock:
                 self.pending.pop(request_id, None)
+
+    def _response(self, response, timeout):
+        if self.startup_cancelled is None:
+            return response.get(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while not self.startup_cancelled():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise queue.Empty
+            try:
+                return response.get(timeout=min(.2, remaining))
+            except queue.Empty:
+                continue
+        raise InterruptedError('Stopped during App Server startup.')
 
     def close(self):
         with self.close_lock:
@@ -273,13 +295,38 @@ class Codex:
             finally:
                 self.execution_lock.release()
 
+    def _connect_for_turn(self, paths, cancelled, emit):
+        def stopped():
+            return cancelled.is_set() or self.stop_requested.is_set()
+
+        retryable = {'WSL2', 'initialize', 'account/read'}
+        attempts = 2 if self.config.execution_backend == 'wsl' else 1
+        for attempt in range(attempts):
+            if stopped():
+                raise InterruptedError('Stopped before starting Codex.')
+            try:
+                kwargs = {'paths': paths}
+                if self.rpc_factory is Rpc:
+                    kwargs['startup_cancelled'] = stopped
+                self.rpc = self.rpc_factory(self.config, **kwargs)
+                return
+            except RelayError as error:
+                # Construction has only started the transport and read login
+                # status. Once connected, thread and turn RPCs never retry here.
+                transient = error.stage in retryable and error.category in {'timeout', 'environment.wsl_timeout'}
+                if not transient or attempt + 1 == attempts or stopped():
+                    raise
+                record(self.config.data_dir, error, operation='retry before inference', attempt=attempt + 1)
+                emit('CODEX_PROGRESS', 'App Server startup timed out. Retrying startup before sending the turn.')
+                self.stop_requested.wait(.5)
+
     def run(self, task, prompt, workspace, cancelled, emit, save_thread):
         self.execution_lock.acquire()
         self.thread_id = self.turn_id = None
         self.stop_requested.clear()
         try:
             paths = getattr(workspace, 'paths', task.get('payload', {}).get('paths', []))
-            self.rpc = self.rpc_factory(self.config, paths=paths)
+            self._connect_for_turn(paths, cancelled, emit)
             if cancelled.is_set() or self.stop_requested.is_set():
                 raise InterruptedError('Stopped during startup')
             status = preflight(self.rpc, self.config)  # No thread/inference if OS isolation is unavailable.

@@ -17,6 +17,7 @@ from portfolio_autopilot.codex_relay import messages
 from portfolio_autopilot.codex_relay.codex import Codex, OUTPUT_SCHEMA, prepare_home
 from portfolio_autopilot.codex_relay.config import Config, safe_path
 from portfolio_autopilot.codex_relay.dashboard import make_server
+from portfolio_autopilot.codex_relay.diagnostics import RelayError
 from portfolio_autopilot.codex_relay.github import GitHub, GitHubError
 from portfolio_autopilot.codex_relay.scheduler import Relay
 from portfolio_autopilot.codex_relay.store import Store
@@ -519,6 +520,70 @@ class CodexTests(unittest.TestCase):
         self.assertTrue(all('error' in response for response in rpc.sent))
         self.assertIn(('RESEARCH_SOURCE_OPENED', 'https://example.org/source'), events)
         self.assertEqual(result['summary'], 'Done')
+
+    def test_wsl_retry_settles_startup_without_repeating_turn(self):
+        self.config.execution_backend = 'wsl'
+        rpc = MockRpc(self.config)
+        startup_timeout = RelayError('timeout', 'initialize', 'Fixture startup timeout.')
+        messages = []
+        attempts = []
+
+        def factory(config, **kwargs):
+            attempts.append(kwargs)
+            if len(attempts) == 1:
+                raise startup_timeout
+            return rpc
+
+        with patch('portfolio_autopilot.codex_relay.codex.preflight', return_value={}):
+            result = Codex(self.config, factory, research=True).run(
+                {}, 'Fixture', object(), threading.Event(), lambda *event: messages.append(event), lambda _: None)
+        self.assertEqual(result['kind'], 'result')
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual([name for name, _ in rpc.calls].count('turn/start'), 1)
+        self.assertTrue(any('Retrying startup' in message for _, message in messages))
+        self.assertTrue(rpc.closed)
+
+    def test_wsl_turn_start_timeout_and_auth_failure_do_not_retry(self):
+        self.config.execution_backend = 'wsl'
+
+        class UncertainTurn(MockRpc):
+            def request(self, method, params, **kwargs):
+                if method == 'turn/start':
+                    self.calls.append((method, params))
+                    raise RelayError('timeout', method, 'Fixture uncertain dispatch')
+                return super().request(method, params, **kwargs)
+
+        for rpc, stage in ((UncertainTurn(self.config), 'turn/start'),
+                           (RelayError('authentication', 'account/read', 'Fixture login required'), 'account/read')):
+            with self.subTest(stage=stage):
+                attempts = []
+
+                def factory(config, **kwargs):
+                    attempts.append(kwargs)
+                    if isinstance(rpc, RelayError):
+                        raise rpc
+                    return rpc
+
+                with patch('portfolio_autopilot.codex_relay.codex.preflight', return_value={}):
+                    with self.assertRaises(RelayError) as caught:
+                        Codex(self.config, factory).run(
+                            {}, 'Fixture', object(), threading.Event(), lambda *_: None, lambda _: None)
+                self.assertEqual(caught.exception.stage, stage)
+                self.assertEqual(len(attempts), 1)
+
+    def test_stop_after_startup_timeout_prevents_second_connection(self):
+        self.config.execution_backend = 'wsl'
+        stopped = threading.Event()
+        attempts = []
+
+        def factory(config, **kwargs):
+            attempts.append(kwargs)
+            raise RelayError('timeout', 'WSL2', 'Fixture transient timeout')
+
+        with self.assertRaises(InterruptedError):
+            Codex(self.config, factory).run({}, 'Fixture', object(), stopped,
+                                            lambda *_: stopped.set(), lambda _: None)
+        self.assertEqual(len(attempts), 1)
 
     def test_app_server_start_resume_events_denials_and_schema(self):
         config=self.config;rpc=MockRpc(config);client=Codex(config,lambda c,**kw:rpc)

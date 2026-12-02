@@ -140,6 +140,7 @@ class CompatibilityTests(unittest.TestCase):
     def test_rpc_retains_underlying_error_and_category(self):
         rpc = Rpc.__new__(Rpc); rpc.setup_only = False; rpc.config = self.config
         rpc.pending = {}; rpc.lock = threading.Lock(); rpc.next_id = 0
+        rpc.startup_cancelled = None
         rpc.compatibility = {'version': 'fixture'}
         def send(value):
             rpc.pending[value['id']].put({'error': {'code': -32602, 'message': 'Invalid request: readOnly.access is no longer supported'}})
@@ -153,10 +154,21 @@ class CompatibilityTests(unittest.TestCase):
     def test_rpc_timeout_is_ambiguous_and_not_retried(self):
         rpc = Rpc.__new__(Rpc); rpc.setup_only = False; rpc.config = self.config
         rpc.pending = {}; rpc.lock = threading.Lock(); rpc.next_id = 0; calls = []
+        rpc.startup_cancelled = None; rpc.stderr_lines = []
         rpc.send = calls.append
         with self.assertRaises(RelayError) as caught: rpc.request('turn/start', {}, timeout=0)
         self.assertEqual(caught.exception.category, 'timeout')
         self.assertEqual(len(calls), 1)
+
+    def test_initialization_wait_observes_cancellation(self):
+        rpc = Rpc.__new__(Rpc); rpc.setup_only = False; rpc.config = self.config
+        rpc.pending = {}; rpc.lock = threading.Lock(); rpc.next_id = 0
+        stopped = threading.Event()
+        rpc.startup_cancelled = stopped.is_set
+        rpc.send = lambda _: stopped.set()
+        with self.assertRaisesRegex(InterruptedError, 'during App Server startup'):
+            rpc.request('initialize', {}, timeout=60)
+        self.assertFalse(rpc.pending)
 
     def test_unsupported_cli_schema_fails_before_app_server_start(self):
         exe = self.base / 'fixture.exe'; exe.write_bytes(b'not an executable')

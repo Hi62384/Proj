@@ -7,24 +7,63 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 from portfolio_autopilot.codex_relay.codex import Codex
 from portfolio_autopilot.codex_relay.diagnostics import RelayError, sanitize
 from portfolio_manager.runner import IsolatedWorkspace, OfficialExecutor
+from portfolio_manager.integration import ManagerHost
 from portfolio_manager.tests.test_runner import _record
+
+
+def check_research(repo, private):
+    host = ManagerHost(repo, private)
+    stopped = threading.Event()
+    deadline = threading.Timer(150, stopped.set)
+    opened = []
+
+    def capture(kind, value):
+        if kind == 'RESEARCH_SOURCE_OPENED':
+            opened.append(value)
+
+    deadline.start()
+    try:
+        result = host.research._official_turn(
+            uuid4().hex, '1a',
+            'Disposable public-source check. Use hosted web search to directly open https://example.com/. '
+            'Return only the verified page heading and examined URL in the result summary.',
+            stopped, capture, lambda _: None)
+        verified = (result.get('kind') == 'result' and 'example domain' in result.get('summary', '').lower()
+                    and any(urlsplit(url).hostname == 'example.com' for url in opened))
+        print(json.dumps({'research': 'passed' if verified else 'unverified', 'source_open_verified': verified}))
+        return 0 if verified else 4
+    except (RuntimeError, OSError, ValueError) as error:
+        print(json.dumps({'research': 'blocked', 'error': sanitize(error),
+                          'stage': getattr(error, 'stage', None), 'category': getattr(error, 'category', None),
+                          'detail': getattr(error, 'detail', '')[:700]}))
+        return 4
+    finally:
+        deadline.cancel()
+        host.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inference', action='store_true', help='Run one synthetic ChatGPT turn after successful preflight.')
     parser.add_argument('--native', action='store_true', help='Check the native Windows backend instead of the provisioned Relay backend.')
+    parser.add_argument('--research', action='store_true', help='Check one public source through the actual hosted research path.')
     args = parser.parse_args()
+    if args.research and (args.inference or args.native):
+        parser.error('--research checks the production research path and is a separate mode.')
     with tempfile.TemporaryDirectory(prefix='portfolio-manager-runtime-check-') as temp:
         base = Path(temp)
         repo = base / 'repo'
         private = repo / 'business_portfolio' / '.local' / 'portfolio-manager'
         private.mkdir(parents=True)
         project = _record(repo, 'FAKE-001')
+        if args.research:
+            return check_research(repo, base / 'state')
         expected = 'PORTFOLIO MANAGER FICTIONAL CHECK.'
         claim = {
             'project_id': 'FAKE-001', 'task_id': 'prepare',

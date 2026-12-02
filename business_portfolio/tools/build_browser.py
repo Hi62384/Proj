@@ -158,10 +158,9 @@ def ensure_acyclic(mapping: dict[str, str | None], label: str):
 def historical_checksum(raw: bytes, expected: tuple[str, int] | None = None) -> tuple[str, int]:
     """Verify original archive bytes even when Git normalized old CRLF text.
 
-    Three preserved archive Markdown files were committed as LF by text=auto
-    while their checksums were created on CRLF source bytes. A byte-identical
-    CRLF reconstitution must match the declared digest and size; never waive a
-    hash check just because the physical file uses LF.
+    Git can normalize original CRLF files to LF or expand LF on checkout.
+    Accept a newline conversion only when the exact declared digest and size
+    match. Reject mixed newlines rather than guessing the original bytes.
     """
     actual = (hashlib.sha256(raw).hexdigest(), len(raw))
     if expected is None or actual == expected:
@@ -171,6 +170,12 @@ def historical_checksum(raw: bytes, expected: tuple[str, int] | None = None) -> 
         restored = (hashlib.sha256(original).hexdigest(), len(original))
         if restored == expected:
             return restored
+    if b'\r\n' in raw:
+        normalized = raw.replace(b'\r\n', b'\n')
+        if b'\r' not in normalized and normalized.count(b'\n') == raw.count(b'\r\n'):
+            restored = (hashlib.sha256(normalized).hexdigest(), len(normalized))
+            if restored == expected:
+                return restored
     return actual
 
 

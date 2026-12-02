@@ -39,6 +39,89 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_working_projects_persist_and_open_in_tree(self):
+        from PySide6.QtWidgets import QProgressBar
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            one = _record(repo, 'DEMO-090').relative_to(repo).as_posix()
+            two = _record(repo, 'DEMO-091').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(one))
+            self.assertFalse(window.project_working.isHidden())
+            self.assertFalse(window.project_working.isChecked())
+            tree_root = window.tree.topLevelItem(0)
+            window.project_working.setChecked(True)
+            self.assertIs(window.tree.topLevelItem(0), tree_root)
+            self.assertEqual(window.working_projects_list.count(), 1)
+            self.assertIn('Fictional DEMO-090', window.working_projects_list.item(0).text())
+            row = window.working_projects_list.itemWidget(window.working_projects_list.item(0))
+            self.assertIsNotNone(row.findChild(QProgressBar))
+            self.assertTrue(window.select(two))
+            self.assertFalse(window.project_working.isChecked())
+            window.working_projects_list.itemClicked.emit(window.working_projects_list.item(0))
+            self.assertEqual(window.workspace_state['selection'], one)
+            self.assertEqual(window.tree.currentItem().data(0, ROLE), one)
+            window._test_close()
+            reopened = self._open_window(repo, root / 'state')
+            self.assertEqual(reopened.working_projects_list.count(), 1)
+            self.assertTrue(reopened.select(one))
+            self.assertTrue(reopened.project_working.isChecked())
+            reopened.project_working.setChecked(False)
+            self.assertEqual(reopened.working_projects_list.count(), 0)
+            reopened._test_close()
+
+    def test_working_project_progress_weights_phases_and_handles_missing_estimates(self):
+        from portfolio_manager.workspace_window import overall_project_progress
+        for phase, estimate, expected in ((1, 40, 10), (2, 50, 38), (3, 80, 70), (4, 100, 100)):
+            meta = {'workflow_version': 3, 'project_phase': f'working_phase_{phase}'}
+            body = f'Phase {phase} completion estimate: 10% (best guess)\nPhase {phase} completion estimate: {estimate}% (best guess)'
+            with self.subTest(phase=phase):
+                self.assertEqual(overall_project_progress(meta, body), (expected, True))
+                self.assertEqual(overall_project_progress(meta, ''), ((phase - 1) * 25, False))
+        self.assertEqual(overall_project_progress({'workflow_version': 3, 'project_phase': 'complete'}, ''), (100, True))
+        migrated = {'workflow_version': 3, 'project_phase': 'working_phase_2', 'workflow_v3_migration': { 'old': 2 }}
+        self.assertEqual(overall_project_progress(migrated, 'Phase 2 completion estimate: 90%\n## Four-phase workflow migration\nNo new estimate.'), (25, False))
+        self.assertEqual(overall_project_progress(migrated, 'Phase 2 completion estimate: 90%\n## Four-phase workflow migration\nPhase 2 completion estimate: 20%'), (30, True))
+
+    def test_all_phase_prompts_require_estimate_in_project_record(self):
+        from portfolio_manager.workspace_window import PROMPTS
+        root = Path(__file__).resolve().parents[2]
+        for option, (_, filename, _) in PROMPTS.items():
+            phase = '1' if option in ('research', 'idea', 'recheck') else option[-1]
+            with self.subTest(option=option):
+                prompt = (root / filename).read_text(encoding='utf-8')
+                self.assertIn(f'Phase {phase} completion estimate: N% (best guess)', prompt)
+                self.assertIn('project', prompt)
+
+    def test_working_project_toggle_syncs_between_windows(self):
+        from portfolio_manager.workspace_window import WorkspaceWindow
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            project = _record(repo, 'DEMO-092').relative_to(repo).as_posix()
+            host = ManagerHost(repo, root / 'state')
+            windows = []
+            try:
+                for client in ('a' * 32, 'b' * 32):
+                    window = WorkspaceWindow(host, host.workspace(client, {'path': project}),
+                                             on_emergency=lambda:None, on_stop_all=lambda:None,
+                                             on_access=lambda:None, on_close=lambda _:None)
+                    window._entry_future.result(timeout=10)
+                    window.sync()
+                    windows.append(window)
+                windows[0].project_working.setChecked(True)
+                windows[1].sync()
+                self.assertTrue(windows[1].project_working.isChecked())
+                self.assertEqual(windows[1].working_projects_list.count(), 1)
+                windows[1].project_working.setChecked(False)
+                windows[0].sync()
+                self.assertFalse(windows[0].project_working.isChecked())
+                self.assertEqual(windows[0].working_projects_list.count(), 0)
+            finally:
+                for window in windows:
+                    window.close()
+                    window._pool.shutdown(wait=True, cancel_futures=True)
+                host.close()
+
     def test_business_niches_show_order_and_counts(self):
         repo=Path(__file__).resolve().parents[2]
         rows=niche_entries(repo)

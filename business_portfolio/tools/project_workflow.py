@@ -63,9 +63,11 @@ def upgrade_record(meta: dict, body: str) -> tuple[dict, str]:
 def progress_estimate(meta: dict, body: str) -> str | None:
     """Show only estimates belonging to the current numbered workflow."""
     phase = phase_of(meta)
-    if phase not in (PHASE_2, PHASE_3, PHASE_4):
+    if phase not in (PHASE_1, PHASE_2, PHASE_3, PHASE_4):
         return None
     version = meta.get("workflow_version", 1)
+    if phase == PHASE_1 and version != VERSION:
+        return None  # Historical research phase numbers do not map one-to-one.
     if version == VERSION and meta.get("workflow_v3_migration"):
         # Earlier identical numbers refer to different activities. New
         # checkpoints are appended below the migration note.

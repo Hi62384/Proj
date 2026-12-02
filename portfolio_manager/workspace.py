@@ -87,6 +87,20 @@ class ChatWorkspaces:
             )""")
             db.execute('CREATE TABLE IF NOT EXISTS chat_workspace_secret(id INTEGER PRIMARY KEY, secret BLOB NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS chat_workspace_detached(client TEXT PRIMARY KEY)')
+            db.execute('CREATE TABLE IF NOT EXISTS working_projects(project_id TEXT PRIMARY KEY)')
+
+    def working_projects(self):
+        with self.coordinator._database() as db:
+            return {row['project_id'] for row in db.execute('SELECT project_id FROM working_projects')}
+
+    def set_project_working(self, project_id, working):
+        if not isinstance(project_id, str) or not project_id.strip() or type(working) is not bool:
+            raise ValueError('A project ID and working status are required.')
+        with self.coordinator._database(write=True) as db:
+            if working:
+                db.execute('INSERT OR IGNORE INTO working_projects(project_id) VALUES (?)', (project_id,))
+            else:
+                db.execute('DELETE FROM working_projects WHERE project_id=?', (project_id,))
 
     @staticmethod
     def _public(row):

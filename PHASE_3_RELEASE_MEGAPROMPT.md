@@ -49,7 +49,7 @@ For migrated records, append new execution checkpoints and estimates below the `
 
 At **every checkpoint** update project.md and report in chat:
 
-- The exact completion-estimate line prescribed for this phase, with an honest best guess even if uncertain, a short basis and what remains. Estimates may go down after discoveries; 100% requires the phase's completion conditions.
+- Save the exact plain-text line `Phase 3 completion estimate: N% (best guess)` in the canonical project.md at every checkpoint, replacing N with an honest whole-number estimate from 0 to 100; also report it in chat with a short basis and what remains. Do not leave the estimate only in chat. Estimates may go down after discoveries; 100% requires the phase's completion conditions.
 - Completed work with observed evidence, separate remaining `[ ]` tasks and completed `[x]` tasks, current blockers, scope decisions and one concrete next action.
 - **Any important data or URLs** found or created: artifact paths, versions/hashes, platform/project/submission IDs, requirements and limits, configuration choices, results, reproducible commands, costs and actual external effects. Save them when encountered, not only at final delivery.
 - The **Important data and URLs** ledger: platform/purpose, exact URL or safe identifier/path, type (source, docs, build, preview/demo, submission, live site, sale/download, edit/admin, marketing, analytics, support), observed status (planned/draft/submitted/live/verified/blocked/retired), version and last checked date. Label planned destinations clearly. Preserve historical URLs and say which superseded them. Never save passwords, tokens, session cookies, signed credential links or private customer/payment records in the public project file.

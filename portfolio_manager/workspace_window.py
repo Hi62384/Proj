@@ -6,12 +6,13 @@ import html
 import hashlib
 from pathlib import Path, PurePosixPath
 import re
+import sqlite3
 import time
 
 from PySide6.QtCore import QEvent, QRect, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QIcon, QImageReader, QPainter, QPixmap, QTextOption
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-                               QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTextBrowser,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter, QTextBrowser,
                                QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .workspace import context_path
@@ -114,6 +115,17 @@ def project_record_leaf(name):
     item = PurePosixPath(name)
     return (item.name == 'project.md' or
             (item.parent.name == 'projects' and item.suffix.lower() == '.md'))
+
+
+def overall_project_progress(meta, body):
+    """Estimate four equally weighted phases, without inventing missing estimates."""
+    from business_portfolio.tools.project_workflow import phase_of, progress_estimate
+    phase = phase_of(meta)
+    if phase == 'complete':
+        return 100, True
+    number = int(phase[-1])
+    estimate = progress_estimate(meta, body)
+    return round((number - 1) * 25 + (int(estimate) / 4 if estimate is not None else 0)), estimate is not None
 
 
 def tree_parent(name):
@@ -285,6 +297,8 @@ class WorkspaceWindow(QMainWindow):
         self._completed_entries = []
         self._niche_entries = []
         self._working_signature = None
+        self._working_project_ids = None
+        self._working_list_dirty = True
         self._signature_future = None
         self._next_signature_check = 0.0
         self._research_prompt = None
@@ -421,7 +435,15 @@ class WorkspaceWindow(QMainWindow):
         self.tree.itemSelectionChanged.connect(self._select_file)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.itemChanged.connect(self._niche_working_changed)
-        layout.addWidget(self.tree)
+        layout.addWidget(self.tree, 1)
+        self.working_projects_label = QLabel('Working projects')
+        layout.addWidget(self.working_projects_label)
+        self.working_projects_list = QListWidget()
+        self.working_projects_list.setAccessibleName('Working projects')
+        self.working_projects_list.setMaximumHeight(160)
+        self.working_projects_list.itemClicked.connect(self._open_working_project)
+        self.working_projects_list.itemActivated.connect(self._open_working_project)
+        layout.addWidget(self.working_projects_list)
         splitter.addWidget(navigator)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
@@ -453,6 +475,11 @@ class WorkspaceWindow(QMainWindow):
         self.path_label.setWordWrap(True)
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         details.addWidget(self.path_label)
+        self.project_working = QCheckBox('Working on this project')
+        self.project_working.setToolTip('Mark this project for your working list. This does not start work or authorize actions.')
+        self.project_working.toggled.connect(self._set_project_working)
+        self.project_working.hide()
+        details.addWidget(self.project_working)
         self.niche_tools = QWidget()
         niche_layout = QHBoxLayout(self.niche_tools)
         niche_layout.setContentsMargins(0, 0, 0, 0)
@@ -915,6 +942,7 @@ class WorkspaceWindow(QMainWindow):
 
     def sync(self):
         try:
+            self._sync_working_projects()
             self._finish_project_creation()
             self._finish_project_deletion()
             if self._entries_ready and self._tree_mode in {'projects', 'niches', 'completed'}:
@@ -937,6 +965,7 @@ class WorkspaceWindow(QMainWindow):
                                projects != self._project_entries or history != self._history_entries or
                                completed != self._completed_entries)
                     self._project_entries, self._history_entries, self._completed_entries, self._niche_entries = projects, history, completed, niches
+                    self._working_list_dirty = True
                     self._entries_ready = True
                     self._working_signature = signature
                     self._update_working_count()
@@ -1005,7 +1034,7 @@ class WorkspaceWindow(QMainWindow):
                     self.search_status.setText(message)
                     self.search_status.show()
                     self._focus_tree(self.workspace_state['selection'])
-        except (ValueError, OSError, RuntimeError) as error:
+        except (ValueError, OSError, RuntimeError, sqlite3.Error) as error:
             self.notice.setText(str(error)[:400])
             self.notice.show()
 
@@ -1158,11 +1187,80 @@ class WorkspaceWindow(QMainWindow):
         except (ValueError, OSError, TypeError):
             return None
 
+    def _sync_working_projects(self):
+        ids = self.host.workspaces.working_projects()
+        if ids != self._working_project_ids:
+            self._working_project_ids = ids
+            self._working_list_dirty = True
+        if self._working_list_dirty:
+            from business_portfolio.tools.build_browser import parse_project
+            rows = []
+            if ids:
+                for name, directory in self._project_entries:
+                    if directory or not project_record_leaf(name):
+                        continue
+                    try:
+                        meta, body = parse_project(context_path(self.repo, name).read_text(encoding='utf-8'), name)
+                        if meta.get('id') in ids:
+                            progress, measured = overall_project_progress(meta, body)
+                            rows.append((meta.get('title', meta['id']), meta['id'], name, progress, measured))
+                    except (OSError, ValueError, TypeError, KeyError):
+                        continue
+            with QSignalBlocker(self.working_projects_list):
+                self.working_projects_list.clear()
+                for title, project_id, name, progress, measured in sorted(rows, key=lambda row: (row[0].casefold(), row[1])):
+                    item = QListWidgetItem(project_id + ' · ' + title, self.working_projects_list)
+                    item.setData(ROLE, name)
+                    item.setToolTip(name)
+                    row_widget = QWidget()
+                    row_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                    row_layout = QVBoxLayout(row_widget)
+                    row_layout.setContentsMargins(4, 2, 4, 2)
+                    row_layout.setSpacing(2)
+                    label = QLabel(project_id + ' · ' + title)
+                    label.setTextFormat(Qt.TextFormat.PlainText)
+                    row_layout.addWidget(label)
+                    bar = QProgressBar()
+                    bar.setAccessibleName('Overall project progress for ' + title)
+                    bar.setRange(0, 100)
+                    bar.setValue(progress)
+                    bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + phase estimate unavailable')
+                    row_layout.addWidget(bar)
+                    item.setSizeHint(row_widget.sizeHint())
+                    self.working_projects_list.setItemWidget(item, row_widget)
+            self.working_projects_label.setText(f'Working projects ({len(rows)})')
+            self._working_list_dirty = False
+        selection = self.workspace_state.get('selection') if self.workspace_state else None
+        current = self._current_project(selection)
+        with QSignalBlocker(self.project_working):
+            self.project_working.setVisible(current is not None and self._tree_mode == 'projects')
+            self.project_working.setChecked(bool(current and current[2].get('id') in ids))
+
+    def _set_project_working(self, enabled):
+        current = self._current_project()
+        if not current:
+            return
+        try:
+            self.host.workspaces.set_project_working(current[2]['id'], bool(enabled))
+            self._sync_working_projects()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText('Could not update working project: ' + str(error)[:400])
+            self.notice.show()
+            self._sync_working_projects()
+
+    def _open_working_project(self, item):
+        selection = item.data(ROLE)
+        if self.select(selection):
+            self.reveal_selected_project()
+
     def _refresh_prompt_menu(self, selection=None):
         """Offer research on a project, and creation tools on a niche."""
         selection = selection if selection is not None else (
             self.workspace_state.get('selection') if self.workspace_state else '')
         current = self._current_project(selection) if self._tree_mode == 'projects' else None
+        with QSignalBlocker(self.project_working):
+            self.project_working.setVisible(current is not None)
+            self.project_working.setChecked(bool(current and current[2].get('id') in (self._working_project_ids or set())))
         niche = (self._selected_niche(selection)
                  if not current and self._tree_mode in {'projects', 'niches'} else None)
         key = ('project', selection, current[3]) if current else (

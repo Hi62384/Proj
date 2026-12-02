@@ -209,6 +209,45 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIs(window._workspace_pages.currentWidget(), window._explorer_page)
             window._test_close()
 
+    def test_resource_dialog_applies_shared_limits(self):
+        from portfolio_manager.resource_dialog import ResourceDialog
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            window = self._open_window(repo, root / 'state')
+            dialog = ResourceDialog(window, window.host.resources, window.host.account_browsers)
+            dialog.inputs['ai_turns'].setValue(3)
+            dialog.inputs['max_workers'].setValue(2)
+            dialog.inputs['browser_sessions'].setValue(4)
+            dialog.reduced.setChecked(True)
+            dialog.save()
+            state = window.host.resources.snapshot()
+            self.assertEqual((state['ai_turns'], state['effective_ai_turns']), (3, 1))
+            self.assertEqual((state['browser_sessions'], state['effective_browsers']), (4, 1))
+            self.assertEqual(window.host.coordinator.control()['max_workers'], 2)
+            window._test_close()
+
+    def test_project_priority_edit_is_used_for_the_next_claim(self):
+        from PySide6.QtWidgets import QInputDialog
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            first = _record(repo, 'FAKE-001').relative_to(repo).as_posix()
+            _record(repo, 'FAKE-002')
+            self._copy_templates(repo)
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(first))
+            with patch.object(QInputDialog, 'getItem', return_value=('P3', True)):
+                window.edit_project_priority.click()
+            window._project_field_edit.result(timeout=10)
+            window.sync()
+            self.assertEqual(window.edit_project_priority.text(), 'Priority P3…')
+            coordinator = window.host.coordinator
+            worker = coordinator.register('demo', kind='manual')
+            self.assertEqual(coordinator.claim(worker['id'])['project_id'], 'FAKE-002')
+            window._test_close()
+
     def test_account_browser_preview_follows_only_the_selected_account(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

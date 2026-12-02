@@ -1,5 +1,6 @@
 """Persistent two-pass Phase 1 research through the restricted Codex runtime."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -37,10 +38,11 @@ def _stopped(coordinator):
 
 
 class ResearchJobs:
-    def __init__(self, coordinator, turn=None):
+    def __init__(self, coordinator, turn=None, *, resources=None):
         self.coordinator = coordinator
         self.repo = Path(coordinator.repo)
         self.turn = turn or self._official_turn
+        self.resources = resources
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='portfolio-research')
         self.lock = threading.Lock()
         self.active = {}
@@ -286,11 +288,16 @@ class ResearchJobs:
                 with self.lock:
                     self.progress[ident] = value[-24_000:]
 
-        self._update(ident, status='running', stage=stage, detail='Researching public sources' if stage == '1a'
-                     else 'Checking the draft in a separate conversation')
         thread_field = 'thread_a' if stage == '1a' else 'thread_b'
-        answer = self.turn(ident, stage, self._prompt(request, draft), stop, emit,
-                           lambda thread: self._update(ident, **{thread_field: thread}))
+        self._update(ident, status='queued', stage=stage, detail='Waiting for AI capacity')
+        slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
+        with slot as granted:
+            if not granted or _stopped(self.coordinator):
+                raise InterruptedError('Research stopped before its AI turn.')
+            self._update(ident, status='running', detail='Researching public sources' if stage == '1a'
+                         else 'Checking the draft in a separate conversation')
+            answer = self.turn(ident, stage, self._prompt(request, draft), stop, emit,
+                               lambda thread: self._update(ident, **{thread_field: thread}))
         if stop.is_set():
             raise InterruptedError('Research stopped.')
         if answer['kind'] == 'result' and not sources:

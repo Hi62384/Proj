@@ -35,17 +35,19 @@ class ManagerHost:
         from .finances import Finances
         from .runner import Supervisor
         from .research import ResearchJobs
+        from .resources import ResourceLimits
 
         self.repo = Path(repo).resolve()
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
         self.coordinator.recover_controller()
-        self.supervisor = Supervisor(self.coordinator)
+        self.resources = ResourceLimits(self.coordinator)
+        self.supervisor = Supervisor(self.coordinator, resources=self.resources)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
         self.finances = Finances(self.income_accounts)
-        self.account_browsers = AccountBrowsers(self.income_accounts)
-        self.research = ResearchJobs(self.coordinator)
-        self.conversations = Conversations(self.coordinator, self.research._official_turn)
+        self.account_browsers = AccountBrowsers(self.income_accounts, resources=self.resources)
+        self.research = ResearchJobs(self.coordinator, resources=self.resources)
+        self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources)
         self.communications = Communications(self.coordinator)
         self.workspace_lock = threading.RLock()
 

@@ -318,7 +318,7 @@ class WorkspaceWindow(QMainWindow):
         # the Qt event loop and separate from navigation/preview workers.
         self._creation_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='workspace-create')
         self._project_creation = None
-        self._deadline_edit = None
+        self._project_field_edit = None
         self._project_deletion = None
         self._worker_start = None
         self._worker_scope = None
@@ -424,6 +424,7 @@ class WorkspaceWindow(QMainWindow):
         self.finances_action = menu.addAction('Financial performance')
         self.finances_action.setCheckable(True)
         self.finances_action.toggled.connect(self._show_finances)
+        menu.addAction('Resource limits…', self._edit_resources)
         self._worker_stop_all = on_stop_all
         self._worker_emergency = on_emergency
         if on_access is not None:
@@ -496,6 +497,15 @@ class WorkspaceWindow(QMainWindow):
         else:
             self._workspace_pages.setCurrentWidget(self._explorer_page)
         self.finances_action.setText('Back to Projects' if visible else 'Financial performance')
+
+    def _edit_resources(self):
+        from .resource_dialog import ResourceDialog
+
+        dialog = ResourceDialog(self, self.host.resources, self.host.account_browsers)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _sync_worker_scope(self, selection):
         if self.worker_manager_panel is None:
@@ -667,7 +677,12 @@ class WorkspaceWindow(QMainWindow):
         details.addWidget(self.project_planning)
         self.edit_project_platforms = QPushButton('Edit project platform tags')
         self.edit_project_platforms.clicked.connect(self._edit_project_tags)
-        details.addWidget(self.edit_project_platforms)
+        self.edit_project_priority = QPushButton('Edit priority…')
+        self.edit_project_priority.clicked.connect(self._edit_priority)
+        project_classification = QHBoxLayout()
+        project_classification.addWidget(self.edit_project_platforms, 1)
+        project_classification.addWidget(self.edit_project_priority)
+        details.addLayout(project_classification)
         self.niche_tools = QWidget()
         niche_layout = QHBoxLayout(self.niche_tools)
         niche_layout.setContentsMargins(0, 0, 0, 0)
@@ -1345,10 +1360,11 @@ class WorkspaceWindow(QMainWindow):
             if time.monotonic() >= self._next_account_check:
                 self._next_account_check = time.monotonic() + 1
                 self._sync_account_tree()
-            if self._deadline_edit is not None and self._deadline_edit.done():
-                future, self._deadline_edit = self._deadline_edit, None
+            if self._project_field_edit is not None and self._project_field_edit.done():
+                future, self._project_field_edit = self._project_field_edit, None
                 self.edit_deadline.setEnabled(True)
                 self.edit_project_platforms.setEnabled(True)
+                self.edit_project_priority.setEnabled(True)
                 future.result()
             self._finish_project_creation()
             self._finish_project_deletion()
@@ -1807,7 +1823,10 @@ class WorkspaceWindow(QMainWindow):
         active = current is not None and current[3] != 'complete'
         self.project_planning.setVisible(active)
         self.edit_project_platforms.setVisible(active)
+        self.edit_project_priority.setVisible(active)
         if active:
+            priority = current[2].get('priority')
+            self.edit_project_priority.setText(f'Priority {priority}…' if priority else 'Edit priority…')
             due = current[2].get('due_date')
             self.deadline_label.setText('Due ' + due + ' (UTC)' if due else 'No deadline set')
         self.research_tools.setVisible(active)
@@ -2028,7 +2047,7 @@ class WorkspaceWindow(QMainWindow):
 
     def _edit_project_deadline(self):
         current = self._current_project()
-        if not current or self._deadline_edit is not None:
+        if not current or self._project_field_edit is not None:
             return
         path, _, meta, _ = current
         try:
@@ -2037,7 +2056,7 @@ class WorkspaceWindow(QMainWindow):
                                                  text=meta.get('due_date', ''))
             if accepted:
                 from .project_management import set_project_deadline
-                self._deadline_edit = self._creation_pool.submit(set_project_deadline, self.repo, path, due.strip(),
+                self._project_field_edit = self._creation_pool.submit(set_project_deadline, self.repo, path, due.strip(),
                                                                   expected_sha256=expected)
                 self.edit_deadline.setEnabled(False)
         except OSError as error:
@@ -2046,7 +2065,7 @@ class WorkspaceWindow(QMainWindow):
 
     def _edit_project_tags(self):
         current = self._current_project()
-        if not current or self._deadline_edit is not None:
+        if not current or self._project_field_edit is not None:
             return
         path, _, meta, _ = current
         try:
@@ -2056,10 +2075,34 @@ class WorkspaceWindow(QMainWindow):
             if accepted:
                 from .project_management import set_project_platform_tags
                 tags = [tag.strip() for tag in value.split(',') if tag.strip()]
-                self._deadline_edit = self._creation_pool.submit(set_project_platform_tags, self.repo, path, tags,
+                self._project_field_edit = self._creation_pool.submit(set_project_platform_tags, self.repo, path, tags,
                                                                   expected_sha256=expected)
                 self.edit_project_platforms.setEnabled(False)
         except OSError as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _edit_priority(self):
+        from business_portfolio.tools.build_browser import parse_project
+        from .project_management import set_project_priority
+
+        current = self._current_project()
+        if not current or self._project_field_edit is not None:
+            return
+        path = current[0]
+        choices = ['P1', 'INTEGRATE', 'P2', 'P3', 'BUNDLE', 'DEFER', 'PRESERVE']
+        try:
+            snapshot = path.read_bytes()
+            meta, _ = parse_project(snapshot.decode('utf-8'), str(path))
+            existing = meta.get('priority')
+            priority, accepted = QInputDialog.getItem(self, 'Project priority', 'Priority used in the project queue:',
+                                                      choices, choices.index(existing) if existing in choices else 2, False)
+            if accepted and priority != existing:
+                self._project_field_edit = self._creation_pool.submit(
+                    set_project_priority, self.repo, path, priority,
+                    expected_sha256=hashlib.sha256(snapshot).hexdigest())
+                self.edit_project_priority.setEnabled(False)
+        except (ValueError, OSError) as error:
             self.notice.setText(str(error)[:400])
             self.notice.show()
 

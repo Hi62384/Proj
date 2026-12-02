@@ -1,5 +1,6 @@
 """Private, scoped conversations with durable messages and recoverable turns."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 import threading
@@ -21,10 +22,11 @@ def _now():
 
 
 class Conversations:
-    def __init__(self, coordinator, turn):
+    def __init__(self, coordinator, turn, *, resources=None):
         self.coordinator = coordinator
         self.repo = coordinator.repo
         self.turn = turn
+        self.resources = resources
         self.lock = threading.Lock()
         self.active = {}
         self.progress = {}
@@ -201,13 +203,18 @@ class Conversations:
                       'No execution or permissions changes. Return the response in the summary field.\n\n' +
                       json.dumps(dict(purpose=conversation['purpose'], context=context, history=transcript,
                                       message=turn['message']), ensure_ascii=False))
-            self._update(ident, status='running', detail='Waiting for Codex')
             def emit(event, value):
                 if event == 'CODEX_PROGRESS':
                     with self.lock:
                         self.progress[ident] = value[-20_000:]
-            result = self.turn(ident, 'conversation', prompt, stop, emit,
-                               lambda thread: self._update(ident, runtime_thread=thread))
+            self._update(ident, status='queued', detail='Waiting for AI capacity')
+            slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
+            with slot as granted:
+                if not granted or _stopped(self.coordinator):
+                    raise InterruptedError('Conversation stopped before its AI turn.')
+                self._update(ident, status='running', detail='Waiting for Codex')
+                result = self.turn(ident, 'conversation', prompt, stop, emit,
+                                   lambda thread: self._update(ident, runtime_thread=thread))
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Conversation stopped.')
             reply = result['summary'].strip() or result.get('question', '').strip()

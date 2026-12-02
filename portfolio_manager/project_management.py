@@ -327,6 +327,12 @@ def set_project_platform_tags(repo, selection, tags, *, expected_sha256):
     _update_project_fields(repo, selection, expected_sha256, {'platform_tags': normalize_platform_tags(tags)})
 
 
+def set_project_priority(repo, selection, priority, *, expected_sha256):
+    if not isinstance(priority, str) or priority not in build_browser.PRIORITIES:
+        raise ValueError('Choose an existing portfolio priority.')
+    _update_project_fields(repo, selection, expected_sha256, {'priority': priority})
+
+
 def _update_project_fields(repo, selection, expected_sha256, fields):
     from .project_lifecycle import record_path
     repo = Path(repo).resolve(strict=True)

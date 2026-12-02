@@ -1,0 +1,105 @@
+"""Managed project, research and chat turns share one admission gate."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import unittest
+from unittest.mock import patch
+
+from portfolio_manager.account_browsers import AccountBrowsers
+from portfolio_manager.accounts import Accounts
+from portfolio_manager.conversations import Conversations
+from portfolio_manager.coordinator import Coordinator
+from portfolio_manager.research import ResearchJobs
+from portfolio_manager.resources import ResourceLimits
+from portfolio_manager.runner import Supervisor
+from portfolio_manager.tests.test_runner import FictionalTurns, _record, _wait
+
+
+class ResourceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        repo = root / 'repo'
+        self.selection = _record(repo, 'FAKE-001').relative_to(repo).as_posix()
+        self.coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+        self.resources = ResourceLimits(self.coordinator)
+
+    def test_waiting_turn_can_cancel_and_limits_survive_reconnect(self):
+        limits = self.resources
+        limits.update(ai_turns=3, browser_sessions=4, max_workers=6, reduced=True)
+        cancelled = Event()
+        result = []
+
+        def wait_for_slot():
+            with limits.ai_slot(cancelled) as granted:
+                result.append(granted)
+
+        with limits.ai_slot(Event()) as granted:
+            self.assertTrue(granted)
+            waiter = Thread(target=wait_for_slot)
+            waiter.start()
+            try:
+                _wait(lambda: limits.snapshot()['waiting_ai'] == 1)
+            finally:
+                cancelled.set()
+                waiter.join(timeout=3)
+            self.assertEqual(result, [False])
+            self.assertEqual(limits.snapshot()['active_ai'], 1)
+        self.assertEqual(limits.snapshot()['active_ai'], 0)
+        persisted = ResourceLimits(self.coordinator).snapshot()
+        self.assertEqual(persisted['ai_turns'], 3)
+        self.assertEqual(persisted['max_workers'], 6)
+        self.assertEqual(persisted['effective_ai_turns'], 1)
+        self.assertEqual(persisted['effective_browsers'], 1)
+        self.assertEqual(self.coordinator.control()['max_workers'], 6)
+
+    def test_project_worker_research_and_conversation_wait_for_the_same_slot(self):
+        self.resources.update(ai_turns=1, browser_sessions=2, max_workers=4, reduced=False)
+        calls = []
+
+        def turn(ident, stage, prompt, stop, emit, save):
+            calls.append(stage)
+            self.assertEqual(self.resources.snapshot()['active_ai'], 1)
+            return {'kind': 'owner', 'summary': 'Fixture response'}
+
+        executor = FictionalTurns({})
+        worker = Supervisor(self.coordinator, executor, poll_seconds=.03, resources=self.resources)
+        research = ResearchJobs(self.coordinator, turn, resources=self.resources)
+        chat = Conversations(self.coordinator, turn, resources=self.resources)
+        self.addCleanup(chat.executor.shutdown, wait=True)
+        self.addCleanup(chat.close)
+        self.addCleanup(research.executor.shutdown, wait=True)
+        self.addCleanup(research.close)
+        self.addCleanup(worker.close)
+        scope = chat.scope(self.selection)
+        conversation = chat.create(self.selection, 'Research')
+        registered = self.coordinator.register('demo', kind='background', project_id='FAKE-001')
+        with patch.object(research, '_prompt', return_value='Fixture query'):
+            with self.resources.ai_slot(Event()):
+                worker.start(registered['id'])
+                research.start_discovery('.')
+                chat.send(conversation, scope, 'Fixture question')
+                _wait(lambda: self.resources.snapshot()['waiting_ai'] == 3)
+                self.assertEqual(calls, [])
+                self.assertEqual(executor.claimed, [])
+                self.assertEqual(chat.messages(conversation, scope)[-1]['status'], 'queued')
+            _wait(lambda: len(calls) == 2 and len(executor.claimed) == 1)
+            _wait(lambda: chat.messages(conversation, scope)[-1]['status'] == 'complete')
+        self.assertCountEqual(calls, ['1a', 'conversation'])
+
+    def test_account_browser_admission_uses_reduced_limit(self):
+        accounts = Accounts(self.coordinator)
+        first = accounts.create('N-demo', 'First')
+        second = accounts.create('N-demo', 'Second')
+        service = AccountBrowsers(accounts, resources=self.resources)
+        self.addCleanup(service.close)
+        self.resources.update(ai_turns=4, browser_sessions=3, max_workers=4, reduced=True)
+        with patch.object(service, '_run', return_value={'title': 'Fixture'}):
+            service.navigate(first, 'https://example.invalid/').result(timeout=5)
+            self.assertEqual(service.session_count(), 1)
+            with self.assertRaisesRegex(ValueError, 'browser limit is 1'):
+                service.navigate(second, 'https://example.invalid/')
+            self.resources.update(ai_turns=4, browser_sessions=3, max_workers=4, reduced=False)
+            service.navigate(second, 'https://example.invalid/').result(timeout=5)
+            self.assertEqual(service.session_count(), 2)

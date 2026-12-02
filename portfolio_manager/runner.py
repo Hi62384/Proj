@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
 import re
 import threading
@@ -334,11 +334,12 @@ class OfficialExecutor:
 class Supervisor:
     """Continuously claim eligible work while a registered background worker runs."""
 
-    def __init__(self, coordinator, executor=None, *, poll_seconds=1.0, turn_timeout=1800):
+    def __init__(self, coordinator, executor=None, *, poll_seconds=1.0, turn_timeout=1800, resources=None):
         self.coordinator = coordinator
         self.executor = executor if executor is not None else OfficialExecutor()
         self.poll_seconds = poll_seconds
         self.turn_timeout = turn_timeout
+        self.resources = resources
         self._lock = threading.RLock()
         self._running = {}
         self._status = {}
@@ -415,22 +416,27 @@ class Supervisor:
         coordinator_stopped = False
         while not stop.is_set():
             try:
-                claim = self.coordinator.claim(worker_id)
-                if not claim:
-                    with self._lock:
-                        worker = self.coordinator.worker(worker_id)
-                        if worker['state'] != 'running':
-                            stop.set()
-                            self._describe(worker_id, worker['state'], worker.get('last_error') or '')
-                            coordinator_stopped = True
+                slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
+                with slot as granted:
+                    if not granted or stop.is_set():
+                        break
+                    claim = self.coordinator.claim(worker_id)
+                    if claim:
+                        self._describe(worker_id, 'working', claim['task']['title'])
+                        if not self._run_turn(worker_id, claim, stop):
+                            blocked = not stop.is_set()
                             break
-                    self._describe(worker_id, 'idle', 'Waiting for eligible local work.')
-                    stop.wait(self.poll_seconds)
-                    continue
-                self._describe(worker_id, 'working', claim['task']['title'])
-                if not self._run_turn(worker_id, claim, stop):
-                    blocked = not stop.is_set()
-                    break
+                        continue
+                with self._lock:
+                    worker = self.coordinator.worker(worker_id)
+                    if worker['state'] != 'running':
+                        stop.set()
+                        self._describe(worker_id, worker['state'], worker.get('last_error') or '')
+                        coordinator_stopped = True
+                        break
+                self._describe(worker_id, 'idle', 'Waiting for eligible local work.')
+                reduced = self.resources and self.resources.snapshot()['reduced']
+                stop.wait(self.poll_seconds * (5 if reduced else 1))
             except Exception as error:
                 self._describe(worker_id, 'blocked', error)
                 blocked = not stop.is_set()
@@ -475,6 +481,8 @@ class Supervisor:
         monitor = threading.Thread(target=watch, daemon=True, name='portfolio-lease-heartbeat')
         monitor.start()
         try:
+            if stop.is_set():
+                raise InterruptedError('Stopped before local worker execution.')
             task = claim['task']
             verification = task.get('verification')
             if not verification and (task.get('provisional') or task.get('id') == 'next-action'):

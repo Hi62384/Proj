@@ -79,10 +79,11 @@ class AccountBrowserSession:
 
 
 class AccountBrowsers:
-    def __init__(self, accounts, *, maximum=2):
+    def __init__(self, accounts, *, maximum=2, resources=None):
         self.accounts = accounts
         self.coordinator = accounts.coordinator
         self.maximum = maximum
+        self.resources = resources
         self._lock = RLock()
         self._sessions = {}
         self._closed = False
@@ -250,8 +251,9 @@ class AccountBrowsers:
                 if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
                         or self.accounts.get(account) is None):
                     raise ValueError('Select an ongoing account to open its browser.')
-                if len(self._sessions) >= self.maximum:
-                    raise ValueError('Close another account browser before opening this one.')
+                maximum = self.resources.snapshot()['effective_browsers'] if self.resources else self.maximum
+                if len(self._sessions) >= maximum:
+                    raise ValueError(f'The account browser limit is {maximum}. Close an account browser to free a slot.')
                 session = self._sessions[account] = self._new_session(account, manual=manual)
             if session.action is not None and not session.action.done():
                 raise ValueError('This account browser is busy.')
@@ -276,6 +278,11 @@ class AccountBrowsers:
             if session.action is not None and not session.action.done():
                 return 'busy'
             return 'open' if session.browser.context is not None else 'idle'
+
+    def session_count(self):
+        with self._lock:
+            self._collect_closed()
+            return len(self._sessions)
 
     @staticmethod
     def _close_session(session):

@@ -1,9 +1,0 @@
-{
-  "id": "N-income-specialized-data-and-intelligence-products",
-  "title": "Specialized Data & Intelligence Products",
-  "parent": "N-required-data-products-and-apis",
-  "path": "digital-products/data-products-and-apis/specialized-data-and-intelligence-products",
-  "priority": 200,
-  "working": true,
-  "description": "Lawfully sourced differentiated datasets and monitoring; reject easily generated equivalents."
-}

@@ -1,9 +1,9 @@
 {
   "id": "N-category-investing",
   "title": "Investing",
-  "parent": null,
   "path": "investing",
-  "priority": 5,
+  "parent": null,
   "working": true,
-  "description": "Primary business category."
+  "priority": 5,
+  "description": "Investing"
 }

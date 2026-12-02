@@ -1,0 +1,9 @@
+{
+  "id": "N-income-investing--stocks-and-funds",
+  "title": "Stocks & Funds",
+  "path": "investing/stocks-and-funds",
+  "parent": "N-category-investing",
+  "working": true,
+  "priority": 1,
+  "description": "Stocks & Funds"
+}

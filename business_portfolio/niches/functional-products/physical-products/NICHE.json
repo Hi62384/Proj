@@ -1,0 +1,9 @@
+{
+  "id": "N-income-functional-products--physical-products",
+  "title": "Physical Products",
+  "path": "functional-products/physical-products",
+  "parent": "N-income-functional-products",
+  "working": false,
+  "priority": 3,
+  "description": "Physical Products"
+}

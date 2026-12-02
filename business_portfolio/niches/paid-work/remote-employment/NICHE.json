@@ -1,0 +1,9 @@
+{
+  "id": "N-income-paid-work--remote-employment",
+  "title": "Remote Employment",
+  "path": "paid-work/remote-employment",
+  "parent": "N-income-paid-work",
+  "working": false,
+  "priority": 1,
+  "description": "Remote Employment"
+}

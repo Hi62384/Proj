@@ -1,0 +1,9 @@
+{
+  "id": "N-income-investing--savings-and-fixed-income",
+  "title": "Savings & Fixed Income",
+  "path": "investing/savings-and-fixed-income",
+  "parent": "N-category-investing",
+  "working": true,
+  "priority": 2,
+  "description": "Savings & Fixed Income"
+}

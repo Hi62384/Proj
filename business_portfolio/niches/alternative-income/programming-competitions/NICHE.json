@@ -1,9 +1,0 @@
-{
-  "id": "N-income-programming-competitions",
-  "title": "Programming Competitions",
-  "parent": "N-income-alternative-income",
-  "path": "alternative-income/programming-competitions",
-  "priority": 200,
-  "working": true,
-  "description": "Verify eligibility, prize conditions, AI rules and realistic expected value."
-}

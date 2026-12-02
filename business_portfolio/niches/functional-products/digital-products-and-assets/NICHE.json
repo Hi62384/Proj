@@ -1,0 +1,9 @@
+{
+  "id": "N-income-functional-products--digital-products-and-assets",
+  "title": "Digital Products & Assets",
+  "path": "functional-products/digital-products-and-assets",
+  "parent": "N-income-functional-products",
+  "working": true,
+  "priority": 2,
+  "description": "Digital Products & Assets"
+}

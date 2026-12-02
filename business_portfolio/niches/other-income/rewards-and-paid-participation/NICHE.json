@@ -1,0 +1,9 @@
+{
+  "id": "N-income-other-income--rewards-and-paid-participation",
+  "title": "Rewards & Paid Participation",
+  "path": "other-income/rewards-and-paid-participation",
+  "parent": "N-income-other-income",
+  "working": true,
+  "priority": 2,
+  "description": "Rewards & Paid Participation"
+}

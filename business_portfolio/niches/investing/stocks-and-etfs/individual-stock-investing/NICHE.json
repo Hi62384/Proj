@@ -1,9 +1,0 @@
-{
-  "id": "N-income-individual-stock-investing",
-  "title": "Individual Stock Investing",
-  "parent": "N-required-stocks-and-etfs",
-  "path": "investing/stocks-and-etfs/individual-stock-investing",
-  "priority": 200,
-  "working": false,
-  "description": "Deferred at Milestone 1 in favor of diversified funds; no speculative trading."
-}

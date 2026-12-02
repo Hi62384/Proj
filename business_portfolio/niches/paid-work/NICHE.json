@@ -1,0 +1,9 @@
+{
+  "id": "N-income-paid-work",
+  "title": "Paid Work",
+  "path": "paid-work",
+  "parent": null,
+  "working": true,
+  "priority": 1,
+  "description": "Paid Work"
+}

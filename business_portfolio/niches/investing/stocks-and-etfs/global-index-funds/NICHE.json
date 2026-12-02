@@ -1,9 +1,0 @@
-{
-  "id": "N-income-global-index-funds",
-  "title": "Global Index Funds",
-  "parent": "N-required-stocks-and-etfs",
-  "path": "investing/stocks-and-etfs/global-index-funds",
-  "priority": 200,
-  "working": true,
-  "description": "Diversified long-horizon investing; research only, no trade authorization."
-}

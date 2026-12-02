@@ -1,9 +1,0 @@
-{
-  "id": "N-income-money-market-funds",
-  "title": "Money Market Funds",
-  "parent": "N-required-bonds-gics-and-income-assets",
-  "path": "investing/bonds-gics-and-income-assets/money-market-funds",
-  "priority": 200,
-  "working": true,
-  "description": "Check yield, liquidity, fees and differences from insured deposits."
-}

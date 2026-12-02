@@ -1,9 +1,0 @@
-{
-  "id": "N-income-browser-games",
-  "title": "Browser Games",
-  "parent": "N-required-games-and-interactive-products",
-  "path": "digital-products/games-and-interactive-products/browser-games",
-  "priority": 200,
-  "working": true,
-  "description": "Original games; verify engagement and monetization access."
-}

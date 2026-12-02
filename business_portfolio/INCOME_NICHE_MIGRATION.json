@@ -1,0 +1,742 @@
+{
+  "schema_version": 1,
+  "niches": [
+    {
+      "id": "N-income-paid-work",
+      "title": "Paid Work",
+      "path": "paid-work",
+      "parent": null,
+      "working": true,
+      "priority": 1,
+      "description": "Paid Work"
+    },
+    {
+      "id": "N-income-paid-work--remote-employment",
+      "title": "Remote Employment",
+      "path": "paid-work/remote-employment",
+      "parent": "N-income-paid-work",
+      "working": false,
+      "priority": 1,
+      "description": "Remote Employment"
+    },
+    {
+      "id": "N-income-paid-work--freelancing-and-contracts",
+      "title": "Freelancing & Contracts",
+      "path": "paid-work/freelancing-and-contracts",
+      "parent": "N-income-paid-work",
+      "working": true,
+      "priority": 2,
+      "description": "Freelancing & Contracts"
+    },
+    {
+      "id": "N-income-paid-work--direct-business-opportunities",
+      "title": "Direct Business Opportunities",
+      "path": "paid-work/direct-business-opportunities",
+      "parent": "N-income-paid-work",
+      "working": true,
+      "priority": 3,
+      "description": "Direct Business Opportunities"
+    },
+    {
+      "id": "N-income-audience-and-content",
+      "title": "Audience & Content",
+      "path": "audience-and-content",
+      "parent": null,
+      "working": true,
+      "priority": 2,
+      "description": "Audience & Content"
+    },
+    {
+      "id": "N-income-audience-and-content--social-media-and-video",
+      "title": "Social Media & Video",
+      "path": "audience-and-content/social-media-and-video",
+      "parent": "N-income-audience-and-content",
+      "working": true,
+      "priority": 1,
+      "description": "Social Media & Video"
+    },
+    {
+      "id": "N-income-audience-and-content--websites-and-publications",
+      "title": "Websites & Publications",
+      "path": "audience-and-content/websites-and-publications",
+      "parent": "N-income-audience-and-content",
+      "working": true,
+      "priority": 2,
+      "description": "Websites & Publications"
+    },
+    {
+      "id": "N-income-audience-and-content--virtual-creators",
+      "title": "Virtual Creators",
+      "path": "audience-and-content/virtual-creators",
+      "parent": "N-income-audience-and-content",
+      "working": true,
+      "priority": 3,
+      "description": "Virtual Creators"
+    },
+    {
+      "id": "N-income-functional-products",
+      "title": "Functional Products",
+      "path": "functional-products",
+      "parent": null,
+      "working": true,
+      "priority": 3,
+      "description": "Functional Products"
+    },
+    {
+      "id": "N-gdm-20261115",
+      "title": "Software & Applications",
+      "path": "functional-products/software-and-applications",
+      "parent": "N-income-functional-products",
+      "working": true,
+      "priority": 1,
+      "description": "Software & Applications"
+    },
+    {
+      "id": "N-income-functional-products--digital-products-and-assets",
+      "title": "Digital Products & Assets",
+      "path": "functional-products/digital-products-and-assets",
+      "parent": "N-income-functional-products",
+      "working": true,
+      "priority": 2,
+      "description": "Digital Products & Assets"
+    },
+    {
+      "id": "N-income-functional-products--physical-products",
+      "title": "Physical Products",
+      "path": "functional-products/physical-products",
+      "parent": "N-income-functional-products",
+      "working": false,
+      "priority": 3,
+      "description": "Physical Products"
+    },
+    {
+      "id": "N-income-creative-products",
+      "title": "Creative Products",
+      "path": "creative-products",
+      "parent": null,
+      "working": true,
+      "priority": 4,
+      "description": "Creative Products"
+    },
+    {
+      "id": "N-income-creative-products--games-and-interactive-entertainment",
+      "title": "Games & Interactive Entertainment",
+      "path": "creative-products/games-and-interactive-entertainment",
+      "parent": "N-income-creative-products",
+      "working": true,
+      "priority": 1,
+      "description": "Games & Interactive Entertainment"
+    },
+    {
+      "id": "N-required-books-and-ebooks",
+      "title": "Books & Stories",
+      "path": "creative-products/books-and-stories",
+      "parent": "N-income-creative-products",
+      "working": true,
+      "priority": 2,
+      "description": "Books & Stories"
+    },
+    {
+      "id": "N-income-creative-products--art-audio-and-entertainment",
+      "title": "Art, Audio & Entertainment",
+      "path": "creative-products/art-audio-and-entertainment",
+      "parent": "N-income-creative-products",
+      "working": true,
+      "priority": 3,
+      "description": "Art, Audio & Entertainment"
+    },
+    {
+      "id": "N-category-investing",
+      "title": "Investing",
+      "path": "investing",
+      "parent": null,
+      "working": true,
+      "priority": 5,
+      "description": "Investing"
+    },
+    {
+      "id": "N-income-investing--stocks-and-funds",
+      "title": "Stocks & Funds",
+      "path": "investing/stocks-and-funds",
+      "parent": "N-category-investing",
+      "working": true,
+      "priority": 1,
+      "description": "Stocks & Funds"
+    },
+    {
+      "id": "N-income-investing--savings-and-fixed-income",
+      "title": "Savings & Fixed Income",
+      "path": "investing/savings-and-fixed-income",
+      "parent": "N-category-investing",
+      "working": true,
+      "priority": 2,
+      "description": "Savings & Fixed Income"
+    },
+    {
+      "id": "N-income-investing--real-estate-and-alternative-investments",
+      "title": "Real Estate & Alternative Investments",
+      "path": "investing/real-estate-and-alternative-investments",
+      "parent": "N-category-investing",
+      "working": true,
+      "priority": 3,
+      "description": "Real Estate & Alternative Investments"
+    },
+    {
+      "id": "N-income-other-income",
+      "title": "Other Income",
+      "path": "other-income",
+      "parent": null,
+      "working": true,
+      "priority": 6,
+      "description": "Other Income"
+    },
+    {
+      "id": "N-income-other-income--bounties-and-competitions",
+      "title": "Bounties & Competitions",
+      "path": "other-income/bounties-and-competitions",
+      "parent": "N-income-other-income",
+      "working": true,
+      "priority": 1,
+      "description": "Bounties & Competitions"
+    },
+    {
+      "id": "N-income-other-income--rewards-and-paid-participation",
+      "title": "Rewards & Paid Participation",
+      "path": "other-income/rewards-and-paid-participation",
+      "parent": "N-income-other-income",
+      "working": true,
+      "priority": 2,
+      "description": "Rewards & Paid Participation"
+    },
+    {
+      "id": "N-income-other-income--other-opportunities",
+      "title": "Other Opportunities",
+      "path": "other-income/other-opportunities",
+      "parent": "N-income-other-income",
+      "working": false,
+      "priority": 3,
+      "description": "Other Opportunities"
+    }
+  ],
+  "niche_crosswalk": [
+    {
+      "old_path": "alternative-income",
+      "old_id": "N-income-alternative-income",
+      "new_path": "other-income",
+      "new_id": "N-income-other-income"
+    },
+    {
+      "old_path": "alternative-income/asset-rental",
+      "old_id": "N-income-asset-rental",
+      "new_path": "paid-work/direct-business-opportunities",
+      "new_id": "N-income-paid-work--direct-business-opportunities"
+    },
+    {
+      "old_path": "alternative-income/creative-competitions",
+      "old_id": "N-income-creative-competitions",
+      "new_path": "other-income/bounties-and-competitions",
+      "new_id": "N-income-other-income--bounties-and-competitions"
+    },
+    {
+      "old_path": "alternative-income/open-source-bounties",
+      "old_id": "N-income-open-source-bounties",
+      "new_path": "other-income/bounties-and-competitions",
+      "new_id": "N-income-other-income--bounties-and-competitions"
+    },
+    {
+      "old_path": "alternative-income/programming-competitions",
+      "old_id": "N-income-programming-competitions",
+      "new_path": "other-income/bounties-and-competitions",
+      "new_id": "N-income-other-income--bounties-and-competitions"
+    },
+    {
+      "old_path": "alternative-income/referral-and-reward-programs",
+      "old_id": "N-income-referral-and-reward-programs",
+      "new_path": "other-income/rewards-and-paid-participation",
+      "new_id": "N-income-other-income--rewards-and-paid-participation"
+    },
+    {
+      "old_path": "alternative-income/research-competitions",
+      "old_id": "N-income-research-competitions",
+      "new_path": "other-income/bounties-and-competitions",
+      "new_id": "N-income-other-income--bounties-and-competitions"
+    },
+    {
+      "old_path": "alternative-income/software-bug-bounties",
+      "old_id": "N-income-software-bug-bounties",
+      "new_path": "other-income/bounties-and-competitions",
+      "new_id": "N-income-other-income--bounties-and-competitions"
+    },
+    {
+      "old_path": "digital-content",
+      "old_id": "N-category-digital-content",
+      "new_path": "audience-and-content",
+      "new_id": "N-income-audience-and-content"
+    },
+    {
+      "old_path": "digital-content/blogs-newsletters-and-websites",
+      "old_id": "N-required-blogs-newsletters-and-websites",
+      "new_path": "audience-and-content/websites-and-publications",
+      "new_id": "N-income-audience-and-content--websites-and-publications"
+    },
+    {
+      "old_path": "digital-content/blogs-newsletters-and-websites/advanced-interactive-websites",
+      "old_id": "N-income-advanced-interactive-websites",
+      "new_path": "audience-and-content/websites-and-publications",
+      "new_id": "N-income-audience-and-content--websites-and-publications"
+    },
+    {
+      "old_path": "digital-content/blogs-newsletters-and-websites/advertising-supported-utility-websites",
+      "old_id": "N-business-10",
+      "new_path": "audience-and-content/websites-and-publications",
+      "new_id": "N-income-audience-and-content--websites-and-publications"
+    },
+    {
+      "old_path": "digital-content/instagram-and-social-accounts",
+      "old_id": "N-required-instagram-and-social-accounts",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-content/online-content-and-media",
+      "old_id": "N-business-11",
+      "new_path": "audience-and-content/websites-and-publications",
+      "new_id": "N-income-audience-and-content--websites-and-publications"
+    },
+    {
+      "old_path": "digital-content/online-content-and-media/affiliate-and-referral-businesses",
+      "old_id": "N-business-09",
+      "new_path": "audience-and-content/websites-and-publications",
+      "new_id": "N-income-audience-and-content--websites-and-publications"
+    },
+    {
+      "old_path": "digital-content/original-images-video-and-entertainment",
+      "old_id": "N-required-original-images-video-and-entertainment",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-content/original-images-video-and-entertainment/original-animated-entertainment",
+      "old_id": "N-income-original-animated-entertainment",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-content/original-images-video-and-entertainment/original-audio-entertainment-and-podcasts",
+      "old_id": "N-income-original-audio-entertainment-and-podcasts",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-content/original-images-video-and-entertainment/original-serialized-fiction-and-web-comics",
+      "old_id": "N-income-original-serialized-fiction-and-web-comics",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-content/tiktok-and-short-form-video",
+      "old_id": "N-required-tiktok-and-short-form-video",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-content/virtual-creators-and-ai-influencers",
+      "old_id": "N-income-virtual-creators-and-ai-influencers",
+      "new_path": "audience-and-content/virtual-creators",
+      "new_id": "N-income-audience-and-content--virtual-creators"
+    },
+    {
+      "old_path": "digital-content/virtual-creators-and-ai-influencers/ai-creator-subscription-businesses",
+      "old_id": "N-income-ai-creator-subscription-businesses",
+      "new_path": "audience-and-content/virtual-creators",
+      "new_id": "N-income-audience-and-content--virtual-creators"
+    },
+    {
+      "old_path": "digital-content/virtual-creators-and-ai-influencers/fictional-character-brands",
+      "old_id": "N-income-fictional-character-brands",
+      "new_path": "audience-and-content/virtual-creators",
+      "new_id": "N-income-audience-and-content--virtual-creators"
+    },
+    {
+      "old_path": "digital-content/virtual-creators-and-ai-influencers/virtual-entertainers-and-vtubers",
+      "old_id": "N-income-virtual-entertainers-and-vtubers",
+      "new_path": "audience-and-content/virtual-creators",
+      "new_id": "N-income-audience-and-content--virtual-creators"
+    },
+    {
+      "old_path": "digital-content/virtual-creators-and-ai-influencers/virtual-social-media-influencers",
+      "old_id": "N-income-virtual-social-media-influencers",
+      "new_path": "audience-and-content/virtual-creators",
+      "new_id": "N-income-audience-and-content--virtual-creators"
+    },
+    {
+      "old_path": "digital-content/youtube-channels",
+      "old_id": "N-required-youtube-channels",
+      "new_path": "audience-and-content/social-media-and-video",
+      "new_id": "N-income-audience-and-content--social-media-and-video"
+    },
+    {
+      "old_path": "digital-products",
+      "old_id": "N-category-digital-products",
+      "new_path": "functional-products",
+      "new_id": "N-income-functional-products"
+    },
+    {
+      "old_path": "digital-products/automation-products-and-templates",
+      "old_id": "N-required-automation-products-and-templates",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/automation-products-and-templates/marketplace-hosted-automations",
+      "old_id": "N-business-02",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/books-and-ebooks",
+      "old_id": "N-required-books-and-ebooks",
+      "new_path": "creative-products/books-and-stories",
+      "new_id": "N-required-books-and-ebooks"
+    },
+    {
+      "old_path": "digital-products/data-products-and-apis",
+      "old_id": "N-required-data-products-and-apis",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/data-products-and-apis/specialized-data-and-intelligence-products",
+      "old_id": "N-income-specialized-data-and-intelligence-products",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/data-products-and-apis/usage-based-apis",
+      "old_id": "N-business-07",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/digital-art-models-and-assets",
+      "old_id": "N-required-digital-art-models-and-assets",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/digital-art-models-and-assets/advanced-production-ready-assets",
+      "old_id": "N-income-advanced-production-ready-assets",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/digital-art-models-and-assets/functional-3d-printing-and-cad-designs",
+      "old_id": "N-income-functional-3d-printing-and-cad-designs",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/digital-art-models-and-assets/original-audio-and-sound-libraries",
+      "old_id": "N-income-original-audio-and-sound-libraries",
+      "new_path": "creative-products/art-audio-and-entertainment",
+      "new_id": "N-income-creative-products--art-audio-and-entertainment"
+    },
+    {
+      "old_path": "digital-products/digital-art-models-and-assets/procedural-asset-generators",
+      "old_id": "N-income-procedural-asset-generators",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/game-development-marketplaces",
+      "old_id": "N-gdm-20261115",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/games-and-interactive-products",
+      "old_id": "N-required-games-and-interactive-products",
+      "new_path": "creative-products/games-and-interactive-entertainment",
+      "new_id": "N-income-creative-products--games-and-interactive-entertainment"
+    },
+    {
+      "old_path": "digital-products/games-and-interactive-products/browser-games",
+      "old_id": "N-income-browser-games",
+      "new_path": "creative-products/games-and-interactive-entertainment",
+      "new_id": "N-income-creative-products--games-and-interactive-entertainment"
+    },
+    {
+      "old_path": "digital-products/games-and-interactive-products/game-mods-and-creator-rewards",
+      "old_id": "N-income-game-mods-and-creator-rewards",
+      "new_path": "creative-products/games-and-interactive-entertainment",
+      "new_id": "N-income-creative-products--games-and-interactive-entertainment"
+    },
+    {
+      "old_path": "digital-products/games-and-interactive-products/online-games-and-virtual-economies",
+      "old_id": "N-business-12",
+      "new_path": "creative-products/games-and-interactive-entertainment",
+      "new_id": "N-income-creative-products--games-and-interactive-entertainment"
+    },
+    {
+      "old_path": "digital-products/games-and-interactive-products/small-standalone-games",
+      "old_id": "N-income-small-standalone-games",
+      "new_path": "creative-products/games-and-interactive-entertainment",
+      "new_id": "N-income-creative-products--games-and-interactive-entertainment"
+    },
+    {
+      "old_path": "digital-products/licensing-and-royalties",
+      "old_id": "N-business-08",
+      "new_path": "functional-products/digital-products-and-assets",
+      "new_id": "N-income-functional-products--digital-products-and-assets"
+    },
+    {
+      "old_path": "digital-products/software-apps-and-extensions",
+      "old_id": "N-required-software-apps-and-extensions",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/software-apps-and-extensions/advanced-online-products-and-software",
+      "old_id": "N-business-05",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/software-apps-and-extensions/desktop-and-offline-applications",
+      "old_id": "N-income-desktop-and-offline-applications",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/software-apps-and-extensions/micro-saas",
+      "old_id": "N-income-micro-saas",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/software-apps-and-extensions/platform-specific-apps-and-extensions",
+      "old_id": "N-business-04",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "digital-products/software-apps-and-extensions/platform-specific-apps-and-extensions/professional-creative-software-add-ons",
+      "old_id": "N-income-professional-creative-software-add-ons",
+      "new_path": "functional-products/software-and-applications",
+      "new_id": "N-gdm-20261115"
+    },
+    {
+      "old_path": "ecommerce",
+      "old_id": "N-category-ecommerce",
+      "new_path": "functional-products",
+      "new_id": "N-income-functional-products"
+    },
+    {
+      "old_path": "ecommerce/dropshipping",
+      "old_id": "N-required-dropshipping",
+      "new_path": "functional-products/physical-products",
+      "new_id": "N-income-functional-products--physical-products"
+    },
+    {
+      "old_path": "ecommerce/online-reselling",
+      "old_id": "N-required-online-reselling",
+      "new_path": "functional-products/physical-products",
+      "new_id": "N-income-functional-products--physical-products"
+    },
+    {
+      "old_path": "ecommerce/print-on-demand",
+      "old_id": "N-required-print-on-demand",
+      "new_path": "functional-products/physical-products",
+      "new_id": "N-income-functional-products--physical-products"
+    },
+    {
+      "old_path": "ecommerce/specialized-physical-products",
+      "old_id": "N-required-specialized-physical-products",
+      "new_path": "functional-products/physical-products",
+      "new_id": "N-income-functional-products--physical-products"
+    },
+    {
+      "old_path": "investing",
+      "old_id": "N-category-investing",
+      "new_path": "investing",
+      "new_id": "N-category-investing"
+    },
+    {
+      "old_path": "investing/alternative-and-collectible-assets",
+      "old_id": "N-required-alternative-and-collectible-assets",
+      "new_path": "investing/real-estate-and-alternative-investments",
+      "new_id": "N-income-investing--real-estate-and-alternative-investments"
+    },
+    {
+      "old_path": "investing/bonds-gics-and-income-assets",
+      "old_id": "N-required-bonds-gics-and-income-assets",
+      "new_path": "investing/savings-and-fixed-income",
+      "new_id": "N-income-investing--savings-and-fixed-income"
+    },
+    {
+      "old_path": "investing/bonds-gics-and-income-assets/government-and-corporate-bonds",
+      "old_id": "N-income-government-and-corporate-bonds",
+      "new_path": "investing/savings-and-fixed-income",
+      "new_id": "N-income-investing--savings-and-fixed-income"
+    },
+    {
+      "old_path": "investing/bonds-gics-and-income-assets/guaranteed-investment-certificates",
+      "old_id": "N-income-guaranteed-investment-certificates",
+      "new_path": "investing/savings-and-fixed-income",
+      "new_id": "N-income-investing--savings-and-fixed-income"
+    },
+    {
+      "old_path": "investing/bonds-gics-and-income-assets/high-interest-savings",
+      "old_id": "N-income-high-interest-savings",
+      "new_path": "investing/savings-and-fixed-income",
+      "new_id": "N-income-investing--savings-and-fixed-income"
+    },
+    {
+      "old_path": "investing/bonds-gics-and-income-assets/money-market-funds",
+      "old_id": "N-income-money-market-funds",
+      "new_path": "investing/savings-and-fixed-income",
+      "new_id": "N-income-investing--savings-and-fixed-income"
+    },
+    {
+      "old_path": "investing/real-estate-and-reits",
+      "old_id": "N-required-real-estate-and-reits",
+      "new_path": "investing/real-estate-and-alternative-investments",
+      "new_id": "N-income-investing--real-estate-and-alternative-investments"
+    },
+    {
+      "old_path": "investing/real-estate-and-reits/reit-investing",
+      "old_id": "N-income-reit-investing",
+      "new_path": "investing/real-estate-and-alternative-investments",
+      "new_id": "N-income-investing--real-estate-and-alternative-investments"
+    },
+    {
+      "old_path": "investing/stocks-and-etfs",
+      "old_id": "N-required-stocks-and-etfs",
+      "new_path": "investing/stocks-and-funds",
+      "new_id": "N-income-investing--stocks-and-funds"
+    },
+    {
+      "old_path": "investing/stocks-and-etfs/balanced-portfolio-etfs",
+      "old_id": "N-income-balanced-portfolio-etfs",
+      "new_path": "investing/stocks-and-funds",
+      "new_id": "N-income-investing--stocks-and-funds"
+    },
+    {
+      "old_path": "investing/stocks-and-etfs/dividend-investing",
+      "old_id": "N-income-dividend-investing",
+      "new_path": "investing/stocks-and-funds",
+      "new_id": "N-income-investing--stocks-and-funds"
+    },
+    {
+      "old_path": "investing/stocks-and-etfs/global-index-funds",
+      "old_id": "N-income-global-index-funds",
+      "new_path": "investing/stocks-and-funds",
+      "new_id": "N-income-investing--stocks-and-funds"
+    },
+    {
+      "old_path": "investing/stocks-and-etfs/individual-stock-investing",
+      "old_id": "N-income-individual-stock-investing",
+      "new_path": "investing/stocks-and-funds",
+      "new_id": "N-income-investing--stocks-and-funds"
+    },
+    {
+      "old_path": "investing/stocks-and-etfs/us-market-index-funds",
+      "old_id": "N-income-us-market-index-funds",
+      "new_path": "investing/stocks-and-funds",
+      "new_id": "N-income-investing--stocks-and-funds"
+    },
+    {
+      "old_path": "services",
+      "old_id": "N-category-services",
+      "new_path": "paid-work",
+      "new_id": "N-income-paid-work"
+    },
+    {
+      "old_path": "services/ai-assisted-freelancing",
+      "old_id": "N-business-03",
+      "new_path": "paid-work/freelancing-and-contracts",
+      "new_id": "N-income-paid-work--freelancing-and-contracts"
+    },
+    {
+      "old_path": "services/business-automation-services",
+      "old_id": "N-required-business-automation-services",
+      "new_path": "paid-work/direct-business-opportunities",
+      "new_id": "N-income-paid-work--direct-business-opportunities"
+    },
+    {
+      "old_path": "services/lead-generation-services",
+      "old_id": "N-business-13",
+      "new_path": "paid-work/direct-business-opportunities",
+      "new_id": "N-income-paid-work--direct-business-opportunities"
+    },
+    {
+      "old_path": "services/productized-services",
+      "old_id": "N-required-productized-services",
+      "new_path": "paid-work/freelancing-and-contracts",
+      "new_id": "N-income-paid-work--freelancing-and-contracts"
+    },
+    {
+      "old_path": "services/research-and-data-services",
+      "old_id": "N-business-06",
+      "new_path": "paid-work/direct-business-opportunities",
+      "new_id": "N-income-paid-work--direct-business-opportunities"
+    }
+  ],
+  "projects": [
+    {
+      "id": "BOOK-001",
+      "old_path": "niches/digital-products/books-and-ebooks/book-001-free-candy-chad-bradson-original-novel-and-wide-publishing/project.md",
+      "new_path": "niches/creative-products/books-and-stories/book-001-free-candy-chad-bradson-original-novel-and-wide-publishing/project.md",
+      "old_niche_id": "N-required-books-and-ebooks",
+      "new_niche_id": "N-required-books-and-ebooks",
+      "new_niche_path": "creative-products/books-and-stories",
+      "sha256": "f78f2bbb50f90ad9c2e1ab6b87116c54a518c2c2a7d984bfe53af1ddb1ebf8dc",
+      "old_income_model": "product",
+      "new_income_model": "product"
+    },
+    {
+      "id": "BOOK-002",
+      "old_path": "niches/digital-products/books-and-ebooks/book-002-empty-project/project.md",
+      "new_path": "niches/creative-products/books-and-stories/book-002-empty-project/project.md",
+      "old_niche_id": "N-required-books-and-ebooks",
+      "new_niche_id": "N-required-books-and-ebooks",
+      "new_niche_path": "creative-products/books-and-stories",
+      "sha256": "621565291ae1c90f70c49720634a018e172dc89568a39cc92575e8979ee67dcf",
+      "old_income_model": "product",
+      "new_income_model": "product"
+    },
+    {
+      "id": "GDM-002",
+      "old_path": "niches/digital-products/game-development-marketplaces/gdm-002-capacity-aware-npc-transport/project.md",
+      "new_path": "niches/functional-products/software-and-applications/gdm-002-capacity-aware-npc-transport/project.md",
+      "old_niche_id": "N-gdm-20261115",
+      "new_niche_id": "N-gdm-20261115",
+      "new_niche_path": "functional-products/software-and-applications",
+      "sha256": "190707004d8d022c6ead25736200c1e7492f9540f9b70d9814115d9f570b6efb",
+      "old_income_model": "product",
+      "new_income_model": "product"
+    },
+    {
+      "id": "GDM-004",
+      "old_path": "niches/digital-products/game-development-marketplaces/gdm-004-empty-project/project.md",
+      "new_path": "niches/functional-products/software-and-applications/gdm-004-empty-project/project.md",
+      "old_niche_id": "N-gdm-20261115",
+      "new_niche_id": "N-gdm-20261115",
+      "new_niche_path": "functional-products/software-and-applications",
+      "sha256": "519097cba534128326c34becc27ba575bce60ed2a4f2673eea7f7a6a0e057ce1",
+      "old_income_model": "product",
+      "new_income_model": "product"
+    },
+    {
+      "id": "GDM-005",
+      "old_path": "niches/digital-products/game-development-marketplaces/gdm-005-empty-project/project.md",
+      "new_path": "niches/functional-products/software-and-applications/gdm-005-empty-project/project.md",
+      "old_niche_id": "N-gdm-20261115",
+      "new_niche_id": "N-gdm-20261115",
+      "new_niche_path": "functional-products/software-and-applications",
+      "sha256": "c7bccb88a72ed5d037ba3aa984c78985b93e315f850424987035b949b3a5f879",
+      "old_income_model": "product",
+      "new_income_model": "product"
+    }
+  ]
+}

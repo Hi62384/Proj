@@ -1,0 +1,9 @@
+{
+  "id": "N-income-other-income--bounties-and-competitions",
+  "title": "Bounties & Competitions",
+  "path": "other-income/bounties-and-competitions",
+  "parent": "N-income-other-income",
+  "working": true,
+  "priority": 1,
+  "description": "Bounties & Competitions"
+}

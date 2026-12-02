@@ -1,0 +1,9 @@
+{
+  "id": "N-income-paid-work--freelancing-and-contracts",
+  "title": "Freelancing & Contracts",
+  "path": "paid-work/freelancing-and-contracts",
+  "parent": "N-income-paid-work",
+  "working": true,
+  "priority": 2,
+  "description": "Freelancing & Contracts"
+}

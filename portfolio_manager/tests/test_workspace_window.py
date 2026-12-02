@@ -59,6 +59,58 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(selected[2]['account_id'], account['id'])
             window._test_close()
 
+    def test_account_tree_selection_and_independent_scoped_filters(self):
+        from business_portfolio.tools.build_browser import parse_project
+        from portfolio_manager.project_management import create_project
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            unrelated = _record(repo, 'DEMO-097').relative_to(repo).as_posix()
+            self._copy_templates(repo)
+            window = self._open_window(repo, root / 'state')
+            accounts = window.host.income_accounts
+            ident = accounts.create('N-demo', 'Tool Account', platforms=['GitHub'])
+            selection = ident.replace('-', ':', 1)
+            niche = 'business_portfolio/niches/demo'
+            parent = create_project(repo, niche, 'Tool', accounts=accounts, account_id=ident)
+            child = create_project(repo, niche, 'Plugin', accounts=accounts, parent_project=parent['id'])
+            path = repo / child['path']
+            meta, body = parse_project(path.read_text(encoding='utf-8'))
+            meta.update(platforms_proposed=['Godot', 'GitHub'], due_date='2000-01-01')
+            path.write_text('---\n' + json.dumps(meta) + '\n---\n\n' + body, encoding='utf-8')
+            window.host.workspaces.set_project_working(child['id'], True)
+            window.host.workspaces.set_project_working('DEMO-097', True)
+            window._sync_account_tree()
+            window._refresh_after_edit(selection)
+            window._entry_future.result(timeout=10)
+            window.sync()
+            window.sync()
+            self.assertTrue(window.select(child['path']))
+            child_item = window.tree.currentItem()
+            self.assertEqual(child_item.parent().parent().data(0, ROLE), selection)
+            self.assertIn('Overdue', child_item.text(0))
+            window.tree_type_filter.setCurrentIndex(window.tree_type_filter.findData('finite'))
+            window.tree_platform_filter.setText('Godot, GitHub')
+            window.tree_match_all.setChecked(True)
+            self.assertFalse(child_item.isHidden())
+            self.assertFalse(child_item.parent().isHidden())
+            self.assertFalse(child_item.parent().parent().isHidden())
+            self.assertTrue(window.select(selection))
+            self.assertEqual(window.host.context_info(window.workspace_state)['kind'], 'account')
+            listed = {window.working_projects_list.item(i).data(ROLE)
+                      for i in range(window.working_projects_list.count())}
+            self.assertIn(child['path'], listed)
+            self.assertNotIn(unrelated, listed)
+            window.work_platform_filter.setText('itch.io')
+            window.work_platform_filter.editingFinished.emit()
+            self.assertEqual(window.working_projects_list.count(), 0)
+            self.assertFalse(child_item.isHidden())
+            window._test_close()
+            reopened = self._open_window(repo, root / 'state')
+            self.assertEqual(reopened.workspace_state['selection'], selection)
+            self.assertEqual(reopened.tree.currentItem().data(0, ROLE), selection)
+            reopened._test_close()
+
     def test_nested_project_is_shown_below_parent_and_can_be_selected(self):
         from portfolio_manager.project_management import create_project
         with TemporaryDirectory() as temp:
@@ -97,6 +149,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIsNotNone(row.findChild(QProgressBar))
             self.assertTrue(window.select(two))
             self.assertFalse(window.project_working.isChecked())
+            self.assertEqual(window.working_projects_list.count(), 1)
+            self.assertIn('Fictional DEMO-091', window.working_projects_list.item(0).text())
+            self.assertTrue(window.select('business_portfolio/niches'))
             window.working_projects_list.itemClicked.emit(window.working_projects_list.item(0))
             self.assertEqual(window.workspace_state['selection'], one)
             self.assertEqual(window.tree.currentItem().data(0, ROLE), one)
@@ -106,6 +161,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(reopened.select(one))
             self.assertTrue(reopened.project_working.isChecked())
             reopened.project_working.setChecked(False)
+            self.assertTrue(reopened.select('business_portfolio/niches'))
             self.assertEqual(reopened.working_projects_list.count(), 0)
             reopened._test_close()
 
@@ -184,6 +240,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 windows[1].project_working.setChecked(False)
                 windows[0].sync()
                 self.assertFalse(windows[0].project_working.isChecked())
+                self.assertTrue(windows[0].select('business_portfolio/niches'))
                 self.assertEqual(windows[0].working_projects_list.count(), 0)
             finally:
                 for window in windows:
@@ -1069,7 +1126,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertEqual(window.phase_selector.currentData(), 'working_phase_2')
                 self.assertEqual([window.view_mode.itemText(i)
                                   for i in range(window.view_mode.count())],
-                                 ['Projects', 'Completed Projects'])
+                                 ['Projects', 'Completed Projects', 'Files'])
                 window.phase_selector.setCurrentIndex(window.phase_selector.findData('working_phase_3'))
                 from PySide6.QtWidgets import QMessageBox
                 with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
@@ -1122,12 +1179,11 @@ class WorkspaceWindowTests(unittest.TestCase):
                                          on_stop_all=lambda: None, on_access=lambda: None,
                                          on_close=lambda _: None)
                 self.assertNotIn('architecture.html', [name for name, _ in project_entries(repo)])
-                # Repository browsing remains supported internally, but is no longer
-                # exposed in the two-choice end-user section selector.
+                # Browse ordinary files through a separate view.
                 self.assertEqual([window.view_mode.itemText(i) for i in range(window.view_mode.count())],
-                                 ['Projects', 'Completed Projects'])
-                window._tree_mode = 'files'
-                window._root_node()
+                                 ['Projects', 'Completed Projects', 'Files'])
+                window.view_mode.setCurrentIndex(window.view_mode.findData('files'))
+                window._change_view()
                 deadline = perf_counter() + 3
                 while window._file_loads and perf_counter() < deadline:
                     window.sync()

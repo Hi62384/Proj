@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter, QTextBrowser,
                                QSizePolicy, QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .workspace import context_path
+from .workspace import account_selection_id, context_path
+from business_portfolio.tools.project_ownership import account_owner
 from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
 
 
@@ -37,7 +38,8 @@ class WorkingProjectsList(QListWidget):
                 continue
             label = row.findChild(QLabel, 'working_project_name')
             bar = row.findChild(QProgressBar)
-            height = max(label.fontMetrics().height(), label.heightForWidth(width)) + bar.sizeHint().height() + 8
+            bar_height = bar.sizeHint().height() if bar is not None else 0
+            height = max(label.fontMetrics().height(), label.heightForWidth(width)) + bar_height + 8
             item.setSizeHint(QSize(0, height))
 
 
@@ -77,6 +79,23 @@ def configure_project_day_limit(prompt, days):
 NICHE_ID_ROLE = ROLE + 2
 WORKING_ROLE = ROLE + 3
 PROJECT_RELATION_ROLE = ROLE + 4
+RECORD_FILTER_ROLE = ROLE + 5
+
+
+def _matches_platforms(platforms, expression, match_all):
+    desired = {tag.strip().casefold() for tag in expression.split(',') if tag.strip()}
+    actual = {tag.casefold() for tag in platforms if isinstance(tag, str)}
+    return not desired or (desired <= actual if match_all else bool(desired & actual))
+
+
+def _project_platforms(meta):
+    platforms = []
+    for field in ('platforms_proposed', 'platforms_supported', 'platforms_approved',
+                  'platforms_verified', 'platform_tags'):
+        tags = meta.get(field, [])
+        if isinstance(tags, list):
+            platforms.extend(tag for tag in tags if isinstance(tag, str))
+    return platforms
 MAX_PREVIEW = 128_000
 IMAGE_FORMATS = {'.png': b'png', '.jpg': b'jpeg', '.jpeg': b'jpeg', '.bmp': b'bmp',
                  '.gif': b'gif', '.webp': b'webp', '.ico': b'ico'}
@@ -316,6 +335,9 @@ class WorkspaceWindow(QMainWindow):
         self._deadline_edit = None
         self._project_deletion = None
         self._project_entries = []
+        self._account_rows = []
+        self._next_account_check = 0.0
+        self._working_records = None
         self._history_entries = []
         self._completed_entries = []
         self._niche_entries = []
@@ -442,8 +464,11 @@ class WorkspaceWindow(QMainWindow):
         self.view_mode.setAccessibleName('Workspace section')
         self.view_mode.addItem('Projects', 'projects')
         self.view_mode.addItem('Completed Projects', 'completed')
+        self.view_mode.addItem('Files', 'files')
         self.view_mode.activated.connect(self._change_view)
         layout.addWidget(self.view_mode)
+        self.tree_type_filter, self.tree_platform_filter, self.tree_match_all = self._record_filters(
+            layout, 'Tree', self._apply_tree_filters)
         self.find = QLineEdit()
         self.find.setAccessibleName('Search projects')
         self.find.setPlaceholderText('Search projects, then press Enter')
@@ -461,6 +486,25 @@ class WorkspaceWindow(QMainWindow):
         layout.addWidget(self.tree, 1)
         self.working_projects_label = QLabel('Working projects')
         layout.addWidget(self.working_projects_label)
+        self.work_type_filter, self.work_platform_filter, self.work_match_all = self._record_filters(
+            layout, 'Working projects', self._refresh_work_filter)
+        self.work_priority = QComboBox()
+        self.work_priority.setAccessibleName('Working projects priority')
+        self.work_priority.addItems(['Any priority', 'P1', 'P2', 'P3', 'BUNDLE', 'DEFER', 'PRESERVE', 'INTEGRATE'])
+        self.work_priority.currentIndexChanged.connect(self._refresh_work_filter)
+        self.work_due = QComboBox()
+        self.work_due.setAccessibleName('Working projects deadline')
+        for label in ('Any deadline', 'Overdue', 'Upcoming', 'No deadline'):
+            self.work_due.addItem(label)
+        self.work_due.currentIndexChanged.connect(self._refresh_work_filter)
+        self.work_status = QComboBox()
+        self.work_status.setAccessibleName('Working projects status')
+        self.work_status.addItems(['Any status', 'Working', 'Blocked', 'Planning', 'Finished'])
+        self.work_status.currentIndexChanged.connect(self._refresh_work_filter)
+        work_filters = QHBoxLayout()
+        for control in (self.work_priority, self.work_due, self.work_status):
+            work_filters.addWidget(control)
+        layout.addLayout(work_filters)
         self.working_projects_list = WorkingProjectsList()
         self.working_projects_list.setAccessibleName('Working projects')
         self.working_projects_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -516,6 +560,9 @@ class WorkspaceWindow(QMainWindow):
         self.new_child_project.clicked.connect(lambda: self._new_project(nested=True))
         planning.addWidget(self.new_child_project)
         details.addWidget(self.project_planning)
+        self.edit_project_platforms = QPushButton('Edit project platform tags')
+        self.edit_project_platforms.clicked.connect(self._edit_project_tags)
+        details.addWidget(self.edit_project_platforms)
         self.niche_tools = QWidget()
         niche_layout = QHBoxLayout(self.niche_tools)
         niche_layout.setContentsMargins(0, 0, 0, 0)
@@ -545,6 +592,9 @@ class WorkspaceWindow(QMainWindow):
             lambda: self.new_account_project.setEnabled(self.account_choice.currentData() is not None))
         self.new_account_project.setEnabled(False)
         accounts_layout.addRow(self.new_account_project)
+        self.edit_account_platforms = QPushButton('Edit account platform tags')
+        self.edit_account_platforms.clicked.connect(self._edit_account_tags)
+        accounts_layout.addRow(self.edit_account_platforms)
         self.new_account = QPushButton('New ongoing account')
         self.new_account.clicked.connect(self._new_income_account)
         accounts_layout.addRow(self.new_account)
@@ -629,27 +679,27 @@ class WorkspaceWindow(QMainWindow):
         icon = self._folder_icon if directory else self._file_icon
         tooltip = ''
         relation = None
+        filter_data = None
         if not directory and self._tree_mode == 'projects' and project_record_leaf(name):
             try:
                 from business_portfolio.tools.build_browser import parse_project
                 from .project_lifecycle import project_phase
                 record = context_path(self.repo, name)
-                meta, _ = parse_project(record.read_text(encoding='utf-8'), name)
-                label = meta.get('id', record.stem.upper()) + ' · ' + meta.get('title', record.stem)
+                meta, body = parse_project(record.read_text(encoding='utf-8'), name)
                 stage = project_phase(meta)
                 icon = self._phase_icons[stage]
-                tooltip = display_phase(meta, stage)
-                relation = (meta['id'], meta.get('parent_project'))
-                if meta.get('due_date') and stage != 'complete':
-                    tooltip += '\nDue ' + meta['due_date'] + ' (UTC)'
+                label, tooltip, filter_data = self._project_tree_details(meta, body, stage)
+                relation = (meta['id'], meta.get('parent_project'), meta.get('account_id'))
             except (OSError, ValueError, KeyError, TypeError):
                 label = PurePosixPath(name).stem.replace('-', ' ').title()
-        if not directory and self._tree_mode == 'completed' and '/completed_projects/' in name:
+        if not directory and '/completed_projects/' in name:
             try:
                 record = json.loads(context_path(self.repo, name).read_text(encoding='utf-8'))
                 label = record['id'] + ' · ' + record['title']
                 icon = self._phase_icons['complete']
                 tooltip = 'Durable completion receipt'
+                filter_data = ('finished', _project_platforms(record))
+                label += ' · Finished ' + str(record.get('completed_at', ''))[:10]
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         item = QTreeWidgetItem(parent, [label])
@@ -660,9 +710,31 @@ class WorkspaceWindow(QMainWindow):
         item.setData(0, ROLE + 1, directory)
         if relation is not None:
             item.setData(0, PROJECT_RELATION_ROLE, relation)
+        if filter_data is not None:
+            item.setData(0, RECORD_FILTER_ROLE, filter_data)
         if directory:
             item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
         return item
+
+    @staticmethod
+    def _project_tree_details(meta, body, stage):
+        label = meta['id'] + ' · ' + meta['title']
+        tooltip = display_phase(meta, stage)
+        if stage == 'complete':
+            completed = next((entry.get('at', '') for entry in reversed(meta.get('phase_history', []))
+                              if entry.get('to') == 'complete'), '')
+            label += ' · Finished' + (' ' + completed[:10] if completed else '')
+        else:
+            progress, _ = overall_project_progress(meta, body)
+            label += f' · {progress}%'
+            if meta.get('due_date'):
+                tooltip += '\nDue ' + meta['due_date'] + ' (UTC)'
+                label += ' · Due ' + meta['due_date']
+                if meta['due_date'] < time.strftime('%Y-%m-%d', time.gmtime()):
+                    label += ' · Overdue'
+            if meta.get('work_state') == 'blocked':
+                label += ' · Blocked'
+        return label, tooltip, ('finished' if stage == 'complete' else 'finite', _project_platforms(meta))
 
     def _root_node(self):
         self._search_view = False
@@ -670,6 +742,7 @@ class WorkspaceWindow(QMainWindow):
         self.tree.setUpdatesEnabled(False)
         try:
             self._populate_root_node()
+            self._apply_tree_filters()
         finally:
             self.tree.setUpdatesEnabled(True)
 
@@ -748,13 +821,24 @@ class WorkspaceWindow(QMainWindow):
                             nodes[name].setChildIndicatorPolicy(
                                 QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicatorWhenChildless)
             if self._tree_mode == 'projects':
+                account_items = {}
+                niche_paths = {row[4]: row[0] for row in self._niche_entries}
+                for account in self._account_rows:
+                    niche = nodes.get(niche_paths.get(account['niche_id']))
+                    if niche is None:
+                        continue
+                    item = QTreeWidgetItem(niche, [f"{account['title']} · {account['status']}"])
+                    item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_DriveNetIcon))
+                    item.setData(0, ROLE, account['id'].replace('-', ':', 1))
+                    item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
+                    account_items[account['id']] = item
                 records = {}
                 for item in nodes.values():
                     relation = item.data(0, PROJECT_RELATION_ROLE)
                     if relation:
-                        ident, parent_id = relation
-                        records[ident] = (item, parent_id)
-                for item, parent_id in records.values():
+                        ident, parent_id, account_id = relation
+                        records[ident] = (item, parent_id, account_id)
+                for item, parent_id, account_id in records.values():
                     parent = records.get(parent_id)
                     if parent:
                         ancestor = parent[0]
@@ -763,7 +847,66 @@ class WorkspaceWindow(QMainWindow):
                         if ancestor is None:
                             item.parent().removeChild(item)
                             parent[0].addChild(item)
+                    elif account_id in account_items:
+                        item.parent().removeChild(item)
+                        account_items[account_id].addChild(item)
+                finished_root = None
+                for name, directory in self._completed_entries:
+                    if directory or PurePosixPath(name).stem in records:
+                        continue
+                    if finished_root is None:
+                        group = 'business_portfolio/completed_projects'
+                        finished_root = self._node(nodes.get('business_portfolio', root), group, True)
+                        finished_root.setText(0, 'Finished projects')
+                    self._node(finished_root, name, False)
             root.setExpanded(True)
+
+    def _record_filters(self, layout, accessible_name, changed):
+        row = QHBoxLayout()
+        kind = QComboBox()
+        kind.setAccessibleName(accessible_name + ' record type')
+        for label, value in (('All records', ''), ('Accounts', 'account'),
+                             ('Finite projects', 'finite'), ('Finished projects', 'finished')):
+            kind.addItem(label, value)
+        platform = QLineEdit()
+        platform.setPlaceholderText('Platforms, comma-separated')
+        platform.setAccessibleName(accessible_name + ' platforms')
+        match_all = QCheckBox('All')
+        match_all.setAccessibleName(accessible_name + ' match all platforms')
+        for widget in (kind, platform, match_all):
+            row.addWidget(widget)
+        kind.currentIndexChanged.connect(changed)
+        platform.editingFinished.connect(changed)
+        match_all.toggled.connect(changed)
+        layout.addLayout(row)
+        return kind, platform, match_all
+
+    def _apply_tree_filters(self):
+        if self._tree_mode != 'projects' or not hasattr(self, 'tree'):
+            return
+        kind = self.tree_type_filter.currentData()
+        tags = self.tree_platform_filter.text()
+        match_all = self.tree_match_all.isChecked()
+
+        def visit(item):
+            matched_child = False
+            for index in range(item.childCount()):
+                matched_child |= visit(item.child(index))
+            record = item.data(0, RECORD_FILTER_ROLE)
+            matches = record and (not kind or kind == record[0]) and _matches_platforms(record[1], tags, match_all)
+            visible = not (kind or tags.strip()) or bool(matches or matched_child)
+            item.setHidden(not visible)
+            return visible
+
+        with QSignalBlocker(self.tree):
+            root = self.tree.topLevelItem(0)
+            if root is not None:
+                for index in range(root.childCount()):
+                    visit(root.child(index))
+
+    def _refresh_work_filter(self):
+        self._working_list_dirty = True
+        self._sync_working_projects()
 
     def _change_view(self):
         self._tree_mode = self.view_mode.currentData()
@@ -773,6 +916,8 @@ class WorkspaceWindow(QMainWindow):
         self.search_status.hide()
         self.tree.setHeaderLabels([self.view_mode.currentText()])
         self._root_node()
+        if self.workspace_state:
+            self._focus_tree(self.workspace_state['selection'])
         self._refresh_prompt_menu()
         if self._tree_mode != 'projects':
             self.phase_controls.hide()
@@ -890,7 +1035,9 @@ class WorkspaceWindow(QMainWindow):
                 self.tree.setCurrentItem(None)
                 return
             item = self.tree.topLevelItem(0)
-            if self._tree_mode == 'projects' and project_record_leaf(selection):
+            if self._tree_mode == 'projects' and (
+                    account_selection_id(selection) or project_record_leaf(selection) or
+                    selection.startswith('business_portfolio/completed_projects/')):
                 pending = [item]
                 while pending:
                     candidate = pending.pop()
@@ -926,7 +1073,8 @@ class WorkspaceWindow(QMainWindow):
     def reveal_selected_project(self):
         """When opening a project workspace, show its actual tree selection."""
         selection = self.workspace_state.get('selection') if self.workspace_state else None
-        if not self._current_project(selection):
+        if not (account_selection_id(selection) or self._current_project(selection) or
+                (selection and selection.startswith('business_portfolio/completed_projects/'))):
             return
         if self._tree_mode != 'projects' or self._search_view or self._search is not None:
             self.view_mode.setCurrentIndex(self.view_mode.findData('projects'))
@@ -1035,11 +1183,14 @@ class WorkspaceWindow(QMainWindow):
 
     def sync(self):
         try:
+            if time.monotonic() >= self._next_account_check:
+                self._next_account_check = time.monotonic() + 1
+                self._sync_account_tree()
             if self._deadline_edit is not None and self._deadline_edit.done():
                 future, self._deadline_edit = self._deadline_edit, None
                 self.edit_deadline.setEnabled(True)
+                self.edit_project_platforms.setEnabled(True)
                 future.result()
-            self._sync_working_projects()
             self._finish_project_creation()
             self._finish_project_deletion()
             if self._entries_ready and self._tree_mode in {'projects', 'niches', 'completed'}:
@@ -1062,10 +1213,13 @@ class WorkspaceWindow(QMainWindow):
                                projects != self._project_entries or history != self._history_entries or
                                completed != self._completed_entries)
                     self._project_entries, self._history_entries, self._completed_entries, self._niche_entries = projects, history, completed, niches
+                    self._working_records = None
                     self._working_list_dirty = True
                     self._entries_ready = True
                     self._working_signature = signature
                     self._update_working_count()
+                    if account_selection_id(self.workspace_state['selection']):
+                        self._show_income_account()
                     if rebuild and self._tree_mode != 'files':
                         self._root_node()
                         self._focus_tree(self.workspace_state['selection'])
@@ -1076,6 +1230,7 @@ class WorkspaceWindow(QMainWindow):
                     self.search_status.setText('Could not load project navigation: ' + str(error)[:240])
                     self.search_status.show()
             self.apply_workspace(self.host.get_workspace(self.workspace_id))
+            self._sync_working_projects()
             if self._preview_future and self._preview_future[1].done():
                 selection, future = self._preview_future
                 self._preview_future = None
@@ -1148,9 +1303,11 @@ class WorkspaceWindow(QMainWindow):
             self._focus_tree(workspace['selection'], reveal=False)
             return
         selection = workspace['selection']
-        self.path_label.setText(str(self.repo / selection))
+        self.path_label.setText('Ongoing account' if account_selection_id(selection) else str(self.repo / selection))
         self._focus_tree(selection)
         self._preview(selection)
+        self._working_list_dirty = True
+        self._sync_working_projects()
 
     def _refresh_working_rows(self):
         """Refresh focus states from canonical metadata across connected windows."""
@@ -1191,13 +1348,16 @@ class WorkspaceWindow(QMainWindow):
                 if not directory and isinstance(name, str) and project_record_leaf(name):
                     try:
                         path = context_path(self.repo, name)
-                        meta, _ = parse_project(path.read_text(encoding='utf-8'), name)
+                        meta, body = parse_project(path.read_text(encoding='utf-8'), name)
                         stage = project_phase(meta)
+                        label, tooltip, filter_data = self._project_tree_details(meta, body, stage)
                         item.setIcon(0, self._phase_icons[stage])
-                        item.setText(0, meta.get('id', path.stem.upper()) + ' · ' + meta.get('title', path.stem))
-                        item.setToolTip(0, display_phase(meta, stage))
+                        item.setText(0, label)
+                        item.setToolTip(0, tooltip)
+                        item.setData(0, RECORD_FILTER_ROLE, filter_data)
                     except (OSError, ValueError, KeyError, TypeError):
                         pass
+        self._apply_tree_filters()
         if self.workspace_state:
             self._refresh_prompt_menu(self.workspace_state.get('selection'))
 
@@ -1290,23 +1450,12 @@ class WorkspaceWindow(QMainWindow):
             self._working_project_ids = ids
             self._working_list_dirty = True
         if self._working_list_dirty:
-            from business_portfolio.tools.build_browser import parse_project
-            rows = []
-            if ids:
-                for name, directory in self._project_entries:
-                    if directory or not project_record_leaf(name):
-                        continue
-                    try:
-                        meta, body = parse_project(context_path(self.repo, name).read_text(encoding='utf-8'), name)
-                        if meta.get('id') in ids:
-                            progress, measured = overall_project_progress(meta, body)
-                            rows.append((meta.get('title', meta['id']), meta['id'], name, progress, measured))
-                    except (OSError, ValueError, TypeError, KeyError):
-                        continue
+            rows = self._working_rows(ids)
             with QSignalBlocker(self.working_projects_list):
                 self.working_projects_list.clear()
-                for title, project_id, name, progress, measured in sorted(rows, key=lambda row: (row[0].casefold(), row[1])):
-                    item = QListWidgetItem(project_id + ' · ' + title, self.working_projects_list)
+                for title, ident, name, progress, measured, subtitle in rows:
+                    display = (ident + ' · ' if not account_selection_id(name) else '') + title
+                    item = QListWidgetItem(display, self.working_projects_list)
                     item.setData(ROLE, name)
                     item.setToolTip(name)
                     row_widget = QWidget()
@@ -1315,19 +1464,20 @@ class WorkspaceWindow(QMainWindow):
                     row_layout = QVBoxLayout(row_widget)
                     row_layout.setContentsMargins(4, 2, 4, 2)
                     row_layout.setSpacing(2)
-                    label = QLabel(project_id + ' · ' + title)
+                    label = QLabel(display + ('\n' + subtitle if subtitle else ''))
                     label.setObjectName('working_project_name')
                     label.setTextFormat(Qt.TextFormat.PlainText)
                     label.setWordWrap(True)
                     label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                     row_layout.addWidget(label)
-                    bar = QProgressBar()
-                    bar.setAccessibleName('Overall project progress for ' + title)
-                    bar.setRange(0, 100)
-                    bar.setValue(progress)
-                    bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + unknown')
-                    bar.setToolTip('Overall estimate based on completed phases and the current phase estimate.' if measured else 'Completed-phase portion; the current phase estimate is unavailable.')
-                    row_layout.addWidget(bar)
+                    if progress is not None:
+                        bar = QProgressBar()
+                        bar.setAccessibleName('Overall project progress for ' + title)
+                        bar.setRange(0, 100)
+                        bar.setValue(progress)
+                        bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + unknown')
+                        bar.setToolTip('Overall estimate based on completed phases and the current phase estimate.' if measured else 'Completed-phase portion; the current phase estimate is unavailable.')
+                        row_layout.addWidget(bar)
                     item.setSizeHint(row_widget.sizeHint())
                     self.working_projects_list.setItemWidget(item, row_widget)
                 self.working_projects_list.resize_project_rows()
@@ -1338,6 +1488,112 @@ class WorkspaceWindow(QMainWindow):
         with QSignalBlocker(self.project_working):
             self.project_working.setVisible(current is not None and self._tree_mode == 'projects')
             self.project_working.setChecked(bool(current and current[2].get('id') in ids))
+
+    def _working_record_catalog(self):
+        from business_portfolio.tools.build_browser import parse_project
+        if self._working_records is not None:
+            return self._working_records
+        projects, paths = {}, {}
+        for name, directory in self._project_entries:
+            if directory or not project_record_leaf(name):
+                continue
+            try:
+                path = context_path(self.repo, name)
+                meta, body = parse_project(path.read_text(encoding='utf-8'), name)
+                projects[meta['id']] = meta
+                paths[meta['id']] = (name, body)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        self._working_records = projects, paths
+        return self._working_records
+
+    def _working_rows(self, ids):
+        from business_portfolio.tools.project_workflow import phase_of
+        selection = self.workspace_state['selection'] if self.workspace_state else '.'
+        selected_account = account_selection_id(selection)
+        kind = self.work_type_filter.currentData()
+        tags = self.work_platform_filter.text()
+        match_all = self.work_match_all.isChecked()
+        priority_filter = self.work_priority.currentText() if self.work_priority.currentIndex() else ''
+        due_filter = self.work_due.currentIndex()
+        status_filter = self.work_status.currentText().casefold() if self.work_status.currentIndex() else ''
+        today = time.strftime('%Y-%m-%d', time.gmtime())
+        projects, paths = self._working_record_catalog()
+        rows = []
+        selected_project = next((ident for ident, (path, _) in paths.items() if path == selection), None)
+        niche_scope = selection if selection.startswith('business_portfolio/niches/') and not selected_project else None
+        selected_receipt = selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json')
+        accounts = {account['id']: account for account in self._account_rows}
+
+        def include(record_kind, platforms, status, priority='', due=''):
+            deadline = 1 if due and due < today else 2 if due else 3
+            return ((not kind or kind == record_kind) and
+                    (not status_filter or status_filter == status) and
+                    (not priority_filter or priority == priority_filter) and
+                    (not due_filter or due_filter == deadline) and
+                    _matches_platforms(platforms, tags, match_all))
+
+        for ident, meta in projects.items():
+            name, body = paths[ident]
+            try:
+                phase = phase_of(meta)
+                owner = account_owner(meta, projects)
+            except ValueError:
+                continue
+            if selected_receipt or (selected_account and owner != selected_account):
+                continue
+            if niche_scope and not name.startswith(niche_scope + '/'):
+                continue
+            if selected_project:
+                ancestor = meta
+                while ancestor and ancestor['id'] != selected_project:
+                    ancestor = projects.get(ancestor.get('parent_project'))
+                if not ancestor:
+                    continue
+            finished = phase == 'complete'
+            status = ('finished' if finished else 'blocked' if meta.get('work_state') == 'blocked'
+                      else 'working' if ident in ids or meta.get('work_state') in {'active', 'ready_for_test'} else 'planning')
+            if status == 'planning' and ident != selected_project and status_filter != status:
+                continue
+            if finished and ident != selected_project and kind != 'finished' and status_filter != status:
+                continue
+            due = meta.get('due_date') or ''
+            priority = meta.get('priority', '')
+            platforms = _project_platforms(meta)
+            if not include('finished' if finished else 'finite', platforms, status, priority, due):
+                continue
+            progress, measured = overall_project_progress(meta, body)
+            parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
+            details = [priority, status.title(), ('Overdue ' if due < today else 'Due ') + due if due else '',
+                       parent['title'] if parent else '', ', '.join(dict.fromkeys(platforms)),
+                       'Updated ' + meta['last_reviewed'] if meta.get('last_reviewed') else '',
+                       meta.get('next_action', '') if status == 'blocked' else '']
+            rows.append((meta['title'], ident, name, progress, measured, ' · '.join(filter(None, details))))
+        if not selected_project and not selected_receipt:
+            niche_paths = {row[4]: row[0] for row in self._niche_entries}
+            for ident, account in accounts.items():
+                if selected_account and ident != selected_account:
+                    continue
+                niche_path = niche_paths.get(account['niche_id'], '')
+                if not niche_path or (niche_scope and niche_path != niche_scope and not niche_path.startswith(niche_scope + '/')):
+                    continue
+                if (kind == 'account' or ident == selected_account or status_filter == account['status']) and include(
+                        'account', account['platforms'], account['status']):
+                    rows.append((account['title'], ident, ident.replace('-', ':', 1), None, False,
+                                 account['status'].title() + (' · ' + ', '.join(account['platforms']) if account['platforms'] else '')))
+        if selected_receipt or ((kind == 'finished' or status_filter == 'finished') and not (selected_project or selected_account or niche_scope)):
+            for name, directory in self._completed_entries:
+                if (directory or (selected_receipt and name != selection) or
+                        (not selected_receipt and PurePosixPath(name).stem in projects)):
+                    continue
+                try:
+                    receipt = json.loads(context_path(self.repo, name).read_text(encoding='utf-8'))
+                    if include('finished', _project_platforms(receipt), 'finished'):
+                        rows.append((receipt['title'], receipt['id'], name, 100, True,
+                                     'Finished ' + receipt['completed_at'][:10]))
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+        return sorted(rows, key=lambda row: (row[0].casefold(), row[1]))
 
     def _set_project_working(self, enabled):
         current = self._current_project()
@@ -1355,6 +1611,12 @@ class WorkspaceWindow(QMainWindow):
         selection = item.data(ROLE)
         if self.select(selection):
             self.reveal_selected_project()
+            target = self.tree.currentItem()
+            if target is None or target.data(0, ROLE) != selection or target.isHidden():
+                self.tree_type_filter.setCurrentIndex(0)
+                self.tree_platform_filter.clear()
+                self._apply_tree_filters()
+                self._focus_tree(selection)
 
     def _refresh_prompt_menu(self, selection=None):
         """Offer research on a project, and creation tools on a niche."""
@@ -1366,12 +1628,15 @@ class WorkspaceWindow(QMainWindow):
             self.project_working.setChecked(bool(current and current[2].get('id') in (self._working_project_ids or set())))
         niche = (self._selected_niche(selection)
                  if not current and self._tree_mode in {'projects', 'niches'} else None)
+        account_id = account_selection_id(selection)
         key = ('project', selection, current[3]) if current else (
-            ('niche', selection) if niche else ('none', selection))
+            ('niche', selection) if niche else ('account', selection) if account_id else ('none', selection))
         self.niche_tools.setVisible(bool(niche))
-        self.niche_accounts.setVisible(bool(niche))
+        self.niche_accounts.setVisible(bool(niche or account_id))
+        self.new_account.setVisible(bool(niche))
         active = current is not None and current[3] != 'complete'
         self.project_planning.setVisible(active)
+        self.edit_project_platforms.setVisible(active)
         if active:
             due = current[2].get('due_date')
             self.deadline_label.setText('Due ' + due + ' (UTC)' if due else 'No deadline set')
@@ -1384,6 +1649,8 @@ class WorkspaceWindow(QMainWindow):
             return
         self._prompt_menu_state = key
         if niche:
+            self._refresh_income_accounts(selection)
+        elif account_id:
             self._refresh_income_accounts(selection)
         self.prompt_menu.clear()
         if not active:
@@ -1528,27 +1795,79 @@ class WorkspaceWindow(QMainWindow):
             self.notice.setText(str(error)[:400])
             self.notice.show()
 
+    def _edit_project_tags(self):
+        current = self._current_project()
+        if not current or self._deadline_edit is not None:
+            return
+        path, _, meta, _ = current
+        try:
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            value, accepted = QInputDialog.getText(self, 'Project platform tags', 'Comma-separated platform tags:',
+                                                   text=', '.join(meta.get('platform_tags', [])))
+            if accepted:
+                from .project_management import set_project_platform_tags
+                tags = [tag.strip() for tag in value.split(',') if tag.strip()]
+                self._deadline_edit = self._creation_pool.submit(set_project_platform_tags, self.repo, path, tags,
+                                                                  expected_sha256=expected)
+                self.edit_project_platforms.setEnabled(False)
+        except OSError as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _edit_account_tags(self):
+        ident = self.account_choice.currentData()
+        if not ident:
+            return
+        try:
+            accounts = self.host.income_accounts
+            previous = accounts.get(ident)['platforms']
+            value, accepted = QInputDialog.getText(self, 'Account platform tags', 'Comma-separated platform tags:',
+                                                   text=', '.join(previous))
+            if accepted:
+                accounts.update_platforms(ident, [tag.strip() for tag in value.split(',') if tag.strip()],
+                                          expected=previous)
+                self._show_income_account()
+                self._sync_account_tree()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
     def _refresh_income_accounts(self, selection):
         from .project_management import _niche
-        _, niche = _niche(self.repo, selection)
-        rows = self.host.income_accounts.list(niche['id'])
+        account_id = account_selection_id(selection)
+        if account_id:
+            account = self.host.income_accounts.get(account_id)
+            rows = [account] if account else []
+        else:
+            _, niche = _niche(self.repo, selection)
+            rows = self.host.income_accounts.list(niche['id'])
         self.account_choice.clear()
         if not rows:
             self.account_choice.addItem('No ongoing accounts')
         for row in rows:
             self.account_choice.addItem(f"{row['title']} · {row['status']}", row['id'])
 
+    def _sync_account_tree(self):
+        rows = self.host.income_accounts.list()
+        if rows != self._account_rows:
+            self._account_rows = rows
+            self._working_list_dirty = True
+            if self._entries_ready and self._tree_mode == 'projects' and not self._search_view:
+                self._root_node()
+                self._focus_tree(self.workspace_state['selection'])
+
     def _show_income_account(self):
         ident = self.account_choice.currentData()
         account = self.host.income_accounts.get(ident) if ident else None
         self.account_history.setVisible(account is not None)
+        self.edit_account_platforms.setEnabled(account is not None)
         if account is None:
             return
         lines = [account['title'], 'Status: ' + account['status']]
         if account['purpose']:
             lines.append(account['purpose'])
         if account['platforms']:
-            lines.append('Platforms: ' + ', '.join(account['platforms']))
+            lines.append('Platform tags: ' + ', '.join(account['platforms']))
         completed = self.host.income_accounts.completed_projects(ident)
         for project in completed:
             lines.extend(('', project['title'] + ' · ' + project['completed_at'], project['description']))
@@ -1565,6 +1884,7 @@ class WorkspaceWindow(QMainWindow):
         try:
             _, niche = _niche(self.repo, selection)
             ident = self.host.income_accounts.create(niche['id'], title)
+            self._sync_account_tree()
             self._refresh_income_accounts(selection)
             self.account_choice.setCurrentIndex(self.account_choice.findData(ident))
         except (OSError, ValueError, sqlite3.Error) as error:
@@ -1580,6 +1900,10 @@ class WorkspaceWindow(QMainWindow):
         if nested and not current:
             return
         niche = tree_parent(selection) if nested else selection
+        selected_account = account_selection_id(selection)
+        if for_account and selected_account:
+            account = self.host.income_accounts.get(selected_account)
+            niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), '')
         if not self._selected_niche(niche):
             return
         account_id = self.account_choice.currentData() if for_account else None
@@ -1746,6 +2070,8 @@ class WorkspaceWindow(QMainWindow):
         self.setWindowTitle('Portfolio Manager | ' + label)
 
     def _refresh_preview_if_changed(self, selection):
+        if account_selection_id(selection):
+            return
         try:
             path = context_path(self.repo, selection)
             stat = path.stat()
@@ -1771,6 +2097,13 @@ class WorkspaceWindow(QMainWindow):
         self.preview.show()
         self._preview_readme = None
         self._preview_future = None
+        account_id = account_selection_id(selection)
+        if account_id:
+            account = self.host.income_accounts.get(account_id)
+            self._set_workspace_label(account['title'] if account else None)
+            self.preview.hide()
+            self._preview_signature = None
+            return
         try:
             path = context_path(self.repo, selection)
             stat = path.stat()

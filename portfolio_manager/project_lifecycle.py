@@ -250,6 +250,10 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 "source_project": path.relative_to(repo).as_posix(),
                 "income_model": model,
             }
+            for field in ("platform_tags", "platforms_proposed", "platforms_approved",
+                          "platforms_supported", "platforms_verified"):
+                if isinstance(meta.get(field), list):
+                    receipt[field] = [tag for tag in meta[field] if isinstance(tag, str)]
             if proof is not None:
                 receipt["outcome_evidence"] = proof
                 receipt["completion_scope"] = "Verified initial execution and review only; future returns are not verified."

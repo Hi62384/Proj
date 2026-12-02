@@ -276,21 +276,31 @@ Completed: empty planning record created. Remaining: all research and execution.
 
 def set_project_deadline(repo, selection, due_date, *, expected_sha256):
     """Save a calendar deadline while preserving all other fields and project work."""
-    from .project_lifecycle import record_path
     if not isinstance(due_date, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', due_date):
         raise ValueError('Enter a date as YYYY-MM-DD.')
     date.fromisoformat(due_date)
+    _update_project_fields(repo, selection, expected_sha256,
+                           {'due_date': due_date, 'deadline_timezone': 'UTC'})
+
+
+def set_project_platform_tags(repo, selection, tags, *, expected_sha256):
+    from .accounts import normalize_platform_tags
+    _update_project_fields(repo, selection, expected_sha256, {'platform_tags': normalize_platform_tags(tags)})
+
+
+def _update_project_fields(repo, selection, expected_sha256, fields):
+    from .project_lifecycle import record_path
     repo = Path(repo).resolve(strict=True)
     portfolio = repo / 'business_portfolio'
     with _single_writer(portfolio):
         path = record_path(repo, selection)
         original = path.read_bytes()
         if hashlib.sha256(original).hexdigest() != expected_sha256:
-            raise ValueError('The project changed. Reopen the deadline editor and try again.')
+            raise ValueError('The project changed. Reopen the editor and try again.')
         meta, _ = build_browser.parse_project(original.decode('utf-8'), str(path))
         if meta.get('project_phase') == 'complete':
-            raise ValueError('Reopen this finished project before editing its deadline.')
-        meta.update(due_date=due_date, deadline_timezone='UTC')
+            raise ValueError('Reopen this finished project before editing its planning fields.')
+        meta.update(fields)
         lines = original.splitlines(keepends=True)
         end = next(i for i in range(1, len(lines)) if lines[i].strip() == b'---')
         replacement = ('---\n' + json.dumps(meta, ensure_ascii=False, indent=2) + '\n---\n').encode('utf-8')

@@ -10,6 +10,20 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def normalize_platform_tags(platforms):
+    tags = {}
+    if not isinstance(platforms, (list, tuple)) or not all(isinstance(tag, str) for tag in platforms):
+        raise ValueError('Provide platform tags as a list of names.')
+    for tag in platforms:
+        tag = tag.strip()
+        if not tag or len(tag) > 80 or any(ord(char) < 32 for char in tag):
+            raise ValueError('Platform names must be 1–80 characters on one line.')
+        tags.setdefault(tag.casefold(), tag)
+    if len(tags) > 40:
+        raise ValueError('Use at most 40 platform tags.')
+    return list(tags.values())
+
+
 class Accounts:
     def __init__(self, coordinator):
         self.coordinator = coordinator
@@ -35,32 +49,35 @@ class Accounts:
             raise ValueError('Enter an account name of up to 180 characters on one line.')
         if not isinstance(purpose, str) or len(purpose) > 10_000:
             raise ValueError('Enter an account purpose of up to 10,000 characters.')
-        tags = {}
-        if not isinstance(platforms, (list, tuple)) or not all(isinstance(tag, str) for tag in platforms):
-            raise ValueError('Provide platform tags as a list of names.')
-        for tag in platforms:
-            tag = tag.strip()
-            if not tag or len(tag) > 80 or any(ord(char) < 32 for char in tag):
-                raise ValueError('Platform names must be 1–80 characters on one line.')
-            tags.setdefault(tag.casefold(), tag)
-        if len(tags) > 40:
-            raise ValueError('Use at most 40 platform tags.')
+        tags = normalize_platform_tags(platforms)
         ident = 'account-' + uuid4().hex
         with self.coordinator._database(write=True) as db:
             db.execute('INSERT INTO income_accounts VALUES (?, ?, ?, ?, ?, ?, ?)',
-                       (ident, niche_id, title, purpose, 'planning', json.dumps(list(tags.values())), _now()))
+                       (ident, niche_id, title, purpose, 'planning', json.dumps(tags), _now()))
         return ident
 
-    def list(self, niche_id):
+    def list(self, niche_id=None):
         with self.coordinator._database() as db:
+            query = 'SELECT * FROM income_accounts'
+            args = ()
+            if niche_id is not None:
+                query += ' WHERE niche_id=?'
+                args = (niche_id,)
             return [dict(row, platforms=json.loads(row['platforms'])) for row in db.execute(
-                'SELECT * FROM income_accounts WHERE niche_id=? ORDER BY title COLLATE NOCASE, id',
-                (niche_id,))]
+                query + ' ORDER BY title COLLATE NOCASE, id', args)]
 
     def get(self, ident):
         with self.coordinator._database() as db:
             row = db.execute('SELECT * FROM income_accounts WHERE id=?', (ident,)).fetchone()
             return dict(row, platforms=json.loads(row['platforms'])) if row else None
+
+    def update_platforms(self, ident, tags, *, expected):
+        new = normalize_platform_tags(tags)
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT platforms FROM income_accounts WHERE id=?', (ident,)).fetchone()
+            if row is None or json.loads(row['platforms']) != expected:
+                raise ValueError('The account platform tags changed. Reopen the editor and try again.')
+            db.execute('UPDATE income_accounts SET platforms=? WHERE id=?', (json.dumps(new), ident))
 
     def completed_projects(self, ident):
         with self.coordinator._database() as db:

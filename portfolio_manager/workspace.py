@@ -266,19 +266,30 @@ class ChatWorkspaces:
 
     def select(self, ident, selection, revision=None, *, client=None):
         repo = self.coordinator.repo
-        relative = context_path(repo, selection).relative_to(repo).as_posix()
+        account_id = account_selection_id(selection)
+        relative = selection if account_id else context_path(repo, selection).relative_to(repo).as_posix()
         with self.coordinator._database(write=True) as db:
             row = db.execute('SELECT * FROM chat_workspaces WHERE id=?', (ident,)).fetchone()
             if not row or (client is not None and client != row['client']):
                 raise PermissionError('This connection does not own the workspace.')
             if revision is not None and revision != row['revision']:
                 raise ValueError('The selection changed. Refresh it before updating.')
+            if account_id:
+                table = db.execute("SELECT 1 FROM sqlite_master WHERE name='income_accounts'").fetchone()
+                if not table or not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account_id,)).fetchone():
+                    raise ValueError('The ongoing account is unavailable.')
             if relative != row['selection']:
                 db.execute('UPDATE chat_workspaces SET selection=?,revision=revision+1 WHERE id=?',
                            (relative, ident))
             return self._public(db.execute('SELECT * FROM chat_workspaces WHERE id=?', (ident,)).fetchone())
 
+
     def assign(self, ident, worker_id):
         with self.coordinator._database(write=True) as db:
             db.execute('UPDATE chat_workspaces SET worker_id=?,revision=revision+1 WHERE id=?',
                        (worker_id, ident))
+
+
+def account_selection_id(selection):
+    if isinstance(selection, str) and re.fullmatch(r'account:[0-9a-f]{32}', selection):
+        return selection.replace(':', '-', 1)

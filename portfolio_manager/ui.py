@@ -254,7 +254,8 @@ class ManagerPanel(QWidget):
 
     def __init__(self, coordinator, supervisor, on_emergency, parent=None, *, on_stop_all=None,
                  on_context=None, start_context_worker=None, can_start_context=None, context_worker=None,
-                 header_layout=None, candidate_host=None, prepare_context_development=None):
+                 header_layout=None, candidate_host=None, prepare_context_development=None,
+                 show_all_workers=False):
         super().__init__(parent)
         self.coordinator = coordinator
         self.supervisor = supervisor
@@ -264,6 +265,7 @@ class ManagerPanel(QWidget):
         self.start_context_worker = start_context_worker
         self.can_start_context = can_start_context
         self.context_worker = context_worker
+        self.show_all_workers = show_all_workers
         self.prepare_context_development = prepare_context_development
         self.header_layout = header_layout
         self.candidate_host = candidate_host
@@ -307,7 +309,7 @@ class ManagerPanel(QWidget):
         header = QWidget()
         header.setObjectName("managerBar")
         row = QHBoxLayout(header)
-        title = _label("Portfolio Manager")
+        title = _label("Worker manager" if self.show_all_workers else "Portfolio Manager")
         title.setObjectName("managerTitle")
         row.addWidget(title)
         row.addStretch(1)
@@ -332,7 +334,8 @@ class ManagerPanel(QWidget):
         scope.addWidget(self.scope_label, 1)
         if self.on_context is None:
             scope.addWidget(_button("Choose folder…", self._choose_folder))
-        self.start = _button("Start worker", self._start_worker, "primaryWorkerButton")
+        self.start = _button("Start local worker" if self.show_all_workers else "Start worker",
+                             self._start_worker, "primaryWorkerButton")
         self.start.setEnabled(False)
         scope.addWidget(self.start)
         self.develop = _button("Work on project files…", self._prepare_development)
@@ -533,7 +536,8 @@ class ManagerPanel(QWidget):
             worker = {}
         self.develop.setVisible(bool(self.prepare_context_development and self.context_record and
                                      worker.get('state') != 'running'))
-        self.develop.setEnabled(not stopped and bool(selected_project and selected_project.get('eligible')))
+        self.develop.setEnabled(not stopped and scope_available and
+                                bool(selected_project and selected_project.get('eligible')))
         pieces = [f"{counts.get(key, 0)} {title}" for key, title in (
             ("eligible", "eligible"), ("active", "active"), ("completed", "completed"),
             ("blocked", "blocked"), ("remaining", "remaining"),
@@ -594,7 +598,8 @@ class ManagerPanel(QWidget):
                 self.coordinator.set_worker_state(worker["id"], "stopped")
                 raise
 
-        self._act(start, success="Worker assigned. Follow its progress below.")
+        message = "" if self.show_all_workers else "Worker assigned. Follow its progress below."
+        self._act(start, success=message)
 
     def _prepare_development(self):
         if self.prepare_context_development:
@@ -624,6 +629,30 @@ class ManagerPanel(QWidget):
         self.start.setEnabled(False)
         self._epoch += 1
         self.refresh()
+
+    def set_workspace_scope(self, folder, record, *, available):
+        """Show the Explorer's selection and invalidate earlier polls."""
+        self.context_record = record
+        self.folder = folder
+        if not available:
+            self.scope_label.setText("Select a project or niche in Projects to start a worker.")
+            self.scope_label.setToolTip("")
+        else:
+            relative = PurePosixPath(folder).relative_to(NICHE_ROOT)
+            label = " / ".join(relative.parts) or "All projects"
+            self.scope_label.setText("Worker folder · " + label)
+            self.scope_label.setToolTip(str(self.repo / folder))
+        self.start.setEnabled(False)
+        self.develop.setEnabled(False)
+        self._epoch += 1
+        self.refresh()
+
+    def set_polling(self, enabled):
+        if enabled:
+            self._updates.start()
+            self.refresh()
+        else:
+            self._updates.stop()
 
     def _rebuild_tree(self):
         if not hasattr(self, "project_tree"):
@@ -1071,17 +1100,18 @@ class ManagerPanel(QWidget):
     def _update_worker_table(self):
         rows = []
         for worker in self._workers.values():
-            if self.context_worker and worker["id"] != self.context_worker():
+            if not self.show_all_workers and self.context_worker and worker["id"] != self.context_worker():
                 continue
-            project = self._projects.get(worker.get("project_id"), {})
-            task = project.get("current_task") or {}
+            project_id = worker.get("project_id") or worker.get("target_project_id")
+            project = self._projects.get(project_id, {})
+            task = (project.get("current_task") or {}) if worker.get("task_id") else {}
             folder = _text(worker.get("folder"))
             if folder == NICHE_ROOT.as_posix():
                 folder = "All projects"
             else:
                 folder = folder.removeprefix(NICHE_ROOT.as_posix() + "/")
             rows.append((worker["id"], [_text(worker.get("label"), "Codex worker"), folder,
-                                       _text(project.get("title"), "—"),
+                                       _text(project.get("title") or project_id, "—"),
                                        _text(task.get("title") or task.get("objective"), "—"),
                                        _status(worker.get("status") or worker.get("state"))]))
         self._populate(self.workers, rows)

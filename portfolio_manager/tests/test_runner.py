@@ -131,7 +131,7 @@ class WorkspaceTests(unittest.TestCase):
         private_work.write_text('Private working material is not an approved input.')
         claim = {**self.claim, 'record_path': target.relative_to(self.repo).as_posix()}
         workspace = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
-        self.assertEqual(_call(workspace, 'read', 'PROJECT.md')['content'], target.read_text())
+        self.assertEqual(_call(workspace, 'read', 'PROJECT.md')['content'], target.read_bytes().decode('utf-8'))
         self.assertNotIn('work/not-an-input.md', _call(workspace, 'list')['paths'])
         with self.assertRaisesRegex(ValueError, 'Only canonical'):
             IsolatedWorkspace(self.repo, self.private,
@@ -359,6 +359,18 @@ class DispatchTests(unittest.TestCase):
         _wait(lambda: second.status().get(worker['id'], {}).get('state') == 'idle' and bool(after_restart.claimed))
         self.assertEqual(after_restart.claimed, [('FAKE-004', 'next-action')])
         self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'completed')
+
+    def test_restart_pauses_idle_targeted_worker_for_explicit_resume(self):
+        worker = self.coordinator.register('demo', kind='background', project_id='FAKE-002')
+        supervisor = self._supervisor(FictionalTurns({}))
+        self.coordinator.recover_controller()
+        supervisor.restore()
+        saved, = self.coordinator.snapshot()['workers']
+        self.assertEqual(saved['id'], worker['id'])
+        self.assertEqual(saved['state'], 'paused')
+        self.assertIsNone(saved['project_id'])
+        self.assertEqual(saved['target_project_id'], 'FAKE-002')
+        self.assertEqual(supervisor.status(), {})
 
     def test_fresh_host_process_reconciles_interrupted_background_without_revoking_chat(self):
         state = self.repo / 'disposable-host-state'

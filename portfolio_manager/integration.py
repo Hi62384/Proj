@@ -134,9 +134,12 @@ class ManagerHost:
                 data['project']['work_folder'] = (path.parent / 'work').relative_to(self.repo).as_posix() if path.name == 'project.md' else None
         return data
 
-    def start_workspace_worker(self, ident):
+    def start_workspace_worker(self, ident, *, expected_selection=None, expected_revision=None):
         with self.workspace_lock:
             row = self.get_workspace(ident)
+            if expected_selection is not None and (
+                    row['selection'] != expected_selection or row['revision'] != expected_revision):
+                raise ValueError('The selection changed. Select the project or folder again before starting a worker.')
             if row['worker_id'] and self.coordinator.worker(row['worker_id'])['state'] == 'running':
                 raise ValueError('This workspace already has a running worker.')
             selection = context_path(self.repo, row['selection'])
@@ -293,10 +296,13 @@ class ManagerHost:
     def control(self):
         return self.coordinator.control()
 
-    def emergency_stop(self):
+    def stop_workspace_services(self):
         self.communications.stop_all()
         self.research.stop_all()
         self.conversations.stop_all()
+
+    def emergency_stop(self):
+        self.stop_workspace_services()
         self.supervisor.stop_all(emergency=True)
 
     def restore(self):

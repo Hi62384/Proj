@@ -11,10 +11,11 @@ import time
 
 from PySide6.QtCore import QEvent, QRect, QSize, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QIcon, QImageReader, QPainter, QPixmap, QTextOption
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter, QTextBrowser,
-                               QSizePolicy, QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QSizePolicy, QStackedWidget, QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
 from .workspace import account_selection_id, context_path
 from business_portfolio.tools.project_ownership import account_owner
@@ -319,6 +320,9 @@ class WorkspaceWindow(QMainWindow):
         self._project_creation = None
         self._deadline_edit = None
         self._project_deletion = None
+        self._worker_start = None
+        self._worker_scope = None
+        self.worker_manager_panel = None
         self._project_entries = []
         self._account_rows = []
         self._next_account_check = 0.0
@@ -413,6 +417,11 @@ class WorkspaceWindow(QMainWindow):
         more = QPushButton('⋯')
         more.setAccessibleName('More options')
         menu = QMenu(more)
+        self.worker_manager_action = menu.addAction('Worker manager')
+        self.worker_manager_action.setCheckable(True)
+        self.worker_manager_action.toggled.connect(self._show_worker_manager)
+        self._worker_stop_all = on_stop_all
+        self._worker_emergency = on_emergency
         menu.addAction('Computer Access', on_access)
         menu.addAction('Emergency Stop', on_emergency)
         more.setMenu(menu)
@@ -421,7 +430,10 @@ class WorkspaceWindow(QMainWindow):
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.notice.hide()
-        layout.addWidget(self._make_explorer(), 1)
+        self._workspace_pages = QStackedWidget()
+        self._explorer_page = self._make_explorer()
+        self._workspace_pages.addWidget(self._explorer_page)
+        layout.addWidget(self._workspace_pages, 1)
         layout.addWidget(self.notice)
         self.setCentralWidget(frame)
         panels = (self.project_overview, self.project_files, self.project_results,
@@ -439,6 +451,89 @@ class WorkspaceWindow(QMainWindow):
         self.apply_workspace(workspace)
         self.sync()
         self._sync.start()
+
+    def _show_worker_manager(self, visible):
+        if visible:
+            if self.worker_manager_panel is None:
+                from .ui import ManagerPanel
+
+                self.worker_manager_panel = ManagerPanel(
+                    self.host.coordinator, self.host.supervisor, self._worker_emergency,
+                    on_stop_all=self._stop_worker_services, on_context=self.select,
+                    start_context_worker=self._start_local_worker, can_start_context=self._can_start_worker,
+                    context_worker=lambda: self.workspace_state.get('worker_id'),
+                    candidate_host=self.host, prepare_context_development=self._prepare_worker_development,
+                    show_all_workers=True)
+                self._workspace_pages.addWidget(self.worker_manager_panel)
+            self._sync_worker_scope(self.workspace_state['selection'])
+            self.worker_manager_panel.set_polling(True)
+            self._workspace_pages.setCurrentWidget(self.worker_manager_panel)
+        else:
+            self._workspace_pages.setCurrentWidget(self._explorer_page)
+            self.worker_manager_panel.set_polling(False)
+        self.worker_manager_action.setText('Back to Projects' if visible else 'Worker manager')
+
+    def _sync_worker_scope(self, selection):
+        if self.worker_manager_panel is None:
+            return
+        root = self.host.coordinator.niches
+        folder, record, available = root, None, False
+        try:
+            path = context_path(self.repo, selection)
+        except (ValueError, OSError):
+            pass
+        else:
+            if path.is_relative_to(root):
+                if path.is_dir():
+                    folder, available = path, True
+                elif project_record_leaf(selection):
+                    folder, record, available = project_niche_folder(path), selection, True
+        scope = (folder.relative_to(self.repo).as_posix(), record, available)
+        self._worker_scope = scope
+        self.worker_manager_panel.set_workspace_scope(*scope[:2], available=available)
+
+    def _can_start_worker(self):
+        return bool(self._worker_scope and self._worker_scope[2] and self._worker_start is None)
+
+    def _stop_worker_services(self):
+        self.host.stop_workspace_services()
+        self._worker_stop_all()
+
+    def _queue_worker_start(self, operation, workspace, *args):
+        if not self._can_start_worker():
+            raise ValueError('Select a portfolio project or niche and wait for any worker start to finish.')
+        panel = self.worker_manager_panel
+        panel.notice.setText('Starting the selected local worker…')
+        panel.start.setEnabled(False)
+        panel.develop.setEnabled(False)
+        self._worker_start = self._creation_pool.submit(
+            operation, self.workspace_id, *args,
+            expected_selection=workspace['selection'], expected_revision=workspace['revision'])
+
+    def _start_local_worker(self):
+        self._queue_worker_start(self.host.start_workspace_worker, self.workspace_state)
+
+    def _prepare_worker_development(self):
+        workspace = self.workspace_state
+        project = self._current_project()
+        if project is None:
+            raise ValueError('Select a portfolio project before starting development.')
+        folder = QFileDialog.getExistingDirectory(self, 'Choose the project source folder', str(project[0].parent))
+        if folder:
+            self._queue_worker_start(self.host.prepare_selected_development, workspace, folder)
+
+    def _finish_worker_start(self):
+        if self._worker_start is None or not self._worker_start.done():
+            return
+        future, self._worker_start = self._worker_start, None
+        panel = self.worker_manager_panel
+        try:
+            future.result()
+        except Exception as error:
+            panel.notice.setText(str(error)[:600])
+        else:
+            panel.notice.setText('Worker assigned. Follow its progress in Workers.')
+        panel.refresh()
 
     def _make_explorer(self):
         splitter = QSplitter()
@@ -1105,6 +1200,8 @@ class WorkspaceWindow(QMainWindow):
         if not (account_selection_id(selection) or self._current_project(selection) or
                 (selection and selection.startswith('business_portfolio/completed_projects/'))):
             return
+        if self.worker_manager_action.isChecked():
+            self.worker_manager_action.setChecked(False)
         if self._tree_mode != 'projects' or self._search_view or self._search is not None:
             self.view_mode.setCurrentIndex(self.view_mode.findData('projects'))
             self._change_view()
@@ -1212,6 +1309,7 @@ class WorkspaceWindow(QMainWindow):
 
     def sync(self):
         try:
+            self._finish_worker_start()
             if time.monotonic() >= self._next_account_check:
                 self._next_account_check = time.monotonic() + 1
                 self._sync_account_tree()
@@ -1335,6 +1433,7 @@ class WorkspaceWindow(QMainWindow):
             self._focus_tree(workspace['selection'], reveal=False)
             return
         selection = workspace['selection']
+        self._sync_worker_scope(selection)
         self.conversation_panel.set_selection(selection)
         self.communications_panel.set_account(account_selection_id(selection))
         self.path_label.setText('Ongoing account' if account_selection_id(selection) else str(self.repo / selection))
@@ -2441,6 +2540,8 @@ class WorkspaceWindow(QMainWindow):
                 return
         self._closing = True
         self._sync.stop()
+        if self.worker_manager_panel is not None:
+            self.worker_manager_panel.shutdown()
         # Qt owns these children. Remove Python event filters and callbacks
         # before native deferred deletion, rather than leaving reference cycles
         # to be collected while another workspace is being constructed.

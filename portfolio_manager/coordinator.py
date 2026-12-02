@@ -302,6 +302,10 @@ class Coordinator:
                                 'WHERE workers.kind=? OR ?', ('background', int(include_manual))).fetchall()
             for lease in leases:
                 self._withdraw(db, lease, 'The controller restarted during work. Review the saved checkpoint before resuming.')
+            db.execute("""UPDATE workers SET state='paused',last_error=?
+                          WHERE state='running' AND kind='background'
+                          AND id IN (SELECT worker_id FROM worker_targets)""",
+                       ('The controller restarted. Resume this targeted worker when ready.',))
             return len(leases)
 
     def stop_all(self, *, emergency=False):
@@ -996,13 +1000,15 @@ class Coordinator:
             uncertain = {row[0] for row in db.execute("SELECT DISTINCT project_id FROM effects WHERE state='uncertain'")}
             requests = [self._request(row) for row in db.execute("SELECT * FROM requests WHERE status IN ('pending','deferred') ORDER BY created_at")]
             waiting = {row['worker_id'] for row in requests}
+            targets = dict(db.execute('SELECT worker_id, project_id FROM worker_targets').fetchall())
             workers = []
             for row in db.execute('SELECT * FROM workers ORDER BY heartbeat_at DESC'):
                 lease = worker_leases.get(row['id'])
                 status = row['state'] if row['state'] != 'running' else ('working' if lease else
                          'waiting' if row['id'] in waiting else 'idle')
                 workers.append({**dict(row), 'status': status, 'project_id': lease['project_id'] if lease else None,
-                                'task_id': lease['task_id'] if lease else None})
+                                'task_id': lease['task_id'] if lease else None,
+                                'target_project_id': targets.get(row['id'])})
             projects = []
             for pid, record in records.items():
                 if not PurePosixPath('business_portfolio/' + record['path']).is_relative_to(selected):

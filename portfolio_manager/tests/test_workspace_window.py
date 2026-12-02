@@ -39,6 +39,47 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_worker_manager_uses_selected_project_and_displays_all_workers(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            _record(repo, 'FAKE-002')
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            first, second = host.coordinator.snapshot()['projects']
+            self.assertTrue(window.select(first['record_path']))
+            host.coordinator.register('demo', kind='background', project_id=second['id'])
+            window.worker_manager_action.setChecked(True)
+            panel = window.worker_manager_panel
+            self.assertIs(window._workspace_pages.currentWidget(), panel)
+            self.assertEqual(panel.context_record, first['record_path'])
+            panel._apply_state(host.coordinator.snapshot(), {'eligible': 2})
+            self.assertTrue(panel.start.isEnabled())
+            self.assertEqual(panel.workers.topLevelItem(0).text(2), second['title'])
+
+            # Exercise the real workspace/coordinator routing without starting Codex.
+            with patch.object(host.supervisor, 'start') as launch:
+                panel.start.click()
+                assigned = window._worker_start.result(timeout=10)
+                window.sync()
+            launch.assert_called_once_with(assigned['id'])
+            workers = {row['id']: row for row in host.coordinator.snapshot()['workers']}
+            self.assertEqual(workers[assigned['id']]['target_project_id'], first['id'])
+            panel._apply_state(host.coordinator.snapshot(), {'eligible': 2})
+            self.assertEqual(panel.workers.topLevelItemCount(), 2)
+            self.assertIn('Worker assigned', panel.notice.text())
+
+            old_selection = host.get_workspace(window.workspace_id)
+            self.assertTrue(window.select(second['record_path']))
+            self.assertEqual(panel.context_record, second['record_path'])
+            with self.assertRaisesRegex(ValueError, 'selection changed'):
+                host.start_workspace_worker(window.workspace_id, expected_selection=old_selection['selection'],
+                                            expected_revision=old_selection['revision'])
+            window.worker_manager_action.setChecked(False)
+            self.assertIs(window._workspace_pages.currentWidget(), window._explorer_page)
+            self.assertEqual(host.get_workspace(window.workspace_id)['selection'], second['record_path'])
+
     def test_niche_can_create_local_planning_account(self):
         from PySide6.QtWidgets import QInputDialog
         with TemporaryDirectory() as temp:

@@ -77,6 +77,30 @@ class WorkspaceWindowTests(unittest.TestCase):
             start.assert_called_once_with(selection, instructions='', budget='45.50', days=17)
             window._test_close()
 
+    def test_conversation_panel_restores_separate_account_and_project_threads(self):
+        from PySide6.QtWidgets import QInputDialog
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            project = _record(repo, 'DEMO-099').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Account').replace('-', ':', 1)
+            panel = window.conversation_panel
+            self.assertTrue(window.select(account))
+            panel.toggle.setChecked(True)
+            with patch.object(QInputDialog, 'getItem', return_value=('Management', True)):
+                panel._create()
+            account_chat = panel.threads.currentData()
+            self.assertTrue(account_chat)
+            self.assertTrue(window.select(project))
+            self.assertEqual(panel.threads.count(), 0)
+            with patch.object(QInputDialog, 'getItem', return_value=('Research', True)):
+                panel._create()
+            self.assertNotEqual(panel.threads.currentData(), account_chat)
+            self.assertTrue(window.select(account))
+            self.assertEqual(panel.threads.currentData(), account_chat)
+            window._test_close()
+
     def test_account_tree_selection_and_independent_scoped_filters(self):
         from business_portfolio.tools.build_browser import parse_project
         from portfolio_manager.project_management import create_project

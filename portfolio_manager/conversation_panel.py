@@ -1,0 +1,148 @@
+"""Inline account and project conversations."""
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,
+                               QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+
+from .conversations import PURPOSES
+
+
+class ConversationPanel(QWidget):
+    def __init__(self, conversations):
+        super().__init__()
+        self.conversations = conversations
+        self.selection = self.scope = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.toggle = QPushButton('Conversations')
+        self.toggle.setCheckable(True)
+        layout.addWidget(self.toggle)
+        self.content = QWidget()
+        content = QVBoxLayout(self.content)
+        content.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.content)
+        self.toggle.toggled.connect(self._toggle_open)
+        self.content.hide()
+
+        row = QHBoxLayout()
+        self.threads = QComboBox()
+        self.threads.setAccessibleName('Conversations for the selected record')
+        self.threads.currentIndexChanged.connect(self.refresh)
+        row.addWidget(self.threads, 1)
+        create = QPushButton('New conversation')
+        create.clicked.connect(self._create)
+        row.addWidget(create)
+        content.addLayout(row)
+        self.transcript = QPlainTextEdit()
+        self.transcript.setReadOnly(True)
+        self.transcript.setAccessibleName('Conversation transcript')
+        self.transcript.setMaximumHeight(210)
+        content.addWidget(self.transcript)
+        self.message = QPlainTextEdit()
+        self.message.setPlaceholderText('Enter a public research or planning question')
+        self.message.setAccessibleName('Conversation message')
+        self.message.setMaximumHeight(85)
+        content.addWidget(self.message)
+
+        actions = QHBoxLayout()
+        self.send = QPushButton('Send')
+        self.send.clicked.connect(self._send)
+        self.resume = QPushButton('Resume reply')
+        self.resume.clicked.connect(lambda: self._control('resume'))
+        self.stop = QPushButton('Stop reply')
+        self.stop.clicked.connect(lambda: self._control('stop'))
+        for button in (self.send, self.resume, self.stop):
+            actions.addWidget(button)
+        actions.addStretch()
+        content.addLayout(actions)
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        content.addWidget(self.status)
+
+    def set_selection(self, selection):
+        if selection == self.selection:
+            return
+        scope = self.conversations.scope(selection)
+        self.selection = selection
+        self.setVisible(scope is not None)
+        if scope != self.scope:
+            self.scope = scope
+            self.message.clear()
+            self.transcript.clear()
+            self.status.clear()
+            self._reload()
+
+    def _toggle_open(self, checked):
+        self.content.setVisible(checked)
+        if checked:
+            self._reload()
+
+    def _reload(self, preferred=None):
+        current = preferred or self.threads.currentData()
+        rows = self.conversations.list(self.scope) if self.scope else []
+        with QSignalBlocker(self.threads):
+            self.threads.clear()
+            for thread in rows:
+                self.threads.addItem(thread['title'], thread['id'])
+            if current:
+                index = self.threads.findData(current)
+                if index >= 0:
+                    self.threads.setCurrentIndex(index)
+        self.refresh()
+
+    def refresh(self):
+        if not self.toggle.isChecked() or not self.scope:
+            return
+        ident = self.threads.currentData()
+        rows = self.conversations.messages(ident, self.scope) if ident else []
+        status = rows[-1]['status'] if rows else ''
+        live = status in {'queued', 'running'}
+        self.send.setEnabled(bool(ident) and not live)
+        self.resume.setVisible(status in {'interrupted', 'failed'})
+        self.stop.setVisible(live)
+        chunks = []
+        for row in rows:
+            chunks.append('You\n' + row['message'])
+            if row['reply']:
+                chunks.append('Codex\n' + row['reply'])
+            elif row['progress'] and row['status'] == 'running':
+                chunks.append('Codex is responding\n' + row['progress'])
+            elif row['detail']:
+                chunks.append(row['detail'])
+        text = '\n\n'.join(chunks)
+        if self.transcript.toPlainText() != text:
+            scrollbar = self.transcript.verticalScrollBar()
+            position = scrollbar.value()
+            at_end = position == scrollbar.maximum()
+            self.transcript.setPlainText(text)
+            scrollbar.setValue(scrollbar.maximum() if at_end else position)
+
+    def _create(self):
+        selection, scope = self.selection, self.scope
+        purpose, accepted = QInputDialog.getItem(self, 'New conversation', 'Purpose:', PURPOSES, editable=False)
+        if not accepted or selection != self.selection or scope != self.scope:
+            return
+        try:
+            ident = self.conversations.create(selection, purpose)
+            self.status.clear()
+            self._reload(ident)
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))
+
+    def _send(self):
+        try:
+            self.conversations.send(self.threads.currentData(), self.scope, self.message.toPlainText())
+            self.message.clear()
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))
+
+    def _control(self, operation):
+        try:
+            method = self.conversations.resume if operation == 'resume' else self.conversations.stop
+            method(self.threads.currentData(), self.scope)
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))

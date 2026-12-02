@@ -33,6 +33,7 @@ class ManagerHost:
         from .account_scheduler import AccountScheduler
         from .coordinator import Coordinator
         from .contracts import Contracts
+        from .content_history import ContentHistory
         from .conversations import Conversations
         from .communications import Communications
         from .finances import Finances
@@ -48,6 +49,7 @@ class ManagerHost:
         self.supervisor = Supervisor(self.coordinator, resources=self.resources)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
+        self.content_history = ContentHistory(self.income_accounts)
         self.applications = Applications(self.coordinator)
         self.finances = Finances(self.income_accounts)
         self.account_browsers = AccountBrowsers(self.income_accounts, resources=self.resources)

@@ -19,6 +19,7 @@ from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
 from .applications import EMPLOYMENT_NICHE
 from .contracts import CONTRACT_NICHES
+from .content_history import CONTENT_PATH
 from .private_projects import STATES as PRIVATE_PROJECT_STATES, private_project_id
 from .workspace import account_selection_id, context_path
 from business_portfolio.tools.project_ownership import account_owner
@@ -735,6 +736,10 @@ class WorkspaceWindow(QMainWindow):
         self.contract_opportunities.clicked.connect(self._open_contracts)
         self.contract_opportunities.hide()
         details.addWidget(self.contract_opportunities)
+        self.content_history = QPushButton('Content history…')
+        self.content_history.clicked.connect(self._open_content_history)
+        self.content_history.hide()
+        details.addWidget(self.content_history)
         self.research_tools = QWidget()
         research_layout = QFormLayout(self.research_tools)
         self.research_budget = QLineEdit(self._load_research_budget())
@@ -1432,7 +1437,7 @@ class WorkspaceWindow(QMainWindow):
                     self._entries_ready = True
                     self._working_signature = signature
                     self._update_working_count()
-                    self._refresh_paid_work_controls(account_selection_id(self.workspace_state['selection']))
+                    self._refresh_account_controls(account_selection_id(self.workspace_state['selection']))
                     if account_selection_id(self.workspace_state['selection']):
                         self._show_income_account()
                     if rebuild and self._tree_mode != 'files':
@@ -1905,7 +1910,7 @@ class WorkspaceWindow(QMainWindow):
         if key == self._prompt_menu_state:
             return
         self._prompt_menu_state = key
-        self._refresh_paid_work_controls(account_id)
+        self._refresh_account_controls(account_id)
         if niche:
             self._refresh_income_accounts(selection)
         elif account_id:
@@ -2271,10 +2276,50 @@ class WorkspaceWindow(QMainWindow):
         return next((row[0] for row in self._niche_entries if row[4] == account['niche_id']
                      and any(row[0] == prefix or row[0].startswith(prefix + '/') for prefix in prefixes)), None)
 
-    def _refresh_paid_work_controls(self, account_id):
+    def _refresh_account_controls(self, account_id):
         self.job_applications.setVisible(bool(self.host.applications.available and self._job_search_niche(account_id)))
         self.contract_opportunities.setVisible(bool(self.host.contracts.available and
                                                     self._account_niche_in(account_id, CONTRACT_NICHES)))
+        self.content_history.setVisible(bool(self.host.content_history.available and
+                                             self._account_niche_in(account_id, {CONTENT_PATH})))
+
+    def _open_content_history(self):
+        from .content_dialog import ContentDialog
+
+        selection = self.workspace_state['selection']
+        account = account_selection_id(selection)
+        niche = self._account_niche_in(account, {CONTENT_PATH})
+        if not niche:
+            return
+        dialog = ContentDialog(self, self.host.content_history, account)
+
+        def research():
+            self._research_account_report(selection, niche, dialog,
+                'Review this content channel using public evidence. Research audience, competitors, trends, original content '
+                'opportunities, retention, cross-platform distribution, collaborations, sponsorship, and relevant product promotion. '
+                'Check current monetization and disclosure requirements without inferring the account is monetized. '
+                'Recommend measurable production and review steps with direct evidence and costs. Avoid artificial engagement, '
+                'impersonation, and publication, account, or outreach actions.')
+
+        def finances():
+            if self.workspace_state['selection'] == selection:
+                dialog.accept()
+                self.finances_action.setChecked(True)
+
+        def analyze(excerpt):
+            if self.workspace_state['selection'] == selection:
+                self.conversation_panel.analyze_content_results(account, excerpt)
+
+        dialog.research_requested.connect(research)
+        dialog.finances_requested.connect(finances)
+        dialog.analysis_requested.connect(analyze)
+        try:
+            dialog.exec()
+        finally:
+            dialog.research_requested.disconnect(research)
+            dialog.finances_requested.disconnect(finances)
+            dialog.analysis_requested.disconnect(analyze)
+            dialog.deleteLater()
 
     def _open_contracts(self):
         from .contracts_dialog import ContractsDialog
@@ -2290,7 +2335,7 @@ class WorkspaceWindow(QMainWindow):
             self.conversation_panel.draft_contract_proposal(account, excerpt)
 
         def research():
-            self._research_paid_work(selection, niche, dialog,
+            self._research_account_report(selection, niche, dialog,
                 'Find live contracts and direct business opportunities with direct public evidence. '
                 'Compare fixed-price, recurring, and funded work, existing customer needs, and demonstrable business problems. '
                 'Assess real compensation, scope, effort, required skills, fees, customer legitimacy, and likelihood. '
@@ -2346,7 +2391,7 @@ class WorkspaceWindow(QMainWindow):
             dialog.deleteLater()
 
     def _research_job_openings(self, selection, niche, dialog):
-        self._research_paid_work(selection, niche, dialog,
+        self._research_account_report(selection, niche, dialog,
             'Find current remote employment openings from direct employer or authorized application pages. '
             'For each opening verify the employer, current availability and direct application URL. '
             'Check compensation, qualifications, geographic and Canadian eligibility, work hours, flexibility, '
@@ -2355,7 +2400,7 @@ class WorkspaceWindow(QMainWindow):
             'Return a list with clear links and dates checked for the owner to record in Job applications. '
             'Skip unverifiable listings and take no application or contact actions.')
 
-    def _research_paid_work(self, selection, niche, dialog, instructions):
+    def _research_account_report(self, selection, niche, dialog, instructions):
         focus, accepted = self._ask_idea(optional=True)
         if not accepted or self.workspace_state['selection'] != selection:
             return

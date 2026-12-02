@@ -26,6 +26,8 @@ class ScheduleDialog(QDialog):
             layout.addRow(title)
         self.kind = QComboBox()
         for key, label in SCHEDULE_TYPES.items():
+            if key == 'content' and not scheduler.host.content_history.supports(account):
+                continue
             self.kind.addItem(label, key)
         self.kind.currentIndexChanged.connect(self.refresh)
         layout.addRow('Scheduled action', self.kind)
@@ -70,6 +72,7 @@ class ScheduleDialog(QDialog):
         self.authorize.setVisible(kind == 'mail')
         self.hint.setText({
             'performance': 'Save a private snapshot of this account’s financial ledger.',
+            'content': 'Save a private snapshot of the latest measured results and observed monetization status.',
             'research': 'Uses Codex for public research and independent review. Findings are saved for the owner.',
             'mail': 'Checks the saved mailbox while Portfolio Manager runs. Authorize again after restarting the app.',
         }[kind])
@@ -82,6 +85,9 @@ class ScheduleDialog(QDialog):
         report = result.get('report') or ''
         if report and kind == 'performance':
             report = self._financial_report(json.loads(report))
+        if report and kind == 'content':
+            from .content_dialog import performance_text
+            report = performance_text(json.loads(report))
         self.report.setPlainText(report)
 
     @staticmethod

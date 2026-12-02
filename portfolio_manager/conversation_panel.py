@@ -169,6 +169,14 @@ class ConversationPanel(QWidget):
             'ask about uncertain terms, and identify any client permission or disclosure needed. '
             'Do not fabricate qualifications, contact anyone, or submit a proposal for the owner.', new=True)
 
+    def analyze_content_results(self, account, excerpt):
+        self._analyze_account_excerpt(
+            account, excerpt, 'Content performance review',
+            'Analyze the approved measurement excerpt. Separate observed counters, missing coverage, and hypotheses. '
+            'Compare retention and growth only where comparable evidence exists. Suggest measurable tests and '
+            'production improvements. Infer no monetization, revenue, or platform approval from views. '
+            'Do not publish, contact anyone, or modify accounts.', new=True)
+
     def _analyze_account_excerpt(self, account, excerpt, title, instructions, *, new=False):
         if self.scope != 'account:' + account:
             return

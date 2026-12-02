@@ -9,6 +9,7 @@ from .research import _stopped
 
 
 SCHEDULE_TYPES = {'performance': 'Financial performance snapshot',
+                  'content': 'Content performance snapshot',
                   'research': 'Public account research (Codex)',
                   'mail': 'Read-only mailbox check'}
 
@@ -42,6 +43,8 @@ class AccountScheduler:
     def configure(self, account, kind, *, hours, enabled):
         if kind not in SCHEDULE_TYPES or type(hours) is not int or not 1 <= hours <= 8760 or type(enabled) is not bool:
             raise ValueError('Choose a schedule and interval between 1 and 8760 hours.')
+        if enabled and kind == 'content' and not self.host.content_history.supports(account):
+            raise ValueError('Choose an Audience & Content account for this schedule.')
         with self.coordinator._database(write=True) as db:
             if not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account,)).fetchone():
                 raise ValueError('Select an ongoing account.')
@@ -130,6 +133,13 @@ class AccountScheduler:
             report.pop('rows')
             self._finish(run, 'complete', 'A private financial performance snapshot is available.',
                          json.dumps(report), inform=True)
+        elif kind == 'content':
+            if not self.host.content_history.supports(account):
+                self._finish(run, 'needs input', 'The content account is unavailable.', inform=True, disable=True)
+                return
+            platforms = self.host.content_history.summary(account)
+            self._finish(run, 'complete', 'A private content performance snapshot is available.',
+                         json.dumps(platforms), inform=True)
         elif kind == 'research':
             latest = self.host.research.latest(selection)
             if latest and latest['status'] in {'queued', 'running'}:

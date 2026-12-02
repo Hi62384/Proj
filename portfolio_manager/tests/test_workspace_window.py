@@ -339,6 +339,44 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_channel_history_shows_publications_metrics_and_opt_in_review(self):
+        from portfolio_manager.content_dialog import ContentDialog
+        from portfolio_manager.schedule_dialog import ScheduleDialog
+        from portfolio_manager.tests.test_content_history import content_fixture, receipt_fixture
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = content_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            account = host.income_accounts.create(niche, 'Fixture channel')
+            project, url = receipt_fixture(host, account)
+            history = host.content_history
+            piece = history.save_piece(account, title='Fixture release', method='Original production',
+                                       source='work/source.md', project_id=project)
+            publication = history.publish(account, piece, platform='Video', url=url, published_on='2026-01-01',
+                                          evidence='Fixture completion', receipt=True)
+            history.observe(account, publication, observed_on='2026-01-07',
+                            metrics={'views': 123}, evidence='Fixture dashboard')
+            window._entry_future.result(timeout=10)
+            window.sync()
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertFalse(window.content_history.isHidden())
+            dialog = ContentDialog(window, history, account)
+            self.assertIn(url, dialog.details.toPlainText())
+            self.assertIn('Unverified', dialog.summary.toPlainText())
+            self.assertIn('Views  123', dialog.summary.toPlainText())
+            schedule = ScheduleDialog(window, host.schedules, account)
+            schedule.kind.setCurrentIndex(schedule.kind.findData('content'))
+            self.assertFalse(schedule.enabled.isChecked())
+            with patch.object(host.conversations, 'send') as send:
+                window.conversation_panel.analyze_content_results(account, 'Approved sample: 123 views')
+                self.assertTrue(send.call_args.args[2].endswith('Approved sample: 123 views'))
+            dialog.deleteLater()
+            schedule.deleteLater()
+            window._test_close()
+
     def test_mail_assignment_creates_and_opens_one_private_account_project(self):
         from PySide6.QtWidgets import QInputDialog
         from portfolio_manager.communications import _message

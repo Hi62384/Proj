@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter, QTextBrowser,
                                QSizePolicy, QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from .prompt_text import configure_project_day_limit
 from .workspace import account_selection_id, context_path
 from business_portfolio.tools.project_ownership import account_owner
 from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
@@ -59,22 +60,6 @@ PROMPTS = {
     'phase4': ('working_phase_4', 'PHASE_4_MARKETING_MEGAPROMPT.md', 'Marketing'),
 }
 
-
-def configure_project_day_limit(prompt, days):
-    """Update the template's shared project window without changing a record snapshot."""
-    replacements = (
-        ('2 days to 3 weeks (2–21 calendar days total)', f'up to {days} calendar days total'),
-        ('2 days to 3 weeks total', f'up to {days} calendar days total'),
-        ('2–21 calendar days total', f'up to {days} calendar days total'),
-        ('2–21-day', f'{days}-day'),
-        ('2–21 days', f'up to {days} days'),
-        ('another three weeks for each phase', 'a new full window for each phase'),
-        ('{ "minimum": 2, "maximum": 21 }',
-         '{ "minimum": ' + str(min(2, days)) + ', "maximum": ' + str(days) + ' }'),
-    )
-    for old, new in replacements:
-        prompt = prompt.replace(old, new)
-    return prompt
 
 NICHE_ID_ROLE = ROLE + 2
 WORKING_ROLE = ROLE + 3
@@ -624,6 +609,39 @@ class WorkspaceWindow(QMainWindow):
         self.paste_project.clicked.connect(self._paste_project)
         research_layout.addRow(self.paste_project)
         details.addWidget(self.research_tools)
+        self.integrated_research = QWidget()
+        integrated = QVBoxLayout(self.integrated_research)
+        integrated.setContentsMargins(0, 0, 0, 0)
+        self.discovery_settings = QWidget()
+        settings_form = QFormLayout(self.discovery_settings)
+        self.discovery_budget = QLineEdit(self.research_budget.text())
+        self.discovery_days = QLineEdit(self.project_days.text())
+        self.discovery_budget.textChanged.connect(self.research_budget.setText)
+        self.discovery_days.textChanged.connect(self.project_days.setText)
+        settings_form.addRow('Budget ceiling (CAD)', self.discovery_budget)
+        settings_form.addRow('Project day limit', self.discovery_days)
+        integrated.addWidget(self.discovery_settings)
+        research_actions = QHBoxLayout()
+        self.start_research = QPushButton('Start integrated research')
+        self.start_research.clicked.connect(self._start_integrated_research)
+        self.resume_research = QPushButton('Resume research')
+        self.resume_research.clicked.connect(lambda: self._research_control('resume'))
+        self.stop_research = QPushButton('Stop research')
+        self.stop_research.clicked.connect(lambda: self._research_control('stop'))
+        for button in (self.start_research, self.resume_research, self.stop_research):
+            research_actions.addWidget(button)
+        integrated.addLayout(research_actions)
+        self.research_status = QLabel()
+        self.research_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.research_status.setWordWrap(True)
+        integrated.addWidget(self.research_status)
+        self.research_report = QPlainTextEdit()
+        self.research_report.setReadOnly(True)
+        self.research_report.setAccessibleName('Integrated research report')
+        self.research_report.setMaximumHeight(140)
+        integrated.addWidget(self.research_report)
+        self.integrated_research.hide()
+        details.addWidget(self.integrated_research)
         self.phase_controls = QWidget()
         phase_layout = QHBoxLayout(self.phase_controls)
         phase_layout.setContentsMargins(0, 0, 0, 0)
@@ -1230,6 +1248,7 @@ class WorkspaceWindow(QMainWindow):
                     self.search_status.setText('Could not load project navigation: ' + str(error)[:240])
                     self.search_status.show()
             self.apply_workspace(self.host.get_workspace(self.workspace_id))
+            self._refresh_integrated_research()
             self._sync_working_projects()
             if self._preview_future and self._preview_future[1].done():
                 selection, future = self._preview_future
@@ -1306,6 +1325,7 @@ class WorkspaceWindow(QMainWindow):
         self.path_label.setText('Ongoing account' if account_selection_id(selection) else str(self.repo / selection))
         self._focus_tree(selection)
         self._preview(selection)
+        self._refresh_integrated_research()
         self._working_list_dirty = True
         self._sync_working_projects()
 
@@ -1681,12 +1701,70 @@ class WorkspaceWindow(QMainWindow):
         for title, option in options:
             self.prompt_menu.addAction(title, lambda checked=False, chosen=option: self._copy_megaprompt(chosen))
 
-    def _ask_idea(self):
+    def _refresh_integrated_research(self):
+        selection = self.workspace_state['selection'] if self.workspace_state else ''
+        prompt_state = self._prompt_menu_state or ()
+        discovery = selection in {'.', 'business_portfolio', 'business_portfolio/niches'} or (
+            prompt_state[:1] == ('niche',))
+        visible = self._tree_mode == 'projects' and (project_record_leaf(selection) or discovery)
+        if not visible:
+            self.integrated_research.hide()
+            return
+        job = self.host.research.latest(selection)
+        is_research = discovery or prompt_state[-1:] == ('working_phase_1',)
+        self.integrated_research.setVisible(bool(job or is_research))
+        status = job['status'] if job else ''
+        live = status in {'queued', 'running'}
+        self.discovery_settings.setVisible(discovery and not live)
+        if discovery and not live:
+            for widget, value in ((self.discovery_budget, self.research_budget.text()),
+                                  (self.discovery_days, self.project_days.text())):
+                if widget.text() != value:
+                    with QSignalBlocker(widget):
+                        widget.setText(value)
+        self.start_research.setText('Research opportunities' if discovery else 'Start integrated research')
+        self.start_research.setVisible(is_research and not live)
+        self.resume_research.setVisible(is_research and status in {'failed', 'interrupted'})
+        self.stop_research.setVisible(live)
+        self.research_status.setVisible(bool(job))
+        if job:
+            self.research_status.setText(f"{status.title()} · Phase {job['stage']} · {job['detail']}")
+        report = (job['progress'] or job['report'] or job['draft'] or '') if job else ''
+        self.research_report.setVisible(bool(report))
+        if self.research_report.toPlainText() != report:
+            self.research_report.setPlainText(report)
+
+    def _research_control(self, action):
+        try:
+            operation = self.host.research.resume if action == 'resume' else self.host.research.stop
+            operation(self.workspace_state['selection'])
+            self._refresh_integrated_research()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _start_integrated_research(self):
+        instructions, accepted = self._ask_idea(optional=True)
+        if not accepted:
+            return
+        try:
+            selection = self.workspace_state['selection']
+            start = (self.host.research.start_project if project_record_leaf(selection)
+                     else self.host.research.start_discovery)
+            start(selection, instructions=instructions, budget=self.research_budget.text().strip(),
+                  days=int(self.project_days.text().strip()))
+            self._refresh_integrated_research()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _ask_idea(self, *, optional=False):
         dialog = QDialog(self)
-        dialog.setWindowTitle('Research my idea')
+        dialog.setWindowTitle('Start integrated research' if optional else 'Research my idea')
         dialog.resize(560, 360)
         layout = QVBoxLayout(dialog)
-        label = QLabel('Describe your income opportunity or product idea:')
+        label = QLabel('Optional public research instructions. Leave blank to discover opportunities.'
+                       if optional else 'Describe your income opportunity or product idea:')
         layout.addWidget(label)
         text = QPlainTextEdit()
         text.setAccessibleName('Product idea')

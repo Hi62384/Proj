@@ -30,6 +30,7 @@ class ManagerHost:
         from .accounts import Accounts
         from .coordinator import Coordinator
         from .runner import Supervisor
+        from .research import ResearchJobs
 
         self.repo = Path(repo).resolve()
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
@@ -37,6 +38,7 @@ class ManagerHost:
         self.supervisor = Supervisor(self.coordinator)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
+        self.research = ResearchJobs(self.coordinator)
         self.workspace_lock = threading.RLock()
 
     def get_workspace(self, ident):
@@ -288,12 +290,14 @@ class ManagerHost:
         return self.coordinator.control()
 
     def emergency_stop(self):
+        self.research.stop_all()
         self.supervisor.stop_all(emergency=True)
 
     def restore(self):
         self.supervisor.restore()
 
     def close(self):
+        self.research.close()
         self.supervisor.close()
 
     def call(self, operation, args):

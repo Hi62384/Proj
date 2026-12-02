@@ -1,0 +1,316 @@
+"""Persistent two-pass Phase 1 research through the restricted Codex runtime."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import threading
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from business_portfolio.tools.build_browser import load_portfolio, parse_project
+from business_portfolio.tools.income_models import income_model
+from .project_lifecycle import project_phase, record_path
+from .project_management import _niche
+from .project_update import replace_project_text, snapshot_sha256
+from .prompt_text import configure_project_day_limit
+from .runner import OfficialExecutor, SENSITIVE_TEXT, _ensure_private_dir
+from portfolio_autopilot.codex_relay.codex import Codex
+from portfolio_autopilot.codex_relay.diagnostics import sanitize
+
+TEMPLATES = {
+    'discover': 'PHASE_1_RESEARCH_MEGAPROMPT.md',
+    'idea': 'PHASE_1_IDEA_MEGAPROMPT.md',
+    'verify': 'PHASE_1_RECHECK_REPLACE_MEGAPROMPT.md',
+}
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def _stopped(coordinator):
+    control = coordinator.control()
+    return control['stopped'] or control['emergency']
+
+
+class ResearchJobs:
+    def __init__(self, coordinator, turn=None):
+        self.coordinator = coordinator
+        self.repo = Path(coordinator.repo)
+        self.turn = turn or self._official_turn
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='portfolio-research')
+        self.lock = threading.Lock()
+        self.active = {}
+        self.progress = {}
+        self.closed = False
+        with coordinator._database(write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS portfolio_research (
+                id TEXT PRIMARY KEY, scope TEXT NOT NULL, request TEXT NOT NULL,
+                status TEXT NOT NULL, stage TEXT NOT NULL, draft TEXT, report TEXT,
+                thread_a TEXT, thread_b TEXT, evidence_a TEXT, evidence_b TEXT,
+                detail TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""")
+            db.execute("""UPDATE portfolio_research SET status='interrupted', detail=?
+                          WHERE status IN ('queued','running')""",
+                       ('This run was interrupted. Resume from the last saved checkpoint.',))
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS portfolio_research_active_scope
+                          ON portfolio_research(scope) WHERE status IN ('queued','running')""")
+
+    def _update(self, ident, **fields):
+        fields['updated_at'] = _now()
+        with self.coordinator._database(write=True) as db:
+            setters = ', '.join(key + '=?' for key in fields)
+            db.execute(f'UPDATE portfolio_research SET {setters} WHERE id=?', (*fields.values(), ident))
+
+    def latest(self, selection):
+        with self.coordinator._database() as db:
+            row = db.execute(
+                'SELECT * FROM portfolio_research WHERE scope=? ORDER BY rowid DESC LIMIT 1',
+                (selection,)).fetchone()
+        if row is None:
+            return None
+        with self.lock:
+            return dict(row, progress=self.progress.get(row['id'], ''))
+
+    def start_project(self, selection, *, instructions='', budget='100', days=21):
+        self._validate_request(instructions, budget, days)
+        path = record_path(self.repo, selection)
+        selection = path.relative_to(self.repo).as_posix()
+        raw = path.read_text(encoding='utf-8')
+        meta, _ = parse_project(raw, selection)
+        if project_phase(meta) != 'working_phase_1' or meta.get('privacy') != 'public':
+            raise ValueError('Integrated public research requires a public Phase 1 project.')
+        if len(raw.encode('utf-8')) > 350_000:
+            raise ValueError('The project is too large for this interactive research workflow.')
+        if SENSITIVE_TEXT.search(raw):
+            raise ValueError('Remove credentials or protected download links before public research.')
+        request = dict(raw=raw, hash=snapshot_sha256(raw), budget=budget, days=days,
+                       instructions=instructions.strip(), model=income_model(meta), niche=meta['niche_path'])
+        return self._start(selection, request)
+
+    def start_discovery(self, selection, *, instructions='', budget='100', days=21):
+        """Run portfolio-wide or niche discovery without creating a placeholder."""
+        self._validate_request(instructions, budget, days)
+        scope = None
+        if selection not in {'.', 'business_portfolio', 'business_portfolio/niches'}:
+            folder, scope = _niche(self.repo, selection)
+            selection = folder.relative_to(self.repo).as_posix()
+        # Construct a bounded public summary on the worker thread.
+        request = dict(discovery=True, budget=budget, days=days, instructions=instructions.strip(),
+                       niche=scope['path'] if scope else '', model=income_model({'niche_path': scope['path']}) if scope else 'multiple')
+        return self._start(selection, request)
+
+    def _validate_request(self, instructions, budget, days):
+        if not isinstance(instructions, str) or len(instructions) > 12_000:
+            raise ValueError('Use up to 12,000 characters of research instructions.')
+        if SENSITIVE_TEXT.search(instructions):
+            raise ValueError('Remove credentials or protected download links before public research.')
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', budget) or type(days) is not int or not 1 <= days <= 999999:
+            raise ValueError('Enter a valid budget and project day limit.')
+        if _stopped(self.coordinator):
+            raise ValueError('Resume Portfolio Manager before starting research.')
+
+    def _start(self, selection, request):
+        ident = uuid4().hex
+        with self.coordinator._database(write=True) as db:
+            active = db.execute("""SELECT 1 FROM portfolio_research
+                                   WHERE scope=? AND status IN ('queued','running')""", (selection,)).fetchone()
+            if active:
+                raise ValueError('Research is already running for this project.')
+            db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,detail,updated_at)
+                          VALUES (?,?,?,'queued','1a',?,?)""",
+                       (ident, selection, json.dumps(request), 'Waiting for research capacity.', _now()))
+        self._enqueue(ident)
+        return ident
+
+    def resume(self, selection):
+        if _stopped(self.coordinator):
+            raise ValueError('Resume Portfolio Manager before starting research.')
+        latest = self.latest(selection)
+        if not latest or latest['status'] not in {'interrupted', 'failed'}:
+            raise ValueError('There is no interrupted research run to resume.')
+        ident = latest['id']
+        with self.coordinator._database(write=True) as db:
+            running = db.execute("""SELECT 1 FROM portfolio_research
+                                    WHERE scope=? AND status IN ('queued','running')""", (selection,)).fetchone()
+            if running:
+                raise ValueError('Research is already queued.')
+            claimed = db.execute("""UPDATE portfolio_research SET status='queued',updated_at=?
+                                   WHERE id=? AND status IN ('interrupted','failed')""", (_now(), ident))
+            if claimed.rowcount != 1:
+                raise ValueError('Research is already queued.')
+        self._enqueue(ident)
+
+    def _enqueue(self, ident):
+        with self.lock:
+            if self.closed:
+                self._update(ident, status='interrupted', detail='Portfolio Manager has closed.')
+                return
+            stop = threading.Event()
+            self.active[ident] = stop
+            self.executor.submit(self._run, ident, stop)
+
+    def stop(self, selection):
+        row = self.latest(selection)
+        if row:
+            with self.lock:
+                if row['id'] in self.active:
+                    self.active[row['id']].set()
+
+    def stop_all(self):
+        with self.lock:
+            for event in self.active.values():
+                event.set()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+        self.stop_all()
+        self.executor.shutdown(wait=False)
+
+    def _official_turn(self, ident, stage, prompt, stop, emit, save_thread):
+        private = self.coordinator.db_path.parent
+        if private.resolve().is_relative_to(self.repo):
+            raise ValueError('Integrated research requires private controller storage outside the repository.')
+        workspace = _ensure_private_dir(private / 'research-staging' / uuid4().hex, private)
+        (workspace / 'AGENTS.md').write_text('Public research only. Return results through the conversation.\n',
+                                            encoding='utf-8')
+        staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
+        runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=True))
+        with runner.session(staged, stop) as config:
+            return runner._turn(config, prompt, SimpleNamespace(paths=()), stop, emit, save_thread)
+
+    def _prompt(self, request, draft=None):
+        key = 'verify' if draft is not None else 'idea' if request['instructions'] else 'discover'
+        template = (self.repo / TEMPLATES[key]).read_text(encoding='utf-8')
+        text = configure_project_day_limit(template, request['days'])
+        if request.get('discovery'):
+            catalog = load_portfolio(self.repo / 'business_portfolio')
+            context = dict(
+                selected_niche=request['niche'] or 'Entire portfolio', income_model=request['model'],
+                owner_instructions=request['instructions'], planning_budget_cad=request['budget'],
+                project_day_limit=request['days'], goal='CAD 150/month sustainable income',
+                focused_niches=[node['path'] for node in catalog['niches'] if node['working']],
+                public_projects=[{key: record[key] for key in ('id', 'title', 'niche_path', 'work_state')}
+                                 for record in catalog['records'][:100]
+                                 if record.get('privacy') == 'public' and not SENSITIVE_TEXT.search(record['title'])],
+            )
+            if draft is not None:
+                context['phase_1a_draft'] = draft
+            directive = (
+                'Apply the evidence and depth criteria above to opportunity discovery. '
+                'For this report-only run, skip instructions that require an existing project record, a hash, or an import marker. '
+                'Compare new opportunities against advancing existing work. State resource tradeoffs and uncertainty. '
+                'In the independent pass, challenge the draft and reopen and cite direct sources. '
+                'Put the complete readable report in the summary field. Include verdict, recommended niche, '
+                'account or project type, scope, costs, evidence and next steps. Include zero recommendations when warranted. '
+                'Use kind=result for a substantiated report or kind=owner to report a blocker or no-go.'
+            )
+            return text + '\n\n' + directive + '\n\n' + json.dumps(context, ensure_ascii=False)
+        context = dict(BASE_SHA256=request['hash'], BUDGET_CEILING_CAD=request['budget'],
+                       BUSINESS_NICHE=request['niche'], INCOME_MODEL=request['model'],
+                       PROJECT_IDEA=request['instructions'], original_project=request['raw'])
+        if draft is not None:
+            context['phase_1a_draft'] = draft
+        directive = (
+            'Read the public Phase 1 context below. Use current hosted web search and open direct sources. '
+            'For the structured response, set kind=result and put the complete Markdown record in summary. '
+            'For a no-go or unavailable research, set kind=owner and provide the detailed findings in summary. '
+            'For a GO verification include the verified transport marker and the exact original hash. '
+            'Only public facts and approved record information belong in the output.'
+        )
+        return text + '\n\n' + directive + '\n\n' + json.dumps(context, ensure_ascii=False)
+
+    def _pass(self, ident, stage, request, stop, draft=None):
+        sources = set()
+
+        def emit(event, value):
+            if event == 'RESEARCH_SOURCE_OPENED':
+                try:
+                    url = urlsplit(value)
+                    if url.scheme in {'http', 'https'} and url.hostname and not url.username and not url.password:
+                        sources.add(url._replace(query='', fragment='').geturl()[:2048])
+                except ValueError:
+                    pass
+            elif event == 'CODEX_PROGRESS':
+                with self.lock:
+                    self.progress[ident] = value[-24_000:]
+
+        self._update(ident, status='running', stage=stage, detail='Researching public sources' if stage == '1a'
+                     else 'Checking the draft in a separate conversation')
+        thread_field = 'thread_a' if stage == '1a' else 'thread_b'
+        answer = self.turn(ident, stage, self._prompt(request, draft), stop, emit,
+                           lambda thread: self._update(ident, **{thread_field: thread}))
+        if stop.is_set():
+            raise InterruptedError('Research stopped.')
+        if answer['kind'] == 'result' and not sources:
+            raise ValueError('No direct page opens were confirmed by the runtime. The result was not imported.')
+        return answer, sorted(sources)
+
+    def _run(self, ident, stop):
+        def watch():
+            while not finished.wait(.5):
+                if _stopped(self.coordinator):
+                    stop.set()
+                    return
+
+        finished = threading.Event()
+        guard = threading.Thread(target=watch, daemon=True)
+        guard.start()
+        try:
+            with self.coordinator._database() as db:
+                row = db.execute('SELECT * FROM portfolio_research WHERE id=?', (ident,)).fetchone()
+            request = json.loads(row['request'])
+            if stop.is_set() or _stopped(self.coordinator):
+                raise InterruptedError('Research stopped before it started.')
+            if not request.get('discovery'):
+                current = record_path(self.repo, row['scope']).read_text(encoding='utf-8')
+                current_meta, _ = parse_project(current)
+                if any(entry.get('research_run_id') == ident for entry in current_meta.get('phase_history', [])):
+                    self._update(ident, status='complete', detail=f"{current_meta['id']} already advanced to Phase 2.")
+                    return
+                if snapshot_sha256(current) != request['hash']:
+                    raise ValueError('The original project changed. Start research again from the current record.')
+            draft = row['draft']
+            original_sources = json.loads(row['evidence_a'] or '[]')
+            if not draft:
+                answer, opened = self._pass(ident, '1a', request, stop)
+                if answer['kind'] != 'result':
+                    self._update(ident, status='needs review', report=answer['summary'], detail='Research returned findings without an approved project.')
+                    return
+                draft = answer['summary']
+                if SENSITIVE_TEXT.search(draft):
+                    raise ValueError('The draft contains protected material and will not be sent for verification.')
+                original_sources = opened
+                self._update(ident, draft=draft, evidence_a=json.dumps(opened))
+            answer, opened = self._pass(ident, '1b', request, stop, draft)
+            report = answer['summary']
+            self._update(ident, report=report, evidence_b=json.dumps(opened))
+            if answer['kind'] != 'result':
+                self._update(ident, status='needs review', detail='Independent review did not approve the project.')
+                return
+            if not set(opened).difference(original_sources) or not any(source in report for source in opened):
+                raise ValueError('Independent verification must open a fresh source and cite an inspected URL.')
+            if SENSITIVE_TEXT.search(report):
+                raise ValueError('The returned record contains protected material and was not imported.')
+            if request.get('discovery'):
+                self._update(ident, status='complete', detail='Independent discovery report saved.')
+                return
+            if stop.is_set() or _stopped(self.coordinator):
+                raise InterruptedError('Research stopped before importing.')
+            result = replace_project_text(self.repo, row['scope'], report, expected_sha256=request['hash'],
+                                          require_verified=True, research_run_id=ident)
+            self._update(ident, status='complete', detail=f"{result['id']} advanced to Phase 2.")
+        except InterruptedError as error:
+            self._update(ident, status='interrupted', detail=sanitize(error)[:600])
+        except Exception as error:
+            self._update(ident, status='failed', detail=sanitize(error)[:600])
+        finally:
+            finished.set()
+            guard.join(timeout=1)
+            with self.lock:
+                if self.active.get(ident) is stop:
+                    self.active.pop(ident, None)
+                    self.progress.pop(ident, None)

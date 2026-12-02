@@ -59,6 +59,24 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(selected[2]['account_id'], account['id'])
             window._test_close()
 
+    def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-098')
+            window = self._open_window(repo, root / 'state')
+            selection = 'business_portfolio/niches/demo'
+            self.assertTrue(window.select(selection))
+            self.assertFalse(window.discovery_settings.isHidden())
+            self.assertEqual(window.start_research.text(), 'Research opportunities')
+            window.discovery_budget.setText('45.50')
+            window.discovery_days.setText('17')
+            with patch.object(window, '_ask_idea', return_value=('', True)), patch.object(
+                    window.host.research, 'start_discovery') as start:
+                window.start_research.click()
+            start.assert_called_once_with(selection, instructions='', budget='45.50', days=17)
+            window._test_close()
+
     def test_account_tree_selection_and_independent_scoped_filters(self):
         from business_portfolio.tools.build_browser import parse_project
         from portfolio_manager.project_management import create_project

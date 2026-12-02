@@ -47,7 +47,8 @@ def clean_project_text(text: str) -> str:
     return text + '\n'
 
 
-def replace_project_text(repo, selection, text: str, *, expected_sha256: str | None = None) -> dict:
+def replace_project_text(repo, selection, text: str, *, expected_sha256: str | None = None,
+                         require_verified=False, research_run_id=None) -> dict:
     """Validate, back up, and advance verified research in one transaction."""
     repo = Path(repo).resolve(strict=True)
     portfolio = repo / 'business_portfolio'
@@ -64,6 +65,8 @@ def replace_project_text(repo, selection, text: str, *, expected_sha256: str | N
         digest = snapshot_sha256(original)
         supplied_digest = updated.pop(TRANSPORT_FIELD, None)
         marker = updated.pop(VERIFIED_FIELD, None)
+        if require_verified and marker != VERIFIED_VALUE:
+            raise ValueError('Independent research did not return a verified Phase 1b record.')
         if marker not in (None, VERIFIED_VALUE):
             raise ValueError("Invalid Phase 1b verification marker.")
         if ((expected_sha256 is not None and expected_sha256 != digest) or
@@ -136,10 +139,14 @@ def replace_project_text(repo, selection, text: str, *, expected_sha256: str | N
             history = updated.setdefault('phase_history', [])
             if not isinstance(history, list):
                 raise ValueError('Project phase_history must be a list.')
-            history.append({'from': PHASE_1, 'to': PHASE_2, 'actor': 'user',
+            history.append({'from': PHASE_1, 'to': PHASE_2, 'actor': 'codex' if research_run_id else 'user',
                             'workflow_version': VERSION,
                             'at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-                            'evidence': 'Owner imported Phase 1b record declaring all three research checks approved. Structural import validation passed; Portfolio Manager does not independently test market claims.'})
+                            'evidence': ('Integrated Phase 1a and separate Phase 1b runs recorded direct page opens. '
+                                         if research_run_id else 'Owner imported Phase 1b declaring all research checks approved. ')
+                                        + 'Structural import validation passed; market claims require the saved source evidence.'})
+            if research_run_id:
+                history[-1]['research_run_id'] = research_run_id
         updated['last_reviewed'] = datetime.now(timezone.utc).date().isoformat()
         contents = _record_text(updated, body).encode('utf-8')
         views = _view_snapshot(portfolio)

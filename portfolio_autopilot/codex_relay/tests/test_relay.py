@@ -498,6 +498,28 @@ class CodexTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.config = Config(data_dir=Path(self.temp.name))
 
+    def test_research_uses_hosted_search_and_rejects_dynamic_file_and_shell_requests(self):
+        class SearchRpc(MockRpc):
+            def request(self, method, params, **kwargs):
+                if method == 'turn/start':
+                    self.events.put({'method': 'item/completed', 'params': {
+                        'threadId': 'thread-001', 'item': {'type': 'webSearch', 'action': {
+                            'type': 'openPage', 'url': 'https://example.org/source'}}}})
+                return super().request(method, params, **kwargs)
+
+        rpc = SearchRpc(self.config)
+        events = []
+        client = Codex(self.config, lambda config, **kwargs: rpc, research=True)
+        result = client.run({}, 'Research', object(), threading.Event(), lambda *event: events.append(event),
+                            lambda _: None)
+        thread = next(params for method, params in rpc.calls if method == 'thread/start')
+        self.assertEqual(thread['dynamicTools'], [])
+        self.assertEqual(thread['config']['web_search'], 'live')
+        self.assertEqual(thread['permissions'], 'relay-locked')
+        self.assertTrue(all('error' in response for response in rpc.sent))
+        self.assertIn(('RESEARCH_SOURCE_OPENED', 'https://example.org/source'), events)
+        self.assertEqual(result['summary'], 'Done')
+
     def test_app_server_start_resume_events_denials_and_schema(self):
         config=self.config;rpc=MockRpc(config);client=Codex(config,lambda c,**kw:rpc)
         class Files:

@@ -9,17 +9,38 @@ import re
 import sqlite3
 import time
 
-from PySide6.QtCore import QEvent, QRect, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QRect, QSize, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QIcon, QImageReader, QPainter, QPixmap, QTextOption
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter, QTextBrowser,
-                               QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QSizePolicy, QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .workspace import context_path
 from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
 
 
 ROLE = int(Qt.ItemDataRole.UserRole)
+
+
+class WorkingProjectsList(QListWidget):
+    """Keep each project row within the available list width, including on resize."""
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resize_project_rows()
+
+    def resize_project_rows(self):
+        width = max(1, self.viewport().width() - 8)
+        for index in range(self.count()):
+            item = self.item(index)
+            row = self.itemWidget(item)
+            if row is None:
+                continue
+            label = row.findChild(QLabel, 'working_project_name')
+            bar = row.findChild(QProgressBar)
+            height = max(label.fontMetrics().height(), label.heightForWidth(width)) + bar.sizeHint().height() + 8
+            item.setSizeHint(QSize(0, height))
+
+
 PHASE_LABELS = {
     'working_phase_1': 'Phase 1 · Research',
     'working_phase_2': 'Phase 2 · Build & test',
@@ -438,8 +459,9 @@ class WorkspaceWindow(QMainWindow):
         layout.addWidget(self.tree, 1)
         self.working_projects_label = QLabel('Working projects')
         layout.addWidget(self.working_projects_label)
-        self.working_projects_list = QListWidget()
+        self.working_projects_list = WorkingProjectsList()
         self.working_projects_list.setAccessibleName('Working projects')
+        self.working_projects_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.working_projects_list.setMaximumHeight(160)
         self.working_projects_list.itemClicked.connect(self._open_working_project)
         self.working_projects_list.itemActivated.connect(self._open_working_project)
@@ -1214,20 +1236,26 @@ class WorkspaceWindow(QMainWindow):
                     item.setToolTip(name)
                     row_widget = QWidget()
                     row_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                    row_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                     row_layout = QVBoxLayout(row_widget)
                     row_layout.setContentsMargins(4, 2, 4, 2)
                     row_layout.setSpacing(2)
                     label = QLabel(project_id + ' · ' + title)
+                    label.setObjectName('working_project_name')
                     label.setTextFormat(Qt.TextFormat.PlainText)
+                    label.setWordWrap(True)
+                    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                     row_layout.addWidget(label)
                     bar = QProgressBar()
                     bar.setAccessibleName('Overall project progress for ' + title)
                     bar.setRange(0, 100)
                     bar.setValue(progress)
-                    bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + phase estimate unavailable')
+                    bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + unknown')
+                    bar.setToolTip('Overall estimate based on completed phases and the current phase estimate.' if measured else 'Completed-phase portion; the current phase estimate is unavailable.')
                     row_layout.addWidget(bar)
                     item.setSizeHint(row_widget.sizeHint())
                     self.working_projects_list.setItemWidget(item, row_widget)
+                self.working_projects_list.resize_project_rows()
             self.working_projects_label.setText(f'Working projects ({len(rows)})')
             self._working_list_dirty = False
         selection = self.workspace_state.get('selection') if self.workspace_state else None

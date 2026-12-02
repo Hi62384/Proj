@@ -70,6 +70,36 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(reopened.working_projects_list.count(), 0)
             reopened._test_close()
 
+    def test_working_projects_wrap_at_list_width_after_resize(self):
+        from PySide6.QtWidgets import QLabel, QProgressBar
+        from business_portfolio.tools.build_browser import parse_project
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            record = _record(repo, 'DEMO-093')
+            meta, body = parse_project(record.read_text(encoding='utf-8'))
+            meta['title'] = 'An exceptionally long project name with many words that should stay inside the list'
+            record.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(record.relative_to(repo).as_posix()))
+            window.project_working.setChecked(True)
+            window.show()
+            for width in (300, 420, 300):
+                window.working_projects_list.setFixedWidth(width)
+                self.app.processEvents()
+                listing = window.working_projects_list
+                listing.resize_project_rows()
+                self.app.processEvents()
+                item = listing.item(0)
+                row = listing.itemWidget(item)
+                label = row.findChild(QLabel, 'working_project_name')
+                bar = row.findChild(QProgressBar)
+                self.assertTrue(label.wordWrap())
+                self.assertLessEqual(row.width(), listing.viewport().width())
+                self.assertLessEqual(bar.geometry().right(), row.width())
+                self.assertEqual(listing.horizontalScrollBar().maximum(), 0)
+                self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) + bar.height())
+            window._test_close()
+
     def test_working_project_progress_weights_phases_and_handles_missing_estimates(self):
         from portfolio_manager.workspace_window import overall_project_progress
         for phase, estimate, expected in ((1, 40, 10), (2, 50, 38), (3, 80, 70), (4, 100, 100)):

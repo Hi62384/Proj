@@ -261,6 +261,7 @@ class ResearchJobs:
                               'Private account facts and communications are unavailable, so do not speculate about them.')
             if request.get('review_only'):
                 directive = ('Review this ongoing account using public information and its public projects. '
+                             'Apply any owner instructions in the supplied context. '
                              'Identify verified changes, gaps, and evidence-based owner decisions. Write a Markdown report '
                              'in summary with inspected source URLs. Do not create projects, make purchases, or act externally. '
                              'If there is a prior draft, independently verify it, inspect fresh direct evidence, and cite it. '

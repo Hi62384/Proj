@@ -29,6 +29,7 @@ class ManagerHost:
     def __init__(self, repo, directory):
         from .account_browsers import AccountBrowsers
         from .accounts import Accounts
+        from .applications import Applications
         from .account_scheduler import AccountScheduler
         from .coordinator import Coordinator
         from .conversations import Conversations
@@ -46,6 +47,7 @@ class ManagerHost:
         self.supervisor = Supervisor(self.coordinator, resources=self.resources)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
+        self.applications = Applications(self.coordinator)
         self.finances = Finances(self.income_accounts)
         self.account_browsers = AccountBrowsers(self.income_accounts, resources=self.resources)
         self.research = ResearchJobs(self.coordinator, resources=self.resources)
@@ -96,6 +98,8 @@ class ManagerHost:
             return {'kind': 'private_project', 'notice': 'Review this work in the local Portfolio Manager window.'}
         account_id = account_selection_id(workspace['selection'])
         if account_id:
+            if self.applications.is_employment_account(account_id):
+                return {'kind': 'employment_account', 'notice': 'Review the private account in Portfolio Manager.'}
             account = self.income_accounts.get(account_id)
             return {'kind': 'account', 'account': account} if account else {'kind': 'missing'}
         try:

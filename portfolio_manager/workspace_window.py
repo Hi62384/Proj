@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
+from .applications import EMPLOYMENT_NICHE
 from .private_projects import STATES as PRIVATE_PROJECT_STATES, private_project_id
 from .workspace import account_selection_id, context_path
 from business_portfolio.tools.project_ownership import account_owner
@@ -725,6 +726,10 @@ class WorkspaceWindow(QMainWindow):
         self.schedule_reviews.clicked.connect(self._edit_schedules)
         self.schedule_reviews.hide()
         details.addWidget(self.schedule_reviews)
+        self.job_applications = QPushButton('Job applications…')
+        self.job_applications.clicked.connect(self._open_job_applications)
+        self.job_applications.hide()
+        details.addWidget(self.job_applications)
         self.research_tools = QWidget()
         research_layout = QFormLayout(self.research_tools)
         self.research_budget = QLineEdit(self._load_research_budget())
@@ -1422,6 +1427,7 @@ class WorkspaceWindow(QMainWindow):
                     self._entries_ready = True
                     self._working_signature = signature
                     self._update_working_count()
+                    self._refresh_job_controls(account_selection_id(self.workspace_state['selection']))
                     if account_selection_id(self.workspace_state['selection']):
                         self._show_income_account()
                     if rebuild and self._tree_mode != 'files':
@@ -1894,6 +1900,7 @@ class WorkspaceWindow(QMainWindow):
         if key == self._prompt_menu_state:
             return
         self._prompt_menu_state = key
+        self._refresh_job_controls(account_id)
         if niche:
             self._refresh_income_accounts(selection)
         elif account_id:
@@ -2245,6 +2252,71 @@ class WorkspaceWindow(QMainWindow):
                 dialog.exec()
             finally:
                 dialog.deleteLater()
+
+    def _job_search_niche(self, account_id):
+        account = self.host.income_accounts.get(account_id) if account_id else None
+        if not account or self.host.applications.is_employment_account(account_id):
+            return None
+        prefix = 'business_portfolio/niches/' + EMPLOYMENT_NICHE
+        return next((row[0] for row in self._niche_entries if row[4] == account['niche_id']
+                     and (row[0] == prefix or row[0].startswith(prefix + '/'))), None)
+
+    def _refresh_job_controls(self, account_id):
+        self.job_applications.setVisible(bool(self.host.applications.available and self._job_search_niche(account_id)))
+
+    def _open_job_applications(self):
+        from .applications_dialog import ApplicationsDialog
+
+        selection = self.workspace_state['selection']
+        account = account_selection_id(selection)
+        niche = self._job_search_niche(account)
+        if not niche:
+            return
+        dialog = ApplicationsDialog(self, self.host.applications, account)
+
+        def draft(excerpt):
+            self.conversation_panel.draft_job_application(account, excerpt)
+
+        def research():
+            self._research_job_openings(selection, niche, dialog)
+
+        def open_employment(ident):
+            dialog.accept()
+            self._sync_account_tree()
+            self.select(ident.replace('-', ':', 1))
+
+        dialog.draft_requested.connect(draft)
+        dialog.research_requested.connect(research)
+        dialog.employment_selected.connect(open_employment)
+        try:
+            dialog.exec()
+        finally:
+            dialog.draft_requested.disconnect(draft)
+            dialog.research_requested.disconnect(research)
+            dialog.employment_selected.disconnect(open_employment)
+            dialog.deleteLater()
+
+    def _research_job_openings(self, selection, niche, dialog):
+        focus, accepted = self._ask_idea(optional=True)
+        if not accepted or self.workspace_state['selection'] != selection:
+            return
+        instructions = (
+            'Find current remote employment openings from direct employer or authorized application pages. '
+            'For each opening verify the employer, current availability and direct application URL. '
+            'Check compensation, qualifications, geographic and Canadian eligibility, work hours, flexibility, '
+            'responsibilities, AI use, confidentiality, personal involvement, fees, and scams or other risks. '
+            'Prefer manageable, asynchronous or deliverable-oriented work. Cite direct evidence and mark unknowns. '
+            'Return a list with clear links and dates checked for the owner to record in Job applications. '
+            'Skip unverifiable listings and take no application or contact actions. '
+            'Owner focus: ' + focus
+        )
+        try:
+            self.host.research.start_account(selection, niche, instructions=instructions, budget='0', review_only=True)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            dialog.status.setText(str(error)[:400])
+        else:
+            dialog.accept()
+            self._refresh_integrated_research()
 
     def _new_income_account(self):
         from .project_management import _niche

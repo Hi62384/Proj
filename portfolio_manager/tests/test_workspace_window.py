@@ -252,6 +252,52 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_job_applications_scoped_to_remote_search_and_research_saves_report_only(self):
+        from portfolio_manager.applications_dialog import ApplicationsDialog
+        from portfolio_manager.tests.test_applications import employment_fixture, move_fixture, verify_fixture
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = employment_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            search = host.income_accounts.create(niche, 'Remote job search')
+            selection = search.replace('-', ':', 1)
+            window._entry_future.result(timeout=10)
+            window.sync()
+            self.assertTrue(window.select(selection))
+            self.assertFalse(window.job_applications.isHidden())
+            service = host.applications
+            job = service.add(search, 'Fixture employer', 'Support engineer', 'https://jobs.example.invalid/open')
+            verify_fixture(service, search, job)
+            dialog = ApplicationsDialog(window, service, search)
+            self.assertTrue(dialog.draft.isEnabled())
+            self.assertEqual(dialog.entry['id'], job)
+            with patch.object(host.conversations, 'send') as send:
+                window.conversation_panel.draft_job_application(search, 'Support engineer\nApproved facts')
+                window.conversation_panel.draft_job_application(search, 'Support engineer\nSecond approved facts')
+                first, second = send.call_args_list
+                self.assertNotEqual(first.args[0], second.args[0])
+                self.assertIn('Use only qualifications', second.args[2])
+                self.assertTrue(second.args[2].endswith('Second approved facts'))
+            with patch.object(window, '_ask_idea', return_value=('Canada only', True)), patch.object(
+                    host.research, 'start_account') as research:
+                window._research_job_openings(selection, window._job_search_niche(search), dialog)
+                self.assertEqual(research.call_args.args[0], selection)
+                self.assertTrue(research.call_args.kwargs['review_only'])
+                self.assertIn('Canadian eligibility', research.call_args.kwargs['instructions'])
+                self.assertIn('Canada only', research.call_args.kwargs['instructions'])
+            for stage in ('prepared', 'applied', 'accepted'):
+                move_fixture(service, search, job, stage)
+            row = service.get(search, job)
+            accepted = service.create_employment(search, job, revision=row['revision'],
+                                                 title='Employment account', purpose='Private conditions')
+            self.assertTrue(window.select(accepted.replace('-', ':', 1)))
+            self.assertTrue(window.job_applications.isHidden())
+            dialog.deleteLater()
+            window._test_close()
+
     def test_mail_assignment_creates_and_opens_one_private_account_project(self):
         from PySide6.QtWidgets import QInputDialog
         from portfolio_manager.communications import _message

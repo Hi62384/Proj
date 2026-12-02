@@ -750,6 +750,7 @@ class WorkspaceWindow(QMainWindow):
         details.addWidget(self.communications_panel)
         from .account_browser_panel import AccountBrowserPanel
         self.account_browser_panel = AccountBrowserPanel(self.host.account_browsers)
+        self.account_browser_panel.analyze_excerpt.connect(self.conversation_panel.analyze_browser_excerpt)
         self.account_browser_panel.hide()
         details.addWidget(self.account_browser_panel)
         self.phase_controls = QWidget()

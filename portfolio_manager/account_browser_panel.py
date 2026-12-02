@@ -1,19 +1,24 @@
 """Owner controls for one account's background browser."""
 from concurrent.futures import CancelledError
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
+from .excerpt_dialog import review_excerpt
+
 
 class AccountBrowserPanel(QWidget):
+    analyze_excerpt = Signal(str, str)
+
     def __init__(self, browsers):
         super().__init__()
         self.browsers = browsers
         self.account = None
         self.future = None
         self.observation = None
+        self.last_status = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.toggle = QPushButton('Account browser')
@@ -42,9 +47,11 @@ class AccountBrowserPanel(QWidget):
         self.navigation = QPushButton('⋯')
         self.navigation.setAccessibleName('Browser navigation')
         menu = QMenu(self.navigation)
-        menu.addAction('Back', lambda: self._read('back'))
-        menu.addAction('Forward', lambda: self._read('forward'))
-        menu.addAction('Reload', lambda: self._read('reload'))
+        self.navigation_actions = [menu.addAction(label, lambda checked=False, op=command: self._read(op))
+                                   for label, command in (('Back', 'back'), ('Forward', 'forward'), ('Reload', 'reload'))]
+        menu.addSeparator()
+        self.manual_sign_in = menu.addAction('Sign in manually…', self._sign_in)
+        self.review_page = menu.addAction('Analyze page excerpt with Codex…', self._review_page)
         self.navigation.setMenu(menu)
         actions.addWidget(self.navigation)
         self.status = QLabel()
@@ -83,6 +90,7 @@ class AccountBrowserPanel(QWidget):
         if account == self.account:
             return
         self.account, self.future = account, None
+        self.last_status = None
         self.setVisible(account is not None)
         self.url.clear()
         self.status.clear()
@@ -108,8 +116,21 @@ class AccountBrowserPanel(QWidget):
     def _navigate(self):
         self._start(self.browsers.navigate, self.url.text())
 
+    def _sign_in(self):
+        self._start(self.browsers.sign_in, self.url.text())
+
     def _read(self, operation):
         self._start(self.browsers.read, operation)
+
+    def _review_page(self):
+        account, observation = self.account, self.observation
+        page = self.page_text.toPlainText()
+        if not account or not page.strip():
+            return
+        selection = self.page_text.textCursor().selectedText().replace('\u2029', '\n')
+        excerpt = review_excerpt(self, selection or page, accessible_name='Approved browser excerpt')
+        if excerpt and account == self.account and observation == self.observation:
+            self.analyze_excerpt.emit(account, excerpt)
 
     def _stop(self):
         self.browsers.stop(self.account)
@@ -152,6 +173,12 @@ class AccountBrowserPanel(QWidget):
                 self.image.show()
             self.status.setText('Account browser screenshot')
             return
+        if result.get('manual'):
+            self._clear_page()
+            self.status.setText('Finish in the separate account browser window, then close it.' if not
+                                result.get('navigation_failed') else
+                                'The sign-in page did not load. Enter its address in the separate account browser.')
+            return
         self._clear_page()
         self.observation = result.get('observation')
         self.page_text.setPlainText(result.get('text') or '')
@@ -167,21 +194,29 @@ class AccountBrowserPanel(QWidget):
         if not self.account:
             return
         status = self.browsers.status(self.account)
-        if status in {'closed', 'closing'}:
-            if self.future is not None or self.observation is not None:
-                self.future = None
-                self._clear_page()
-                self.status.setText('Account browser closed.' if status == 'closed' else 'Closing the account browser…')
+        if status == 'closing' or (status == 'closed' and self.last_status not in {None, 'closed'}):
+            self._clear_page()
+            self.status.setText('Account browser closed.' if status == 'closed' else 'Closing the account browser…')
+        if status == 'manual' and self.last_status != 'manual':
+            self._clear_page()
+            self.status.setText('Finish in the separate account browser window, then close it.')
+        self.last_status = status
         if self.future is not None and self.future.done():
             future, self.future = self.future, None
             try:
-                self._display(future.result())
+                result = future.result()
+                if status not in {'closed', 'closing'}:
+                    self._display(result)
             except (ValueError, RuntimeError, OSError, CancelledError) as error:
                 self._clear_page()
                 self.status.setText(str(error)[:400] or 'Browser action stopped.')
         self.open_page.setEnabled(status in {'open', 'closed', 'idle'})
         self.inspect.setEnabled(status == 'open')
         self.screenshot.setEnabled(status == 'open')
-        self.navigation.setEnabled(status == 'open')
-        self.close_browser.setEnabled(status in {'busy', 'open', 'idle'})
+        for action in self.navigation_actions:
+            action.setEnabled(status == 'open')
+        self.manual_sign_in.setEnabled(status == 'closed')
+        self.review_page.setEnabled(status == 'open' and self.page_text.document().characterCount() > 1)
+        self.navigation.setEnabled(status in {'open', 'closed'})
+        self.close_browser.setEnabled(status in {'busy', 'open', 'idle', 'manual'})
         self.prepare.setEnabled(status == 'open' and self.fields.count() > 0)

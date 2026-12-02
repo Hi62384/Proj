@@ -154,27 +154,11 @@ class CommunicationsPanel(QWidget):
         account = self.account
         if not message or not account:
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle('Review excerpt before sending to Codex')
-        layout = QVBoxLayout(dialog)
-        label = QLabel('Remove personal or confidential information. Send only text you are allowed to share with Codex.')
-        label.setWordWrap(True)
-        layout.addWidget(label)
-        editor = QPlainTextEdit(message['body'][:9000])
-        editor.setAccessibleName('Approved communication excerpt')
-        layout.addWidget(editor)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Send excerpt to Codex')
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        try:
-            if dialog.exec() == QDialog.DialogCode.Accepted and account == self.account:
-                excerpt = editor.toPlainText().strip()
-                if excerpt:
-                    self.analyze_excerpt.emit(account, excerpt)
-        finally:
-            dialog.deleteLater()
+        from .excerpt_dialog import review_excerpt
+
+        excerpt = review_excerpt(self, message['body'], accessible_name='Approved communication excerpt')
+        if excerpt and account == self.account:
+            self.analyze_excerpt.emit(account, excerpt)
 
     def _assignment(self):
         message = self.messages.currentData()

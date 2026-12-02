@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
 import unittest
+from unittest.mock import patch
 
-from portfolio_manager.account_browsers import AccountBrowsers
+from portfolio_manager.account_browsers import AccountBrowsers, ManualAccountBrowser
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.tests.test_runner import _record
@@ -91,6 +92,23 @@ class RealAccountBrowserTests(unittest.TestCase):
                     self.assertFalse(any(path.startswith('/draft-') for path, _ in site.requests))
                     with self.assertRaisesRegex(ValueError, 'discard the prepared form'):
                         browsers.navigate(first, address + '/').result(timeout=20)
+                    with self.assertRaisesRegex(ValueError, 'Close the background browser'):
+                        browsers.sign_in(second, address + '/save-session')
+                    browsers.stop(second)
+                    self._await_closed(browsers, second)
+                    # Exercise the real profile and owner-session lifecycle without
+                    # opening a native window on the owner's physical desktop.
+                    with patch.object(ManualAccountBrowser, 'headless', True):
+                        ready = browsers.sign_in(second, address + '/save-session')
+                        self.assertEqual(ready.result(timeout=45), {'manual': True})
+                        self.assertEqual(browsers.status(second), 'manual')
+                        with self.assertRaisesRegex(ValueError, 'Close the manual sign-in'):
+                            browsers.read(second, 'inspect')
+                        with self.assertRaisesRegex(ValueError, 'profile is already in use'):
+                            competing_controller.navigate(second, address).result(timeout=20)
+                        browsers.stop(second)
+                        self._await_closed(browsers, second)
+                    self.assertIn('Session: first', browsers.navigate(second, address).result(timeout=45)['text'])
                     browsers.coordinator.stop_all(emergency=True)
                     browsers.stop_all()
                     with self.assertRaisesRegex(ValueError, 'Resume Portfolio Manager'):
@@ -99,6 +117,7 @@ class RealAccountBrowserTests(unittest.TestCase):
                     competing_controller.close()
                     browsers.close()
                     self._await_closed(competing_controller, first)
+                    self._await_closed(competing_controller, second)
                     self._await_closed(browsers, first)
                     self._await_closed(browsers, second)
                     site.shutdown()

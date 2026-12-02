@@ -1,4 +1,4 @@
-"""Private account profiles with a separate headless browser and thread per active account."""
+"""Private account profiles with serialized background and owner-operated browser sessions."""
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 import re
@@ -27,13 +27,54 @@ class ReadOnlyNetworkBrowser(Browser):
         ws.close(code=1008, reason='Background account preview')
 
 
+class ManualAccountBrowser:
+    """Open a dedicated browser window that only the owner operates."""
+
+    headless = False
+
+    def __init__(self, directory):
+        self.directory = directory
+
+    def run(self, url, stopped, ready):
+        from playwright.sync_api import Error, sync_playwright
+
+        with sync_playwright() as playwright:
+            if stopped.is_set():
+                raise ValueError('The account browser was stopped.')
+            context = playwright.chromium.launch_persistent_context(
+                str(self.directory / 'browser-profile'), headless=self.headless,
+                chromium_sandbox=True, accept_downloads=False, timeout=15000)
+            try:
+                if stopped.is_set():
+                    raise ValueError('The account browser was stopped.')
+                page = next(iter(context.pages), None) or context.new_page()
+                try:
+                    page.goto(url, wait_until='commit', timeout=12000)
+                except Error:
+                    # An owner can retry or use the address bar if the site
+                    # timed out. Keep the window open for manual recovery.
+                    ready.set_result({'manual': True, 'navigation_failed': True})
+                else:
+                    ready.set_result({'manual': True})
+                while not stopped.is_set() and context.pages:
+                    try:
+                        context.pages[0].wait_for_timeout(150)
+                    except Error:
+                        # The active tab may have closed during an SSO popup.
+                        if context.browser is None or not context.browser.is_connected():
+                            break
+            finally:
+                context.close()
+
+
 @dataclass
 class AccountBrowserSession:
     permissions: Permissions
-    browser: Browser
+    browser: Browser | ManualAccountBrowser
     executor: ThreadPoolExecutor
     action: Future | None = None
     closing: Future | None = None
+    ready: Future | None = None
     lease: sqlite3.Connection | None = None
 
 
@@ -48,10 +89,13 @@ class AccountBrowsers:
 
     def _collect_closed(self):
         for key, session in list(self._sessions.items()):
-            if session.closing is not None and session.closing.done():
+            if (session.closing is not None and session.closing.done()) or (
+                    session.ready is not None and session.action is not None and session.action.done()
+                    and session.closing is None):
+                session.executor.shutdown(wait=False)
                 del self._sessions[key]
 
-    def _new_session(self, account):
+    def _new_session(self, account, *, manual):
         root = self.coordinator.db_path.parent
         if root.is_relative_to(self.coordinator.repo):
             raise ValueError('Account browser profiles require a private state folder outside the checkout.')
@@ -65,11 +109,47 @@ class AccountBrowsers:
         permissions = Permissions()
         permissions.resume(account)
         permissions.browser = permissions.observe = True
-        browser = ReadOnlyNetworkBrowser(directory, permissions, headless=True,
-                                         downloads=False, chromium_sandbox=True)
-        browser.access.ask = None
+        if manual:
+            browser = ManualAccountBrowser(directory)
+        else:
+            browser = ReadOnlyNetworkBrowser(directory, permissions, headless=True,
+                                             downloads=False, chromium_sandbox=True)
+            browser.access.ask = None
         return AccountBrowserSession(
             permissions, browser, ThreadPoolExecutor(max_workers=1, thread_name_prefix='account-browser'))
+
+    @staticmethod
+    def _take_profile(session):
+        directory = session.browser.directory
+        lease_path = directory / 'profile-lock.sqlite3'
+        try:
+            _safe_path(directory, lease_path)
+        except FileNotFoundError:
+            pass
+        lease = sqlite3.connect(lease_path, timeout=0)
+        try:
+            lease.execute('BEGIN EXCLUSIVE')
+        except sqlite3.OperationalError:
+            lease.close()
+            raise ValueError('This account profile is already in use or its private storage is unavailable.') from None
+        session.lease = lease
+
+    @staticmethod
+    def _release_profile(session):
+        if session.lease is not None:
+            session.lease.close()
+            session.lease = None
+
+    @staticmethod
+    def _browser_error(error):
+        if isinstance(error, (ValueError, Denied)):
+            return ValueError(safe_text(error)[:400])
+        detail = str(error).lower()
+        if 'executable doesn\'t exist' in detail or 'playwright install' in detail:
+            return RuntimeError('Install the Playwright Chromium runtime to open an account browser.')
+        if isinstance(error, ModuleNotFoundError) and error.name == 'playwright':
+            return RuntimeError('Install Playwright to open an account browser.')
+        return RuntimeError('The account browser could not complete the action (' + type(error).__name__ + ').')
 
     @staticmethod
     def _run(session, command, *, url=None):
@@ -85,18 +165,7 @@ class AccountBrowsers:
             permissions.origins = {origin(url)}
         try:
             if session.lease is None:
-                lease_path = browser.directory / 'profile-lock.sqlite3'
-                try:
-                    _safe_path(browser.directory, lease_path)
-                except FileNotFoundError:
-                    pass
-                lease = sqlite3.connect(lease_path, timeout=0)
-                try:
-                    lease.execute('BEGIN EXCLUSIVE')
-                except sqlite3.OperationalError:
-                    lease.close()
-                    raise ValueError('This account profile is already in use or its private storage is unavailable.') from None
-                session.lease = lease
+                AccountBrowsers._take_profile(session)
             if action in {'fill', 'check', 'select'}:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
@@ -104,30 +173,44 @@ class AccountBrowsers:
             result = browser.call(command)
             if permissions.halted.is_set():
                 raise Denied('The account browser was stopped.')
-        except (ValueError, Denied) as error:
-            raise ValueError(safe_text(error)[:400]) from None
         except Exception as error:
-            detail = str(error).lower()
-            if 'executable doesn\'t exist' in detail or 'playwright install' in detail:
-                raise RuntimeError('Install the Playwright Chromium runtime to open an account browser.') from None
-            if isinstance(error, ModuleNotFoundError) and error.name == 'playwright':
-                raise RuntimeError('Install Playwright to open an account browser.') from None
-            raise RuntimeError('The account browser could not complete the action (' +
-                               type(error).__name__ + ').') from None
+            raise AccountBrowsers._browser_error(error) from None
         finally:
-            if browser.context is None and session.lease is not None:
-                session.lease.close()
-                session.lease = None
+            if browser.context is None:
+                AccountBrowsers._release_profile(session)
         if isinstance(result, bytes):
             return result
         return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation', 'diagnostics')}
 
-    def navigate(self, account, url):
+    @staticmethod
+    def _url(url):
+        if not isinstance(url, str):
+            raise ValueError('Enter an HTTP or HTTPS page address.')
         url = url.strip()
         if len(url) > 2000 or '\\' in url or any(ord(char) < 32 for char in url):
             raise ValueError('Enter an HTTP or HTTPS page address.')
         origin(url)
+        return url
+
+    def navigate(self, account, url):
+        url = self._url(url)
         return self._submit(account, {'operation': 'navigate', 'url': url}, url=url)
+
+    def sign_in(self, account, url):
+        return self._submit(account, None, url=self._url(url), manual=True)
+
+    @staticmethod
+    def _run_manual(session, url):
+        try:
+            if session.permissions.halted.is_set():
+                raise ValueError('The account browser was stopped.')
+            AccountBrowsers._take_profile(session)
+            session.browser.run(url, session.permissions.halted, session.ready)
+        except Exception as error:
+            if not session.ready.done():
+                session.ready.set_exception(AccountBrowsers._browser_error(error))
+        finally:
+            AccountBrowsers._release_profile(session)
 
     def read(self, account, operation):
         if operation not in {'inspect', 'screenshot', 'reload', 'back', 'forward'}:
@@ -147,13 +230,20 @@ class AccountBrowsers:
             field = {'text': value}
         return self._submit(account, {'operation': operation, 'element': element, 'observation': observation, **field})
 
-    def _submit(self, account, command, *, url=None):
+    def _submit(self, account, command, *, url=None, manual=False):
         with self._lock:
             control = self.coordinator.control()
             if self._closed or control['stopped'] or control['emergency']:
                 raise ValueError('Resume Portfolio Manager before opening account browser work.')
             self._collect_closed()
             session = self._sessions.get(account)
+            if session is not None:
+                if session.closing is not None:
+                    raise ValueError('This account browser is still closing.')
+                if session.ready is not None:
+                    raise ValueError('Close the manual sign-in window before using this account browser.')
+                if manual:
+                    raise ValueError('Close the background browser before opening manual sign-in.')
             if session is None:
                 if url is None:
                     raise ValueError('Open a page in this account browser first.')
@@ -162,11 +252,13 @@ class AccountBrowsers:
                     raise ValueError('Select an ongoing account to open its browser.')
                 if len(self._sessions) >= self.maximum:
                     raise ValueError('Close another account browser before opening this one.')
-                session = self._sessions[account] = self._new_session(account)
-            if session.closing is not None:
-                raise ValueError('This account browser is still closing.')
+                session = self._sessions[account] = self._new_session(account, manual=manual)
             if session.action is not None and not session.action.done():
                 raise ValueError('This account browser is busy.')
+            if manual:
+                session.ready = Future()
+                session.action = session.executor.submit(self._run_manual, session, url)
+                return session.ready
             session.action = session.executor.submit(self._run, session, command, url=url)
             return session.action
 
@@ -178,6 +270,9 @@ class AccountBrowsers:
                 return 'closed'
             if session.closing is not None:
                 return 'closing'
+            if session.ready is not None:
+                return ('manual' if session.ready.done() and not session.ready.cancelled()
+                        and session.ready.exception() is None else 'busy')
             if session.action is not None and not session.action.done():
                 return 'busy'
             return 'open' if session.browser.context is not None else 'idle'
@@ -185,19 +280,18 @@ class AccountBrowsers:
     @staticmethod
     def _close_session(session):
         try:
-            session.browser.close()
+            if session.ready is None:
+                session.browser.close()
         finally:
-            if session.lease is not None:
-                session.lease.close()
-                session.lease = None
+            AccountBrowsers._release_profile(session)
 
     def stop(self, account):
         with self._lock:
             session = self._sessions.get(account)
             if session and session.closing is None:
                 session.permissions.halt()
-                if session.action is not None:
-                    session.action.cancel()
+                if session.action is not None and session.action.cancel() and session.ready is not None:
+                    session.ready.cancel()
                 session.closing = session.executor.submit(self._close_session, session)
                 session.executor.shutdown(wait=False)
 

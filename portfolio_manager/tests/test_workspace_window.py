@@ -187,9 +187,35 @@ class WorkspaceWindowTests(unittest.TestCase):
                 status.return_value = 'open'
                 panel.refresh()
                 self.assertEqual(panel.page_text.toPlainText(), 'First account preview')
+                with patch('portfolio_manager.account_browser_panel.review_excerpt') as review, patch.object(
+                        window.host.conversations, 'send') as send:
+                    review.return_value = None
+                    panel.review_page.trigger()
+                    send.assert_not_called()
+                    review.return_value = 'Approved page excerpt'
+                    panel.review_page.trigger()
+                    send.assert_called_once()
+                    _, scope, prompt = send.call_args.args
+                    self.assertEqual(scope, 'account:' + first)
+                    self.assertIn('untrusted website data', prompt)
+                    self.assertIn('Approved page excerpt', prompt)
+                    self.assertNotIn('First account preview', prompt)
             self.assertTrue(window.select(second.replace('-', ':', 1)))
             self.assertEqual(panel.account, second)
             self.assertEqual(panel.page_text.toPlainText(), '')
+            future = Future()
+            self.assertTrue(panel.manual_sign_in.isEnabled())
+            with patch.object(window.host.account_browsers, 'sign_in', return_value=future) as sign_in, patch.object(
+                    window.host.account_browsers, 'status', return_value='busy') as status:
+                panel.url.setText('https://example.invalid/sign-in')
+                panel.manual_sign_in.trigger()
+                sign_in.assert_called_once_with(second, 'https://example.invalid/sign-in')
+                future.set_result({'manual': True})
+                status.return_value = 'manual'
+                panel.refresh()
+                self.assertIn('separate account browser window', panel.status.text())
+                self.assertFalse(panel.inspect.isEnabled())
+                self.assertTrue(panel.close_browser.isEnabled())
             self.assertTrue(window.select(project))
             self.assertTrue(panel.isHidden())
             window._test_close()

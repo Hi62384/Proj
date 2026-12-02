@@ -27,6 +27,7 @@ OPERATIONS = {
 
 class ManagerHost:
     def __init__(self, repo, directory):
+        from .account_browsers import AccountBrowsers
         from .accounts import Accounts
         from .coordinator import Coordinator
         from .conversations import Conversations
@@ -40,6 +41,7 @@ class ManagerHost:
         self.supervisor = Supervisor(self.coordinator)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
+        self.account_browsers = AccountBrowsers(self.income_accounts)
         self.research = ResearchJobs(self.coordinator)
         self.conversations = Conversations(self.coordinator, self.research._official_turn)
         self.communications = Communications(self.coordinator)
@@ -297,6 +299,7 @@ class ManagerHost:
         return self.coordinator.control()
 
     def stop_workspace_services(self):
+        self.account_browsers.stop_all()
         self.communications.stop_all()
         self.research.stop_all()
         self.conversations.stop_all()
@@ -309,6 +312,7 @@ class ManagerHost:
         self.supervisor.restore()
 
     def close(self):
+        self.account_browsers.close()
         self.communications.close()
         self.conversations.close()
         self.research.close()

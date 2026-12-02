@@ -1,0 +1,187 @@
+"""Owner controls for one account's background browser."""
+from concurrent.futures import CancelledError
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+
+
+class AccountBrowserPanel(QWidget):
+    def __init__(self, browsers):
+        super().__init__()
+        self.browsers = browsers
+        self.account = None
+        self.future = None
+        self.observation = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.toggle = QPushButton('Account browser')
+        self.toggle.setCheckable(True)
+        layout.addWidget(self.toggle)
+        self.content = QWidget()
+        self.content.hide()
+        self.toggle.toggled.connect(self.content.setVisible)
+        layout.addWidget(self.content)
+        content = QVBoxLayout(self.content)
+        content.setContentsMargins(0, 0, 0, 0)
+        address = QHBoxLayout()
+        content.addLayout(address)
+        self.url = QLineEdit()
+        self.url.setPlaceholderText('https://…')
+        self.url.setAccessibleName('Account browser address')
+        self.url.returnPressed.connect(self._navigate)
+        self.open_page = self._button(address, 'Open page', self._navigate)
+        address.insertWidget(0, self.url, 1)
+
+        actions = QHBoxLayout()
+        content.addLayout(actions)
+        self.inspect = self._button(actions, 'Inspect', lambda: self._read('inspect'))
+        self.screenshot = self._button(actions, 'Screenshot', lambda: self._read('screenshot'))
+        self.close_browser = self._button(actions, 'Close browser', self._stop)
+        self.navigation = QPushButton('⋯')
+        self.navigation.setAccessibleName('Browser navigation')
+        menu = QMenu(self.navigation)
+        menu.addAction('Back', lambda: self._read('back'))
+        menu.addAction('Forward', lambda: self._read('forward'))
+        menu.addAction('Reload', lambda: self._read('reload'))
+        self.navigation.setMenu(menu)
+        actions.addWidget(self.navigation)
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        content.addWidget(self.status)
+        self.page_text = QPlainTextEdit()
+        self.page_text.setReadOnly(True)
+        self.page_text.setAccessibleName('Account browser page preview')
+        self.page_text.setMaximumHeight(130)
+        content.addWidget(self.page_text)
+        self.image = QLabel()
+        self.image.setAccessibleName('Account browser screenshot')
+        self.image.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Maximum)
+        self.image.hide()
+        content.addWidget(self.image)
+
+        form = QHBoxLayout()
+        content.addLayout(form)
+        self.fields = QComboBox()
+        self.fields.setAccessibleName('Form field')
+        self.fields.setMinimumContentsLength(10)
+        self.fields.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        form.addWidget(self.fields, 1)
+        self.prepare = self._button(form, 'Prepare field…', self._prepare)
+        self.close_browser.setEnabled(False)
+
+    @staticmethod
+    def _button(layout, label, handler):
+        button = QPushButton(label)
+        button.clicked.connect(handler)
+        layout.addWidget(button)
+        return button
+
+    def set_account(self, account):
+        if account == self.account:
+            return
+        self.account, self.future = account, None
+        self.setVisible(account is not None)
+        self.url.clear()
+        self.status.clear()
+        self._clear_page()
+        self.refresh()
+
+    def _clear_page(self):
+        self.observation = None
+        self.fields.clear()
+        self.page_text.clear()
+        self.image.clear()
+        self.image.hide()
+
+    def _start(self, operation, *args, **kwargs):
+        try:
+            self.future = operation(self.account, *args, **kwargs)
+        except (ValueError, RuntimeError, OSError) as error:
+            self.status.setText(str(error)[:400])
+        else:
+            self.status.setText('Browser action in progress…')
+        self.refresh()
+
+    def _navigate(self):
+        self._start(self.browsers.navigate, self.url.text())
+
+    def _read(self, operation):
+        self._start(self.browsers.read, operation)
+
+    def _stop(self):
+        self.browsers.stop(self.account)
+        self.future = None
+        self._clear_page()
+        self.status.setText('Closing the account browser…')
+        self.refresh()
+
+    def _prepare(self):
+        field = self.fields.currentData()
+        if not field:
+            return
+        account, observation = self.account, self.observation
+        instructions = 'Set the selected field locally. Page traffic is paused during preparation.'
+        if field['type'] in {'checkbox', 'radio'}:
+            selection, accepted = QInputDialog.getItem(self, 'Prepare form field', instructions,
+                                                       ['Checked', 'Unchecked'], editable=False)
+            operation, value = 'check', selection == 'Checked'
+        elif field['tag'] == 'SELECT':
+            choices = field.get('options') or []
+            if not choices:
+                return
+            labels = [f'{i + 1}. {item["label"]}' for i, item in enumerate(choices)]
+            choice, accepted = QInputDialog.getItem(self, 'Prepare form field', instructions,
+                                                    labels, editable=False)
+            operation, value = 'select', choices[labels.index(choice)]['value'] if accepted else ''
+        else:
+            value, accepted = QInputDialog.getMultiLineText(self, 'Prepare form field', instructions, field['value'])
+            operation = 'fill'
+        if accepted and self.account == account and self.observation == observation:
+            self._start(self.browsers.prepare, observation, field['element'], operation=operation, value=value)
+
+    def _display(self, result):
+        if isinstance(result, bytes):
+            pixmap = QPixmap()
+            if pixmap.loadFromData(result, 'PNG'):
+                self.image.setPixmap(pixmap.scaled(min(520, max(1, self.content.width())), 220,
+                                                   Qt.AspectRatioMode.KeepAspectRatio,
+                                                   Qt.TransformationMode.SmoothTransformation))
+                self.image.show()
+            self.status.setText('Account browser screenshot')
+            return
+        self._clear_page()
+        self.observation = result.get('observation')
+        self.page_text.setPlainText(result.get('text') or '')
+        self.status.setText(f'{result.get("title") or "Page"} · {result.get("url") or ""}')
+        for field in result.get('controls') or ():
+            if field['disabled'] or field['private']:
+                continue
+            if field['editable'] or field['tag'] in {'SELECT', 'TEXTAREA'} or field['type'] in {
+                    'text', 'email', 'number', 'search', 'tel', 'url', 'checkbox', 'radio'}:
+                self.fields.addItem(field['label'][:80] or 'Form field', field)
+
+    def refresh(self):
+        if not self.account:
+            return
+        status = self.browsers.status(self.account)
+        if status in {'closed', 'closing'}:
+            if self.future is not None or self.observation is not None:
+                self.future = None
+                self._clear_page()
+                self.status.setText('Account browser closed.' if status == 'closed' else 'Closing the account browser…')
+        if self.future is not None and self.future.done():
+            future, self.future = self.future, None
+            try:
+                self._display(future.result())
+            except (ValueError, RuntimeError, OSError, CancelledError) as error:
+                self._clear_page()
+                self.status.setText(str(error)[:400] or 'Browser action stopped.')
+        self.open_page.setEnabled(status in {'open', 'closed', 'idle'})
+        self.inspect.setEnabled(status == 'open')
+        self.screenshot.setEnabled(status == 'open')
+        self.navigation.setEnabled(status == 'open')
+        self.close_browser.setEnabled(status in {'busy', 'open', 'idle'})
+        self.prepare.setEnabled(status == 'open' and self.fields.count() > 0)

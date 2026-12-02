@@ -18,8 +18,9 @@ def display_url(url):
 
 
 class Browser:
-    def __init__(self, directory, permissions):
+    def __init__(self, directory, permissions, *, headless=False, downloads=True, chromium_sandbox=False):
         self.directory=Path(directory);self.permissions=permissions
+        self.headless=headless;self.allow_downloads=downloads;self.chromium_sandbox=chromium_sandbox
         self.runtime=self.context=None;self.page=None;self.observation=None
         self.last_error='';self.downloads=[];self.elements=[];self.observed_at=0
         self.manual_mode=False
@@ -48,7 +49,8 @@ class Browser:
         self.runtime=sync_playwright().start()
         try:
             self.context=self.runtime.chromium.launch_persistent_context(str(self.directory/'browser-profile'),
-                headless=False,service_workers='block',accept_downloads=True,
+                headless=self.headless,service_workers='block',accept_downloads=self.allow_downloads,
+                chromium_sandbox=self.chromium_sandbox,
                 args=['--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding','--disable-background-timer-throttling'])
             self.context.set_default_timeout(1500)
             self.context.route('**/*',self.route)
@@ -241,6 +243,9 @@ class Browser:
         page.on('download',self.download)
 
     def download(self, download):
+        if not self.allow_downloads:
+            download.cancel()
+            return
         directory=self.directory/'downloads';directory.mkdir(exist_ok=True)
         # Suggested filenames never determine destination paths and nothing executes.
         path=directory/(uuid.uuid4().hex+Path(download.suggested_filename).suffix[:12])

@@ -1,4 +1,5 @@
 """The normal workspace view has only chat context and shared availability."""
+from concurrent.futures import Future
 import os
 import json
 from pathlib import Path
@@ -162,6 +163,35 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertIn('untrusted communication data', prompt)
             self.assertTrue(window.select(project))
             self.assertTrue(window.communications_panel.isHidden())
+            window._test_close()
+
+    def test_account_browser_preview_follows_only_the_selected_account(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            project = _record(repo, 'DEMO-104').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            panel = window.account_browser_panel
+            first = window.host.income_accounts.create('N-demo', 'First account')
+            second = window.host.income_accounts.create('N-demo', 'Second account')
+            self.assertTrue(window.select(first.replace('-', ':', 1)))
+            self.assertFalse(panel.isHidden())
+            panel.toggle.click()
+            future = Future()
+            with patch.object(window.host.account_browsers, 'navigate', return_value=future) as navigate, patch.object(
+                    window.host.account_browsers, 'status', return_value='busy') as status:
+                panel.url.setText('https://example.invalid/first')
+                panel.open_page.click()
+                navigate.assert_called_once_with(first, 'https://example.invalid/first')
+                future.set_result({'text': 'First account preview', 'title': 'First page'})
+                status.return_value = 'open'
+                panel.refresh()
+                self.assertEqual(panel.page_text.toPlainText(), 'First account preview')
+            self.assertTrue(window.select(second.replace('-', ':', 1)))
+            self.assertEqual(panel.account, second)
+            self.assertEqual(panel.page_text.toPlainText(), '')
+            self.assertTrue(window.select(project))
+            self.assertTrue(panel.isHidden())
             window._test_close()
 
     def test_account_tree_selection_and_independent_scoped_filters(self):

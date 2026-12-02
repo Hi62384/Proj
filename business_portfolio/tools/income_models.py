@@ -18,11 +18,11 @@ def income_model(metadata: dict) -> str:
     category = path.split("/", 1)[0]
     if category == "investing":
         return INVESTMENT
-    if category == "digital-content":
+    if category in {"digital-content", "audience-and-content"}:
         return CONTENT
-    if category == "services" or path == "alternative-income/asset-rental" or path.startswith("alternative-income/asset-rental/"):
+    if category in {"services", "paid-work"} or path == "alternative-income/asset-rental" or path.startswith("alternative-income/asset-rental/"):
         return SERVICE
-    if category == "alternative-income":
+    if category in {"alternative-income", "other-income"}:
         return REWARD
     # Includes digital products, ecommerce, and legacy/custom niches.
     return PRODUCT

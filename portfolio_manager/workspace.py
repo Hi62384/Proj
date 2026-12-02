@@ -112,6 +112,19 @@ class ChatWorkspaces:
         if not selection.startswith(prefix):
             return row
         old_path = selection[len(prefix):]
+        crosswalk = self.coordinator.repo / 'business_portfolio/INCOME_NICHE_MIGRATION.json'
+        if not (self.coordinator.repo / selection).exists() and crosswalk.is_file():
+            import json
+            try:
+                manifest = json.loads(context_path(self.coordinator.repo, crosswalk).read_text(encoding='utf-8'))
+                candidate = self._migrated_income_selection(manifest, old_path, prefix)
+                if candidate:
+                    candidate = context_path(self.coordinator.repo, candidate).relative_to(self.coordinator.repo).as_posix()
+                    db.execute('UPDATE chat_workspaces SET selection=?,revision=revision+1 WHERE id=?',
+                               (candidate, row['id']))
+                    return db.execute('SELECT * FROM chat_workspaces WHERE id=?', (row['id'],)).fetchone()
+            except (ValueError, OSError, KeyError, TypeError):
+                pass
         # Remove the old projects/ container while keeping this chat attached to
         # the exact same project, including selections inside its work/ folder.
         parts = Path(old_path).parts
@@ -227,12 +240,29 @@ class ChatWorkspaces:
             old_path = selection[len(prefix):] if selection.startswith(prefix) else ''
             flatten = 'projects' in Path(old_path).parts and (
                 not (self.coordinator.repo / selection).exists() or Path(old_path).name == 'projects')
-            if not flatten and ((old_path not in MOVED_NICHE_PATHS and slug not in MOVED_NICHE_CATEGORIES) or
+            migrated_income = bool(slug and not (self.coordinator.repo / selection).exists() and
+                                   (self.coordinator.repo / 'business_portfolio/INCOME_NICHE_MIGRATION.json').is_file())
+            if not migrated_income and not flatten and ((old_path not in MOVED_NICHE_PATHS and slug not in MOVED_NICHE_CATEGORIES) or
                                 (self.coordinator.repo / selection).exists()):
                 return self._public(row)
         with self.coordinator._database(write=True) as db:
             row = db.execute('SELECT * FROM chat_workspaces WHERE id=?', (ident,)).fetchone()
             return self._public(self._reconcile_moved_selection(db, row))
+
+    @staticmethod
+    def _migrated_income_selection(manifest, old_path, prefix):
+        for project in manifest['projects']:
+            old, new = (project[key].removeprefix('niches/') for key in ('old_path', 'new_path'))
+            if old_path == old:
+                return prefix + new
+            if old.endswith('/project.md'):
+                old_folder, new_folder = old.rsplit('/', 1)[0], new.rsplit('/', 1)[0]
+                if old_path == old_folder or old_path.startswith(old_folder + '/'):
+                    return prefix + new_folder + old_path[len(old_folder):]
+        for niche in manifest['niche_crosswalk']:
+            if old_path == niche['old_path']:
+                return prefix + niche['new_path']
+        return None
 
     def select(self, ident, selection, revision=None, *, client=None):
         repo = self.coordinator.repo

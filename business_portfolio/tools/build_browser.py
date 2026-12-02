@@ -256,8 +256,17 @@ def verify_taxonomy_snapshot(root: Path, active_records: list[dict]) -> dict | N
         if not old.startswith('niches/'):
             raise ValidationError('Taxonomy project path mismatch')
         live = current.get(row['id'])
-        if live is not None and live['path'] not in {row['new_path'], migrated,
-                                                   migrated.replace('/projects/', '/')}:
+        allowed_paths = {row['new_path'], migrated, migrated.replace('/projects/', '/')}
+        # This migration retains the original game tooling niche ID. Derive the
+        # additional path from the reviewed map instead of changing the archive.
+        try:
+            from .income_taxonomy import destination
+        except ImportError:
+            from income_taxonomy import destination
+        legacy = 'digital-products/game-development-marketplaces'
+        allowed_paths.update(path.replace(f'niches/{legacy}/', f'niches/{destination(legacy)}/', 1)
+                             for path in tuple(allowed_paths) if path.startswith(f'niches/{legacy}/'))
+        if live is not None and live['path'] not in allowed_paths:
             raise ValidationError('Taxonomy project path mismatch')
         if row['preserved_snapshot']!='archive/2026-11-15-taxonomy-view-v1/'+old:
             raise ValidationError('Taxonomy snapshot path mismatch')

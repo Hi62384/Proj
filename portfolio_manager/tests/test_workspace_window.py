@@ -39,6 +39,20 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_niche_can_create_local_planning_account(self):
+        from PySide6.QtWidgets import QInputDialog
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-096')
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select('business_portfolio/niches/demo'))
+            with patch.object(QInputDialog, 'getText', return_value=('Science Channel', True)):
+                window.new_account.click()
+            self.assertEqual(window.account_choice.currentText(), 'Science Channel · planning')
+            self.assertEqual(len(window.host.income_accounts.list('N-demo')), 1)
+            window._test_close()
+
     def test_nested_project_is_shown_below_parent_and_can_be_selected(self):
         from portfolio_manager.project_management import create_project
         with TemporaryDirectory() as temp:

@@ -528,6 +528,15 @@ class WorkspaceWindow(QMainWindow):
         for button in (self.new_project, self.new_niche, self.delete_niche):
             niche_layout.addWidget(button)
         details.addWidget(self.niche_tools)
+        self.niche_accounts = QWidget()
+        accounts_layout = QFormLayout(self.niche_accounts)
+        self.account_choice = QComboBox()
+        self.account_choice.setAccessibleName('Ongoing accounts in this niche')
+        accounts_layout.addRow('Ongoing accounts', self.account_choice)
+        self.new_account = QPushButton('New ongoing account')
+        self.new_account.clicked.connect(self._new_income_account)
+        accounts_layout.addRow(self.new_account)
+        details.addWidget(self.niche_accounts)
         self.research_tools = QWidget()
         research_layout = QFormLayout(self.research_tools)
         self.research_budget = QLineEdit(self._load_research_budget())
@@ -1348,6 +1357,7 @@ class WorkspaceWindow(QMainWindow):
         key = ('project', selection, current[3]) if current else (
             ('niche', selection) if niche else ('none', selection))
         self.niche_tools.setVisible(bool(niche))
+        self.niche_accounts.setVisible(bool(niche))
         active = current is not None and current[3] != 'complete'
         self.project_planning.setVisible(active)
         if active:
@@ -1361,6 +1371,8 @@ class WorkspaceWindow(QMainWindow):
         if key == self._prompt_menu_state:
             return
         self._prompt_menu_state = key
+        if niche:
+            self._refresh_income_accounts(selection)
         self.prompt_menu.clear()
         if not active:
             return
@@ -1502,6 +1514,31 @@ class WorkspaceWindow(QMainWindow):
                 self.edit_deadline.setEnabled(False)
         except OSError as error:
             self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _refresh_income_accounts(self, selection):
+        from .project_management import _niche
+        _, niche = _niche(self.repo, selection)
+        rows = self.host.income_accounts.list(niche['id'])
+        self.account_choice.clear()
+        if not rows:
+            self.account_choice.addItem('No ongoing accounts')
+        for row in rows:
+            self.account_choice.addItem(f"{row['title']} · {row['status']}", row['id'])
+
+    def _new_income_account(self):
+        from .project_management import _niche
+        selection = self.workspace_state['selection']
+        title, accepted = QInputDialog.getText(self, 'New ongoing account', 'Account name:')
+        if not accepted:
+            return
+        try:
+            _, niche = _niche(self.repo, selection)
+            ident = self.host.income_accounts.create(niche['id'], title)
+            self._refresh_income_accounts(selection)
+            self.account_choice.setCurrentIndex(self.account_choice.findData(ident))
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText('Could not create account: ' + str(error)[:400])
             self.notice.show()
 
     def _new_project(self, *, nested=False):

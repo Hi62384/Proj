@@ -1,0 +1,73 @@
+"""Local ongoing account records and append-only account history."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from uuid import uuid4
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+class Accounts:
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+        with coordinator._database(write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS income_accounts (
+                id TEXT PRIMARY KEY, niche_id TEXT NOT NULL, title TEXT NOT NULL,
+                purpose TEXT NOT NULL, status TEXT NOT NULL, platforms TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS income_account_history (
+                account_id TEXT NOT NULL REFERENCES income_accounts(id),
+                event_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
+                created_at TEXT NOT NULL, PRIMARY KEY (account_id, event_id)
+            )""")
+
+    def create(self, niche_id, title, purpose='', platforms=()):
+        if not isinstance(niche_id, str) or not niche_id.strip():
+            raise ValueError('Select an active niche for this account.')
+        if not isinstance(title, str):
+            raise ValueError('Enter an account name.')
+        title = title.strip()
+        if not title or len(title) > 180 or any(ord(char) < 32 for char in title):
+            raise ValueError('Enter an account name of up to 180 characters on one line.')
+        if not isinstance(purpose, str) or len(purpose) > 10_000:
+            raise ValueError('Enter an account purpose of up to 10,000 characters.')
+        tags = {}
+        if not isinstance(platforms, (list, tuple)) or not all(isinstance(tag, str) for tag in platforms):
+            raise ValueError('Provide platform tags as a list of names.')
+        for tag in platforms:
+            tag = tag.strip()
+            if not tag or len(tag) > 80 or any(ord(char) < 32 for char in tag):
+                raise ValueError('Platform names must be 1–80 characters on one line.')
+            tags.setdefault(tag.casefold(), tag)
+        if len(tags) > 40:
+            raise ValueError('Use at most 40 platform tags.')
+        ident = 'account-' + uuid4().hex
+        with self.coordinator._database(write=True) as db:
+            db.execute('INSERT INTO income_accounts VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (ident, niche_id, title, purpose, 'planning', json.dumps(list(tags.values())), _now()))
+        return ident
+
+    def list(self, niche_id):
+        with self.coordinator._database() as db:
+            return [dict(row, platforms=json.loads(row['platforms'])) for row in db.execute(
+                'SELECT * FROM income_accounts WHERE niche_id=? ORDER BY title COLLATE NOCASE, id',
+                (niche_id,))]
+
+    def record_event(self, account_id, event_id, kind, data):
+        """Replaying an identical event is safe; conflicting content is rejected."""
+        payload = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        with self.coordinator._database(write=True) as db:
+            existing = db.execute(
+                'SELECT kind, payload FROM income_account_history WHERE account_id=? AND event_id=?',
+                (account_id, event_id)).fetchone()
+            if existing:
+                if (existing['kind'], existing['payload']) != (kind, payload):
+                    raise ValueError('This account event ID already has different content.')
+                return False
+            db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
+                       (account_id, event_id, kind, payload, _now()))
+            return True

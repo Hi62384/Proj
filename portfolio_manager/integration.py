@@ -27,6 +27,7 @@ OPERATIONS = {
 
 class ManagerHost:
     def __init__(self, repo, directory):
+        from .accounts import Accounts
         from .coordinator import Coordinator
         from .runner import Supervisor
 
@@ -35,6 +36,7 @@ class ManagerHost:
         self.coordinator.recover_controller()
         self.supervisor = Supervisor(self.coordinator)
         self.workspaces = ChatWorkspaces(self.coordinator)
+        self.income_accounts = Accounts(self.coordinator)
         self.workspace_lock = threading.RLock()
 
     def get_workspace(self, ident):

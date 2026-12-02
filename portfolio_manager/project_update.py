@@ -47,6 +47,33 @@ def clean_project_text(text: str) -> str:
     return text + '\n'
 
 
+def validate_verified_research(old, updated, body):
+    checks = updated.get('research_verification')
+    if (not isinstance(checks, dict) or set(checks) != set(RESEARCH_KEYS) or
+            any(checks.get(key) != 'approved' for key in RESEARCH_KEYS) or
+            updated.get('research_verdict') != 'GO' or updated.get('draft') is not False or
+            updated.get('record_type') in (None, 'empty_project') or
+            updated['title'].casefold() == 'empty project'):
+        raise ValueError('Phase 1b must approve all three applicable research stages with a GO verdict before advancing.')
+    model = income_model(old)
+    if model != PRODUCT and updated.get('record_type') != 'income_opportunity':
+        raise ValueError('Verified non-product research must use record_type income_opportunity.')
+    required = research_patterns(old)
+    headings = list(re.finditer(r'^#{1,6}[ \t]+[^\n]+', body, re.M))
+    for pattern in required:
+        heading = next((h for h in headings if re.match(pattern, h.group(), re.I)), None)
+        if heading is None:
+            raise ValueError('Verified record is missing required sections. Copy the full Phase 1b project text.')
+        # Parent research section may contain its three child headings.
+        level = len(heading.group().split()[0])
+        end = next((h.start() for h in headings if h.start() > heading.start()
+                    and len(h.group().split()[0]) <= level), len(body))
+        if not body[heading.end():end].strip():
+            raise ValueError('Verified record contains an empty required section.')
+    if not re.search(r'https?://[^\s)]+', body):
+        raise ValueError('Verified research must retain direct source URLs.')
+
+
 def replace_project_text(repo, selection, text: str, *, expected_sha256: str | None = None,
                          require_verified=False, research_run_id=None) -> dict:
     """Validate, back up, and advance verified research in one transaction."""
@@ -103,32 +130,9 @@ def replace_project_text(repo, selection, text: str, *, expected_sha256: str | N
                 updated.get('record_type') != 'empty_project' and len(body.strip()) >= 80):
             updated['draft'] = False
         if marker == VERIFIED_VALUE:
-            checks = updated.get('research_verification')
             if supplied_digest != digest:
                 raise ValueError('A verified Phase 1b record must include the exact BASE_SHA256.')
-            if (not isinstance(checks, dict) or set(checks) != set(RESEARCH_KEYS) or
-                    any(checks.get(key) != 'approved' for key in RESEARCH_KEYS) or
-                    updated.get('research_verdict') != 'GO' or updated.get('draft') is not False or
-                    updated.get('record_type') in (None, 'empty_project') or
-                    updated['title'].casefold() == 'empty project'):
-                raise ValueError('Phase 1b must approve all three applicable research stages with a GO verdict before advancing.')
-            model = income_model(old)
-            if model != PRODUCT and updated.get('record_type') != 'income_opportunity':
-                raise ValueError('Verified non-product research must use record_type income_opportunity.')
-            required = research_patterns(old)
-            headings = list(re.finditer(r'^#{1,6}[ \t]+[^\n]+', body, re.M))
-            for pattern in required:
-                heading = next((h for h in headings if re.match(pattern, h.group(), re.I)), None)
-                if heading is None:
-                    raise ValueError('Verified record is missing required sections. Copy the full Phase 1b project text.')
-                # Parent research section may contain its three child headings.
-                level = len(heading.group().split()[0])
-                end = next((h.start() for h in headings if h.start() > heading.start()
-                            and len(h.group().split()[0]) <= level), len(body))
-                if not body[heading.end():end].strip():
-                    raise ValueError('Verified record contains an empty required section.')
-            if not re.search(r'https?://[^\s)]+', body):
-                raise ValueError('Verified research must retain direct source URLs.')
+            validate_verified_research(old, updated, body)
         updated, body = upgrade_record(updated, body)
         if marker == VERIFIED_VALUE:
             phase = PHASE_2

@@ -624,11 +624,13 @@ class WorkspaceWindow(QMainWindow):
         research_actions = QHBoxLayout()
         self.start_research = QPushButton('Start integrated research')
         self.start_research.clicked.connect(self._start_integrated_research)
+        self.manage_account_research = QPushButton('Manage account')
+        self.manage_account_research.clicked.connect(lambda: self._launch_integrated_research(''))
         self.resume_research = QPushButton('Resume research')
         self.resume_research.clicked.connect(lambda: self._research_control('resume'))
         self.stop_research = QPushButton('Stop research')
         self.stop_research.clicked.connect(lambda: self._research_control('stop'))
-        for button in (self.start_research, self.resume_research, self.stop_research):
+        for button in (self.start_research, self.manage_account_research, self.resume_research, self.stop_research):
             research_actions.addWidget(button)
         integrated.addLayout(research_actions)
         self.research_status = QLabel()
@@ -1704,8 +1706,9 @@ class WorkspaceWindow(QMainWindow):
     def _refresh_integrated_research(self):
         selection = self.workspace_state['selection'] if self.workspace_state else ''
         prompt_state = self._prompt_menu_state or ()
+        selected_account = account_selection_id(selection)
         discovery = selection in {'.', 'business_portfolio', 'business_portfolio/niches'} or (
-            prompt_state[:1] == ('niche',))
+            prompt_state[:1] == ('niche',)) or bool(selected_account)
         visible = self._tree_mode == 'projects' and (project_record_leaf(selection) or discovery)
         if not visible:
             self.integrated_research.hide()
@@ -1722,13 +1725,16 @@ class WorkspaceWindow(QMainWindow):
                 if widget.text() != value:
                     with QSignalBlocker(widget):
                         widget.setText(value)
-        self.start_research.setText('Research opportunities' if discovery else 'Start integrated research')
+        self.start_research.setText('Research my idea' if selected_account else
+                                    'Research opportunities' if discovery else 'Start integrated research')
         self.start_research.setVisible(is_research and not live)
+        self.manage_account_research.setVisible(bool(selected_account) and not live)
         self.resume_research.setVisible(is_research and status in {'failed', 'interrupted'})
         self.stop_research.setVisible(live)
         self.research_status.setVisible(bool(job))
         if job:
-            self.research_status.setText(f"{status.title()} · Phase {job['stage']} · {job['detail']}")
+            stage = 'Save local records' if job['stage'] == 'apply' else f"Phase {job['stage']}"
+            self.research_status.setText(f"{status.title()} · {stage} · {job['detail']}")
         report = (job['progress'] or job['report'] or job['draft'] or '') if job else ''
         self.research_report.setVisible(bool(report))
         if self.research_report.toPlainText() != report:
@@ -1744,15 +1750,32 @@ class WorkspaceWindow(QMainWindow):
             self.notice.show()
 
     def _start_integrated_research(self):
+        selection = self.workspace_state['selection']
         instructions, accepted = self._ask_idea(optional=True)
         if not accepted:
             return
+        if self.workspace_state['selection'] != selection:
+            self.notice.setText('The selection changed while entering research instructions. Start again from the intended record.')
+            self.notice.show()
+            return
+        self._launch_integrated_research(instructions)
+
+    def _launch_integrated_research(self, instructions):
         try:
             selection = self.workspace_state['selection']
-            start = (self.host.research.start_project if project_record_leaf(selection)
-                     else self.host.research.start_discovery)
-            start(selection, instructions=instructions, budget=self.research_budget.text().strip(),
-                  days=int(self.project_days.text().strip()))
+            settings = dict(instructions=instructions, budget=self.research_budget.text().strip(),
+                            days=int(self.project_days.text().strip()))
+            ident = account_selection_id(selection)
+            if ident:
+                account = self.host.income_accounts.get(ident)
+                niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), None)
+                if not niche:
+                    raise ValueError('The selected account has no active niche.')
+                self.host.research.start_account(selection, niche, **settings)
+            elif project_record_leaf(selection):
+                self.host.research.start_project(selection, **settings)
+            else:
+                self.host.research.start_discovery(selection, **settings)
             self._refresh_integrated_research()
         except (OSError, ValueError, sqlite3.Error) as error:
             self.notice.setText(str(error)[:400])

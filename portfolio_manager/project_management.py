@@ -146,7 +146,7 @@ def _reserved_project_ids(portfolio: Path, data: dict) -> set[str]:
 
 
 def create_project(repo, selection, title: str = 'Empty project', *, parent_project=None, window_days=21,
-                   account_id=None, accounts=None) -> dict:
+                   account_id=None, accounts=None, discovery=None) -> dict:
     """Create a Phase 1 placeholder directly within the selected niche."""
     repo = Path(repo).resolve(strict=True)
     portfolio = repo / 'business_portfolio'
@@ -157,9 +157,16 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
         by_id = {record['id']: record for record in data['records']}
         if type(window_days) is not int or not 1 <= window_days <= 999999:
             raise ValueError('Use a valid project day limit.')
+        if discovery:
+            if discovery.niche_path != niche_meta['path'] or discovery.title != title:
+                raise ValueError('The verified discovery no longer matches the destination.')
+            prior = next((record for record in data['records'] if record.get('discovery_key') == discovery.key), None)
+            if prior:
+                return dict(id=prior['id'], path='business_portfolio/' + prior['path'],
+                            project_phase=prior['project_phase'], title=prior['title'], reused=True)
         today = datetime.now(timezone.utc).date()
         try:
-            due = today + timedelta(days=window_days)
+            due = today + timedelta(days=discovery.due_days if discovery else window_days)
         except OverflowError as error:
             raise ValueError('The resulting due date is out of range.') from error
         if parent_project is not None:
@@ -176,6 +183,22 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
             account = accounts.get(account_id) if accounts is not None else None
             if not account or account['niche_id'] != niche_meta['id']:
                 raise ValueError('Select an existing account in the same niche.')
+        if discovery:
+            from .project_lifecycle import read_completions
+            from business_portfolio.tools.project_ownership import account_owner
+            receipts = accounts.completed_projects(account_id) if account_id else read_completions(repo)
+            finished = next((entry for entry in receipts if entry.get('discovery_key') == discovery.key), None)
+            if finished:
+                return dict(id=finished['id'], path=None, project_phase='complete', title=finished['title'], reused=True)
+            matching = [record for record in data['records']
+                        if record['niche_id'] == niche_meta['id'] and record['title'].casefold() == title.casefold()
+                        and account_owner(record, by_id) == account_id]
+            if len(matching) > 1:
+                raise ValueError('More than one existing project matches this discovery.')
+            if matching:
+                prior = matching[0]
+                return dict(id=prior['id'], path='business_portfolio/' + prior['path'],
+                            project_phase=prior['project_phase'], title=prior['title'], reused=True)
         used = _reserved_project_ids(portfolio, data)
         prefixes = {row['id'].rsplit('-', 1)[0] for row in data['records'] if row['niche_id'] == niche_meta['id']}
         words = re.findall(r'[A-Za-z0-9]+', niche_meta['title'])
@@ -259,6 +282,22 @@ Completed: empty planning record created. Remaining: all research and execution.
         if income_model(meta) != PRODUCT:
             meta['evidence_basis'] = 'No income-opportunity research has been performed yet.'
             body = adaptive_draft_body(title, niche_meta['title'], meta)
+        if discovery:
+            from .project_update import validate_verified_research
+            meta.update(project_phase='working_phase_2', draft=False, origin='integrated_discovery',
+                        record_type='product_candidate' if income_model(meta) == PRODUCT else 'income_opportunity',
+                        evidence_basis='Two-pass discovery with direct public source evidence.',
+                        research_verdict='GO', research_verification=dict(discovery.checks),
+                        platform_tags=list(discovery.platforms), discovery_key=discovery.key,
+                        planning_cost_cad=discovery.cost_cad, priority=discovery.priority,
+                        next_action='Execute the verified Phase 2 plan within existing authorization.',
+                        phase_history=[dict(**{'from': 'working_phase_1'}, to='working_phase_2',
+                                            actor='codex', workflow_version=3,
+                                            at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                                            research_run_id=discovery.run_id,
+                                            evidence='Independent discovery passed the Phase 1 structural checks.')])
+            body = discovery.body
+            validate_verified_research(meta, meta, body)
         views = _view_snapshot(portfolio)
         folder.mkdir()
         try:

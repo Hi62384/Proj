@@ -39,7 +39,7 @@ class Accounts:
                 created_at TEXT NOT NULL, PRIMARY KEY (account_id, event_id)
             )""")
 
-    def create(self, niche_id, title, purpose='', platforms=()):
+    def create(self, niche_id, title, purpose='', platforms=(), *, reuse_existing=False):
         if not isinstance(niche_id, str) or not niche_id.strip():
             raise ValueError('Select an active niche for this account.')
         if not isinstance(title, str):
@@ -52,6 +52,14 @@ class Accounts:
         tags = normalize_platform_tags(platforms)
         ident = 'account-' + uuid4().hex
         with self.coordinator._database(write=True) as db:
+            if reuse_existing:
+                matches = [row['id'] for row in db.execute(
+                    'SELECT id, title FROM income_accounts WHERE niche_id=?', (niche_id,))
+                    if row['title'].casefold() == title.casefold()]
+                if len(matches) > 1:
+                    raise ValueError('More than one existing account matches this discovery.')
+                if matches:
+                    return matches[0]
             db.execute('INSERT INTO income_accounts VALUES (?, ?, ?, ?, ?, ?, ?)',
                        (ident, niche_id, title, purpose, 'planning', json.dumps(tags), _now()))
         return ident

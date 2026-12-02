@@ -16,6 +16,7 @@ from .project_management import _niche
 from .project_update import replace_project_text, snapshot_sha256
 from .prompt_text import configure_project_day_limit
 from .runner import OfficialExecutor, SENSITIVE_TEXT, _ensure_private_dir
+from .workspace import account_selection_id
 from portfolio_autopilot.codex_relay.codex import Codex
 from portfolio_autopilot.codex_relay.diagnostics import sanitize
 
@@ -72,7 +73,15 @@ class ResearchJobs:
         if row is None:
             return None
         with self.lock:
-            return dict(row, progress=self.progress.get(row['id'], ''))
+            result = dict(row, progress=self.progress.get(row['id'], ''))
+        if row['report'] and json.loads(row['request']).get('discovery'):
+            try:
+                report = json.loads(row['report'])
+                if isinstance(report, dict) and isinstance(report.get('report'), str):
+                    result['report'] = report['report']
+            except ValueError:
+                pass
+        return result
 
     def start_project(self, selection, *, instructions='', budget='100', days=21):
         self._validate_request(instructions, budget, days)
@@ -100,6 +109,18 @@ class ResearchJobs:
         # Construct a bounded public summary on the worker thread.
         request = dict(discovery=True, budget=budget, days=days, instructions=instructions.strip(),
                        niche=scope['path'] if scope else '', model=income_model({'niche_path': scope['path']}) if scope else 'multiple')
+        return self._start(selection, request)
+
+    def start_account(self, selection, niche_selection, *, instructions='', budget='100', days=21):
+        from .accounts import Accounts
+        self._validate_request(instructions, budget, days)
+        ident = account_selection_id(selection)
+        account = Accounts(self.coordinator).get(ident) if ident else None
+        _, niche = _niche(self.repo, niche_selection)
+        if not account or account['niche_id'] != niche['id']:
+            raise ValueError('The selected ongoing account is unavailable in this niche.')
+        request = dict(discovery=True, account_id=ident, budget=budget, days=days, instructions=instructions.strip(),
+                       niche=niche['path'], model=income_model({'niche_path': niche['path']}))
         return self._start(selection, request)
 
     def _validate_request(self, instructions, budget, days):
@@ -188,26 +209,53 @@ class ResearchJobs:
         text = configure_project_day_limit(template, request['days'])
         if request.get('discovery'):
             catalog = load_portfolio(self.repo / 'business_portfolio')
+            public_projects = [{key: record[key] for key in ('id', 'title', 'niche_path', 'work_state')}
+                               for record in catalog['records']
+                               if record.get('privacy') == 'public' and not SENSITIVE_TEXT.search(record['title'])]
             context = dict(
                 selected_niche=request['niche'] or 'Entire portfolio', income_model=request['model'],
                 owner_instructions=request['instructions'], planning_budget_cad=request['budget'],
                 project_day_limit=request['days'], goal='CAD 150/month sustainable income',
                 focused_niches=[node['path'] for node in catalog['niches'] if node['working']],
-                public_projects=[{key: record[key] for key in ('id', 'title', 'niche_path', 'work_state')}
-                                 for record in catalog['records'][:100]
-                                 if record.get('privacy') == 'public' and not SENSITIVE_TEXT.search(record['title'])],
+                available_niches=[node['path'] for node in catalog['niches'] if not request['niche']
+                                 or node['path'] == request['niche']
+                                 or node['path'].startswith(request['niche'] + '/')],
+                public_projects=public_projects[:100],
             )
             if draft is not None:
                 context['phase_1a_draft'] = draft
             directive = (
                 'Apply the evidence and depth criteria above to opportunity discovery. '
-                'For this report-only run, skip instructions that require an existing project record, a hash, or an import marker. '
+                'Skip instructions that require an existing project record, a hash, or an import marker. '
                 'Compare new opportunities against advancing existing work. State resource tradeoffs and uncertainty. '
                 'In the independent pass, challenge the draft and reopen and cite direct sources. '
                 'Put the complete readable report in the summary field. Include verdict, recommended niche, '
                 'account or project type, scope, costs, evidence and next steps. Include zero recommendations when warranted. '
                 'Use kind=result for a substantiated report or kind=owner to report a blocker or no-go.'
             )
+            if request.get('account_id'):
+                from business_portfolio.tools.project_ownership import account_owner
+                records = {row['id']: row for row in catalog['records']}
+                owned = {row['id'] for row in records.values() if account_owner(row, records) == request['account_id']}
+                context['existing_account_public_projects'] = [project for project in public_projects
+                                                               if project['id'] in owned][:100]
+                directive += (' This is a management review for one existing ongoing account. '
+                              'Use its public projects and owner instructions to identify gaps and existing work. '
+                              'Recommend waiting when evidence is insufficient. Propose only kind=project in the exact '
+                              'selected niche. Every new project will be owned by the existing account. '
+                              'Private account facts and communications are unavailable, so do not speculate about them.')
+            if draft is not None:
+                directive += (
+                    ' For kind=result, summary MUST be one JSON object (no Markdown fence), with verdict, report, candidates. '
+                    'Use verdict GO, NO_GO, RESEARCH_BLOCKED, or CONDITIONAL_PROOF_ONLY. Report is readable Markdown. '
+                    'Only GO can have candidates. Each standalone candidate has kind=project, niche (catalog path), project (plan). '
+                    'Each ongoing account has kind=account, niche, title, purpose, platforms (string list), projects (list of starter plans). '
+                    'Every plan has title, body (complete Markdown using the applicable Phase 1b verified record headings and direct citations), '
+                    'deadline_days (positive integer within the total day limit), cost_cad (decimal string), priority (P1/P2/P3), '
+                    'platforms (string list), checks (phase_1, phase_2 and phase_3 all approved after verification). '
+                    'These create local planning records only. Never claim registration, external permissions, or execution. '
+                    'Stay within the selected niche or one of its descendants and the combined cost ceiling.'
+                )
             return text + '\n\n' + directive + '\n\n' + json.dumps(context, ensure_ascii=False)
         context = dict(BASE_SHA256=request['hash'], BUDGET_CEILING_CAD=request['budget'],
                        BUSINESS_NICHE=request['niche'], INCOME_MODEL=request['model'],
@@ -265,6 +313,9 @@ class ResearchJobs:
             request = json.loads(row['request'])
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Research stopped before it started.')
+            if request.get('discovery') and row['stage'] == 'apply':
+                self._apply_discovery(ident, request, row['report'], json.loads(row['evidence_b']), stop)
+                return
             if not request.get('discovery'):
                 current = record_path(self.repo, row['scope']).read_text(encoding='utf-8')
                 current_meta, _ = parse_project(current)
@@ -291,12 +342,14 @@ class ResearchJobs:
             if answer['kind'] != 'result':
                 self._update(ident, status='needs review', detail='Independent review did not approve the project.')
                 return
-            if not set(opened).difference(original_sources) or not any(source in report for source in opened):
+            from .discovery import cited_source_urls
+            if not set(opened).difference(original_sources) or not cited_source_urls(report).intersection(opened):
                 raise ValueError('Independent verification must open a fresh source and cite an inspected URL.')
             if SENSITIVE_TEXT.search(report):
                 raise ValueError('The returned record contains protected material and was not imported.')
             if request.get('discovery'):
-                self._update(ident, status='complete', detail='Independent discovery report saved.')
+                self._update(ident, stage='apply', detail='Validating the discovery plan before saving local records.')
+                self._apply_discovery(ident, request, report, opened, stop)
                 return
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Research stopped before importing.')
@@ -314,3 +367,16 @@ class ResearchJobs:
                 if self.active.get(ident) is stop:
                     self.active.pop(ident, None)
                     self.progress.pop(ident, None)
+
+    def _apply_discovery(self, ident, request, report, opened, stop):
+        from .accounts import Accounts
+        from .discovery import materialize_discovery, validate_discovery
+        accounts = Accounts(self.coordinator)
+        bound_account = accounts.get(request['account_id']) if request.get('account_id') else None
+        if request.get('account_id') and not bound_account:
+            raise ValueError('The original ongoing account is unavailable.')
+        _, plans = validate_discovery(self.repo, report, ident, request, opened, bound_account=bound_account)
+        records = materialize_discovery(self.repo, accounts, plans, request,
+                                        lambda: stop.is_set() or _stopped(self.coordinator))
+        detail = ('Local records: ' + ', '.join(records)) if records else 'Discovery found no approved records to create.'
+        self._update(ident, status='complete', detail=detail)

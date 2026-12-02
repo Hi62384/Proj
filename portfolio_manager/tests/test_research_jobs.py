@@ -4,8 +4,10 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
-from business_portfolio.tools.build_browser import parse_project
+from business_portfolio.tools.build_browser import load_portfolio, parse_project
+from portfolio_manager.accounts import Accounts
 from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.project_management import create_project
 from portfolio_manager.project_update import snapshot_sha256
@@ -110,10 +112,10 @@ class ResearchJobTests(unittest.TestCase):
         def turn(ident, stage, prompt, stop, emit, save_thread):
             self.assertIn('CAD 150/month sustainable income', prompt)
             self.assertIn('Entire portfolio', prompt)
-            self.assertIn('report-only run', prompt)
             url = 'https://example.test/' + stage
             emit('RESEARCH_SOURCE_OPENED', url)
-            return {'kind': 'result', 'summary': 'Opportunity evidence and tradeoffs: ' + url}
+            report = {'verdict': 'NO_GO', 'report': 'Opportunity evidence and tradeoffs: ' + url, 'candidates': []}
+            return {'kind': 'result', 'summary': json.dumps(report)}
 
         jobs = self.jobs(turn)
         jobs.start_discovery('business_portfolio/niches')
@@ -121,3 +123,84 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(row['status'], 'complete')
         self.assertIn('https://example.test/1b', row['report'])
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_discovery_creates_owned_and_standalone_projects_and_retries_partial_apply(self):
+        selection = 'business_portfolio/niches/demo'
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save_thread):
+            stages.append(stage)
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            project = dict(title='Test Utility', body=VERIFIED_BODY + '\n' + url,
+                           deadline_days=7, cost_cad='20.00', priority='P2', platforms=['GitHub'],
+                           checks=verified_fields()['research_verification'])
+            result = dict(verdict='GO', report='Verified proposal ' + url, candidates=[
+                dict(kind='project', niche='demo', project=project),
+                dict(kind='account', niche='demo', title='Utility business', purpose='Support independently verified work.',
+                     platforms=['GitHub'], projects=[dict(project, title='Prepare first release')]),
+            ])
+            return {'kind': 'result', 'summary': json.dumps(result)}
+
+        jobs = self.jobs(turn)
+        actual = create_project
+        def fail_second(*args, **kwargs):
+            if args[2] == 'Prepare first release':
+                raise OSError('Injected failure before saving second record.')
+            return actual(*args, **kwargs)
+        with patch('portfolio_manager.discovery.create_project', side_effect=fail_second):
+            jobs.start_discovery(selection, budget='50', days=14)
+            self.assertEqual(self.terminal(jobs, selection)['status'], 'failed')
+        jobs.resume(selection)
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        self.assertEqual(stages, ['1a', '1b'])
+        account, = Accounts(self.coordinator).list('N-demo')
+        created = [row for row in load_portfolio(self.repo / 'business_portfolio')['records']
+                   if row['origin'] == 'integrated_discovery']
+        self.assertEqual({row['title'] for row in created}, {'Test Utility', 'Prepare first release'})
+        self.assertTrue(all(row['project_phase'] == 'working_phase_2' and not row['execution_authorized'] for row in created))
+        self.assertEqual(next(row['account_id'] for row in created if row['title'] == 'Prepare first release'), account['id'])
+        jobs.start_discovery(selection, budget='50', days=14)
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        catalog = load_portfolio(self.repo / 'business_portfolio')
+        self.assertEqual(sum(row['origin'] == 'integrated_discovery' for row in catalog['records']), 2)
+
+    def test_discovery_budget_rejects_entire_batch(self):
+        selection = 'business_portfolio/niches/demo'
+        def turn(ident, stage, prompt, stop, emit, save_thread):
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            project = dict(title='Test Utility', body=VERIFIED_BODY + '\n' + url,
+                           deadline_days=7, cost_cad='20.00', priority='P2', platforms=[],
+                           checks=verified_fields()['research_verification'])
+            return {'kind': 'result', 'summary': json.dumps(dict(verdict='GO', report='Findings ' + url,
+                    candidates=[dict(kind='project', niche='demo', project=project)]))}
+        jobs = self.jobs(turn)
+        jobs.start_discovery(selection, budget='19.99')
+        result = self.terminal(jobs, selection)
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn('combined estimated cost', result['detail'])
+        self.assertEqual(len(load_portfolio(self.repo / 'business_portfolio')['records']), 2)
+
+    def test_manage_account_creates_only_local_work_owned_by_selected_account(self):
+        accounts = Accounts(self.coordinator)
+        account_id = accounts.create('N-demo', 'Established account', purpose='A private customer reference')
+        selection = account_id.replace('-', ':', 1)
+        def turn(ident, stage, prompt, stop, emit, save_thread):
+            self.assertIn('one existing ongoing account', prompt)
+            self.assertNotIn('A private customer reference', prompt)
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            project = dict(title='Verified next project', body=VERIFIED_BODY + '\n' + url,
+                           deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                           checks=verified_fields()['research_verification'])
+            result = dict(verdict='GO', report='Verified follow-up ' + url,
+                          candidates=[dict(kind='project', niche='demo', project=project)])
+            return {'kind': 'result', 'summary': json.dumps(result)}
+        jobs = self.jobs(turn)
+        jobs.start_account(selection, 'business_portfolio/niches/demo')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        rows = load_portfolio(self.repo / 'business_portfolio')['records']
+        project, = [row for row in rows if row['title'] == 'Verified next project']
+        self.assertEqual(project['account_id'], account_id)
+        self.assertFalse(project['execution_authorized'])
+        self.assertEqual(len(accounts.list()), 1)

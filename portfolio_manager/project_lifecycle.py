@@ -254,6 +254,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                           "platforms_supported", "platforms_verified"):
                 if isinstance(meta.get(field), list):
                     receipt[field] = [tag for tag in meta[field] if isinstance(tag, str)]
+            if isinstance(meta.get("discovery_key"), str):
+                receipt["discovery_key"] = meta["discovery_key"]
             if proof is not None:
                 receipt["outcome_evidence"] = proof
                 receipt["completion_scope"] = "Verified initial execution and review only; future returns are not verified."

@@ -1,4 +1,6 @@
 """Account-local review of provider messages in Portfolio Manager."""
+import sqlite3
+
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit,
@@ -7,10 +9,12 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 class CommunicationsPanel(QWidget):
     analyze_excerpt = Signal(str, str)
+    open_private_project = Signal(str)
 
-    def __init__(self, inbox):
+    def __init__(self, inbox, private_projects):
         super().__init__()
         self.inbox = inbox
+        self.private_projects = private_projects
         self.account = None
         self.last_status = None
         layout = QVBoxLayout(self)
@@ -53,6 +57,9 @@ class CommunicationsPanel(QWidget):
         review.addWidget(self.save_assignment)
         review.addWidget(self.analyze)
         content.addLayout(review)
+        self.project = QPushButton('Open or create private project…')
+        self.project.clicked.connect(self._private_project)
+        content.addWidget(self.project)
 
     def set_account(self, account):
         if account == self.account:
@@ -98,6 +105,7 @@ class CommunicationsPanel(QWidget):
         self.mark_reviewed.setEnabled(bool(message and not message['reviewed']))
         self.save_assignment.setEnabled(bool(message))
         self.analyze.setEnabled(bool(message))
+        self.project.setEnabled(bool(message and message['assignment'] and self.private_projects.available))
         if not message:
             self.body.clear()
             return
@@ -177,3 +185,22 @@ class CommunicationsPanel(QWidget):
                 self._reload()
             except (OSError, ValueError) as error:
                 self.status.setText(str(error))
+
+    def _private_project(self):
+        message, account = self.messages.currentData(), self.account
+        if not message or not account:
+            return
+        try:
+            source = self.private_projects.proposal(account, message['id'])
+            ident = source['project_id']
+            if ident is None:
+                title, accepted = QInputDialog.getText(self, 'Create private account project',
+                    'Review the title for this local project. The assignment stays in private storage.',
+                    text=source['title'])
+                if not accepted or account != self.account:
+                    return
+                ident = self.private_projects.create(account, source['thread_key'],
+                                                     expected=source['version'], title=title)
+            self.open_private_project.emit(ident)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))

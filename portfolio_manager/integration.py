@@ -37,6 +37,7 @@ class ManagerHost:
         from .runner import Supervisor
         from .research import ResearchJobs
         from .resources import ResourceLimits
+        from .private_projects import PrivateProjects
 
         self.repo = Path(repo).resolve()
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
@@ -50,6 +51,7 @@ class ManagerHost:
         self.research = ResearchJobs(self.coordinator, resources=self.resources)
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources)
         self.communications = Communications(self.coordinator)
+        self.private_projects = PrivateProjects(self.coordinator)
         self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()
 
@@ -88,6 +90,10 @@ class ManagerHost:
         return matches[0]
 
     def context_info(self, workspace):
+        from .private_projects import private_project_id
+
+        if private_project_id(workspace['selection']):
+            return {'kind': 'private_project', 'notice': 'Review this work in the local Portfolio Manager window.'}
         account_id = account_selection_id(workspace['selection'])
         if account_id:
             account = self.income_accounts.get(account_id)

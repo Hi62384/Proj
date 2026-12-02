@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 import re
 
 from business_portfolio.tools.project_ownership import account_owner
+from .private_projects import private_project_id
 from .workspace import account_selection_id
 
 
@@ -90,6 +91,16 @@ class Finances:
                 )""")
 
     def scope(self, selection):
+        private_id = private_project_id(selection)
+        if private_id:
+            with self.coordinator._database() as db:
+                row = db.execute("""SELECT p.title,p.account_id,a.niche_id FROM private_account_projects p
+                                    JOIN income_accounts a ON a.id=p.account_id WHERE p.id=?""",
+                                 (private_id,)).fetchone()
+            if not row:
+                raise ValueError('The selected private project is unavailable.')
+            return LedgerScope(row['title'], niche_id=row['niche_id'],
+                               account_id=row['account_id'], project_id=private_id)
         account_id = account_selection_id(selection)
         if account_id:
             account = self.accounts.get(account_id)

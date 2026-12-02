@@ -1,0 +1,140 @@
+"""Finite assignments with a stable local identity and private work notes."""
+from datetime import date
+from hashlib import sha256
+import json
+import re
+from uuid import uuid4
+
+
+STATES = {'planned': 'Planned', 'working': 'Working', 'review': 'Review', 'complete': 'Complete'}
+
+
+def private_project_id(selection):
+    if isinstance(selection, str) and re.fullmatch(r'private-project:[0-9a-f]{32}', selection):
+        return selection.split(':', 1)[1]
+    return None
+
+
+def _title(value):
+    if (not isinstance(value, str) or not value.strip() or len(value.strip()) > 180
+            or any(ord(char) < 32 for char in value)):
+        raise ValueError('Enter a project title of up to 180 characters on one line.')
+    return value.strip()
+
+
+def _due(value):
+    if not value:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+        raise ValueError('Enter a due date in YYYY-MM-DD format.')
+    return date.fromisoformat(value).isoformat()
+
+
+def _version(assignment):
+    payload = [assignment['latest_message'], assignment['title'], assignment['due_date']]
+    return sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
+
+
+class PrivateProjects:
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+        self.available = not coordinator.db_path.is_relative_to(coordinator.repo)
+        if self.available:
+            with coordinator._database(write=True) as db:
+                db.execute("""CREATE TABLE IF NOT EXISTS private_account_projects (
+                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL, thread_key TEXT NOT NULL,
+                    title TEXT NOT NULL, due_date TEXT, state TEXT NOT NULL, notes TEXT NOT NULL,
+                    source_version TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(account_id,thread_key),
+                    FOREIGN KEY(account_id,thread_key) REFERENCES income_assignments(account_id,thread_key)
+                )""")
+
+    def _require_private_storage(self):
+        if not self.available:
+            raise ValueError('Private projects require controller state outside the checkout.')
+
+    @staticmethod
+    def _source(db, account, thread_key):
+        row = db.execute('SELECT * FROM income_assignments WHERE account_id=? AND thread_key=?',
+                         (account, thread_key)).fetchone()
+        if not row:
+            raise ValueError('Save the mailbox assignment before creating a private project.')
+        return row
+
+    def proposal(self, account, message):
+        self._require_private_storage()
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT thread_key FROM income_messages WHERE account_id=? AND id=?',
+                             (account, message)).fetchone()
+            if not row:
+                raise ValueError('The selected message is unavailable.')
+            source = self._source(db, account, row['thread_key'])
+            linked = db.execute('SELECT id FROM private_account_projects WHERE account_id=? AND thread_key=?',
+                                (account, row['thread_key'])).fetchone()
+            return {'thread_key': row['thread_key'], 'title': source['title'], 'due_date': source['due_date'],
+                    'version': _version(source), 'project_id': linked['id'] if linked else None}
+
+    def create(self, account, thread_key, *, expected, title):
+        self._require_private_storage()
+        title = _title(title)
+        with self.coordinator._database(write=True) as db:
+            source = self._source(db, account, thread_key)
+            if _version(source) != expected:
+                raise ValueError('The assignment changed. Review its latest version and retry.')
+            linked = db.execute('SELECT id FROM private_account_projects WHERE account_id=? AND thread_key=?',
+                                (account, thread_key)).fetchone()
+            if linked:
+                return linked['id']
+            ident = uuid4().hex
+            db.execute("""INSERT INTO private_account_projects(id,account_id,thread_key,title,due_date,state,notes,source_version)
+                          VALUES (?,?,?,?,?,'planned','',?)""",
+                       (ident, account, thread_key, title, source['due_date'], expected))
+            return ident
+
+    def list(self):
+        if not self.available:
+            return []
+        with self.coordinator._database() as db:
+            return [dict(row) for row in db.execute("""SELECT id, account_id, title, due_date, state
+                FROM private_account_projects ORDER BY title COLLATE NOCASE,id""")]
+
+    def get(self, ident):
+        self._require_private_storage()
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT * FROM private_account_projects WHERE id=?', (ident,)).fetchone()
+            if not row:
+                raise ValueError('The private project is unavailable.')
+            source = self._source(db, row['account_id'], row['thread_key'])
+            return {**dict(row), 'latest_title': source['title'], 'latest_due': source['due_date'],
+                    'latest_version': _version(source)}
+
+    def work_folder(self, ident):
+        from .runner import _ensure_private_dir
+
+        self.get(ident)
+        if not re.fullmatch('[a-f0-9]{32}', ident):
+            raise ValueError('Invalid private project identity.')
+        root = self.coordinator.db_path.parent
+        return _ensure_private_dir(root / 'private-project-work' / ident, root)
+
+    def save(self, ident, *, revision, title, due, state, notes, accept_assignment=None):
+        self._require_private_storage()
+        title, due = _title(title), _due(due)
+        if state not in STATES or not isinstance(notes, str) or len(notes) > 20_000:
+            raise ValueError('Choose a project status and use up to 20,000 characters for private notes.')
+        if state == 'complete' and not notes.strip():
+            raise ValueError('Save the result and its evidence in private notes before completing the project.')
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT * FROM private_account_projects WHERE id=?', (ident,)).fetchone()
+            if not row or row['revision'] != revision:
+                raise ValueError('The project changed. Reload it before saving.')
+            version = row['source_version']
+            if accept_assignment is not None:
+                source = self._source(db, row['account_id'], row['thread_key'])
+                if _version(source) != accept_assignment:
+                    raise ValueError('The assignment changed again. Review the new version before saving.')
+                version = accept_assignment
+                due = source['due_date']
+            db.execute("""UPDATE private_account_projects SET title=?,due_date=?,state=?,notes=?,
+                          source_version=?,revision=revision+1 WHERE id=?""",
+                       (title, due, state, notes, version, ident))

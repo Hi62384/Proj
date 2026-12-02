@@ -252,6 +252,62 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_mail_assignment_creates_and_opens_one_private_account_project(self):
+        from PySide6.QtWidgets import QInputDialog
+        from portfolio_manager.communications import _message
+        from portfolio_manager.tests.test_communications import FOLLOWUP, ORIGINAL
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            account = host.income_accounts.create('N-demo', 'Fixture account')
+            message = _message(ORIGINAL, 'private-source', '1:1')
+            followup = _message(FOLLOWUP, 'private-source', '1:2')
+            host.communications.fetcher = lambda *args: [message, followup]
+            host.communications.check(account, 'mail.example.test', 'owner@example.test',
+                                      'INBOX', 'synthetic').result(timeout=5)
+            host.communications.save_assignment(account, message[0], 'Private assignment', '2030-02-01')
+            window._entry_future.result(timeout=10)
+            window.sync()
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            inbox = window.communications_panel
+            inbox.toggle.setChecked(True)
+            inbox.messages.setCurrentIndex(next(index for index in range(inbox.messages.count())
+                                                if inbox.messages.itemData(index)['id'] == message[0]))
+            with patch.object(QInputDialog, 'getText', return_value=('Reviewed project', True)):
+                inbox.project.click()
+            private = window.private_project_panel
+            self.assertFalse(private.isHidden())
+            selection = window.workspace_state['selection']
+            self.assertTrue(selection.startswith('private-project:'))
+            self.assertEqual(window.tree.currentItem().parent().data(0, ROLE), account.replace('-', ':', 1))
+            self.assertEqual(private.title.text(), 'Reviewed project')
+            self.assertEqual(private.due.text(), '2030-02-01')
+            self.assertTrue(window.conversation_panel.isHidden())
+            private.state.setCurrentIndex(private.state.findData('working'))
+            private.notes.setPlainText('Private acceptance evidence')
+            private.save.click()
+            window.sync()
+            self.assertIn('Working', window.tree.currentItem().text(0))
+            private.notes.setPlainText('Private acceptance evidence with pending notes')
+            host.communications.save_assignment(account, followup[0], 'Changed terms', '2030-02-03')
+            window._sync_account_tree()
+            self.assertIn('Changed terms', private.source.text())
+            self.assertEqual(private.notes.toPlainText(), 'Private acceptance evidence with pending notes')
+            private.accept_source.click()
+            self.assertEqual(private.due.text(), '2030-02-03')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertTrue(private.isHidden())
+            self.assertEqual(private.notes.toPlainText(), '')
+            inbox.project.click()
+            self.assertEqual(window.workspace_state['selection'], selection)
+            self.assertEqual(private.notes.toPlainText(), 'Private acceptance evidence with pending notes')
+            self.assertEqual(len(host.private_projects.list()), 1)
+            window._test_close()
+
     def test_project_priority_edit_is_used_for_the_next_claim(self):
         from PySide6.QtWidgets import QInputDialog
         with TemporaryDirectory() as temp:

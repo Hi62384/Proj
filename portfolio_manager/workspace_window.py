@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
+from .private_projects import STATES as PRIVATE_PROJECT_STATES, private_project_id
 from .workspace import account_selection_id, context_path
 from business_portfolio.tools.project_ownership import account_owner
 from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
@@ -326,6 +327,7 @@ class WorkspaceWindow(QMainWindow):
         self.finances_panel = None
         self._project_entries = []
         self._account_rows = []
+        self._private_projects = []
         self._next_account_check = 0.0
         self._working_records = None
         self._history_entries = []
@@ -788,10 +790,16 @@ class WorkspaceWindow(QMainWindow):
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel
-        self.communications_panel = CommunicationsPanel(self.host.communications)
+        self.communications_panel = CommunicationsPanel(self.host.communications, self.host.private_projects)
         self.communications_panel.analyze_excerpt.connect(self.conversation_panel.analyze_communication)
+        self.communications_panel.open_private_project.connect(self._open_private_project)
         self.communications_panel.hide()
         details.addWidget(self.communications_panel)
+        from .private_project_panel import PrivateProjectPanel
+        self.private_project_panel = PrivateProjectPanel(self.host.private_projects)
+        self.private_project_panel.saved.connect(self._refresh_private_project)
+        self.private_project_panel.hide()
+        details.addWidget(self.private_project_panel, 1)
         from .account_browser_panel import AccountBrowserPanel
         self.account_browser_panel = AccountBrowserPanel(self.host.account_browsers)
         self.account_browser_panel.analyze_excerpt.connect(self.conversation_panel.analyze_browser_excerpt)
@@ -1005,6 +1013,19 @@ class WorkspaceWindow(QMainWindow):
                     item.setData(0, ROLE, account['id'].replace('-', ':', 1))
                     item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
                     account_items[account['id']] = item
+                for project in self._private_projects:
+                    parent = account_items.get(project['account_id'])
+                    if parent is None:
+                        continue
+                    state = project['state']
+                    text = project['title'] + ' · ' + PRIVATE_PROJECT_STATES[state]
+                    if project['due_date']:
+                        text += ' · Due ' + project['due_date']
+                    item = QTreeWidgetItem(parent, [text])
+                    item.setData(0, ROLE, 'private-project:' + project['id'])
+                    item.setData(0, RECORD_FILTER_ROLE, ('finished' if state == 'complete' else 'finite', []))
+                    item.setIcon(0, self._phase_icons['complete'] if state == 'complete' else self._file_icon)
+                    item.setToolTip(0, 'Private account project')
                 records = {}
                 for item in nodes.values():
                     relation = item.data(0, PROJECT_RELATION_ROLE)
@@ -1160,12 +1181,16 @@ class WorkspaceWindow(QMainWindow):
         from .project_import import import_projects
         try:
             destination = self.workspace_state['selection']
+            if private_project_id(destination):
+                raise ValueError('Use the private project editor for confidential work.')
             if watched in (self.tree, self.tree.viewport()) and self._tree_mode in {'projects', 'niches'}:
                 location = event.position().toPoint()
                 if watched is self.tree:
                     location = self.tree.viewport().mapFrom(self.tree, location)
                 item = self.tree.itemAt(location)
                 hovered = item.data(0, ROLE) if item is not None else None
+                if private_project_id(hovered):
+                    raise ValueError('Use the private project editor for confidential work.')
                 if hovered and project_record_leaf(hovered):
                     if hovered != self.workspace_state['selection']:
                         raise ValueError('Select that exact project before replacing its file.')
@@ -1209,7 +1234,7 @@ class WorkspaceWindow(QMainWindow):
                 return
             item = self.tree.topLevelItem(0)
             if self._tree_mode == 'projects' and (
-                    account_selection_id(selection) or project_record_leaf(selection) or
+                    account_selection_id(selection) or private_project_id(selection) or project_record_leaf(selection) or
                     selection.startswith('business_portfolio/completed_projects/')):
                 pending = [item]
                 while pending:
@@ -1246,7 +1271,7 @@ class WorkspaceWindow(QMainWindow):
     def reveal_selected_project(self):
         """When opening a project workspace, show its actual tree selection."""
         selection = self.workspace_state.get('selection') if self.workspace_state else None
-        if not (account_selection_id(selection) or self._current_project(selection) or
+        if not (account_selection_id(selection) or private_project_id(selection) or self._current_project(selection) or
                 (selection and selection.startswith('business_portfolio/completed_projects/'))):
             return
         if self.worker_manager_action.isChecked():
@@ -1492,7 +1517,10 @@ class WorkspaceWindow(QMainWindow):
         self.conversation_panel.set_selection(selection)
         self.communications_panel.set_account(account_selection_id(selection))
         self.account_browser_panel.set_account(account_selection_id(selection))
-        self.path_label.setText('Ongoing account' if account_selection_id(selection) else str(self.repo / selection))
+        self.private_project_panel.set_project(private_project_id(selection))
+        label = ('Ongoing account' if account_selection_id(selection) else 'Private account project'
+                 if private_project_id(selection) else str(self.repo / selection))
+        self.path_label.setText(label)
         self._focus_tree(selection)
         self._preview(selection)
         self._refresh_integrated_research()
@@ -1644,7 +1672,7 @@ class WorkspaceWindow(QMainWindow):
             with QSignalBlocker(self.working_projects_list):
                 self.working_projects_list.clear()
                 for title, ident, name, progress, measured, subtitle in rows:
-                    display = (ident + ' · ' if not account_selection_id(name) else '') + title
+                    display = (ident + ' · ' if not (account_selection_id(name) or private_project_id(name)) else '') + title
                     item = QListWidgetItem(display, self.working_projects_list)
                     item.setData(ROLE, name)
                     item.setToolTip(name)
@@ -1701,6 +1729,7 @@ class WorkspaceWindow(QMainWindow):
         from business_portfolio.tools.project_workflow import phase_of
         selection = self.workspace_state['selection'] if self.workspace_state else '.'
         selected_account = account_selection_id(selection)
+        selected_private = private_project_id(selection)
         kind = self.work_type_filter.currentData()
         tags = self.work_platform_filter.text()
         match_all = self.work_match_all.isChecked()
@@ -1730,7 +1759,7 @@ class WorkspaceWindow(QMainWindow):
                 owner = account_owner(meta, projects)
             except ValueError:
                 continue
-            if selected_receipt or (selected_account and owner != selected_account):
+            if selected_receipt or selected_private or (selected_account and owner != selected_account):
                 continue
             if niche_scope and not name.startswith(niche_scope + '/'):
                 continue
@@ -1761,7 +1790,30 @@ class WorkspaceWindow(QMainWindow):
             rows.append((meta['title'], ident, name, progress, measured, ' · '.join(filter(None, details))))
         if not selected_project and not selected_receipt:
             niche_paths = {row[4]: row[0] for row in self._niche_entries}
+            for project in self._private_projects:
+                ident, owner = project['id'], project['account_id']
+                account = accounts.get(owner)
+                if account is None or (selected_account and selected_account != owner) or (
+                        selected_private and selected_private != ident):
+                    continue
+                niche_path = niche_paths.get(account['niche_id'], '')
+                if niche_scope and not (niche_path == niche_scope or niche_path.startswith(niche_scope + '/')):
+                    continue
+                state, due = project['state'], project['due_date'] or ''
+                status = {'planned': 'planning', 'complete': 'finished'}.get(state, 'working')
+                if ident != selected_private and status != 'working' and status_filter != status and not (
+                        status == 'finished' and kind == 'finished'):
+                    continue
+                finished = state == 'complete'
+                if include('finished' if finished else 'finite', [], status, due=due):
+                    details = [PRIVATE_PROJECT_STATES[state], account['title']]
+                    if due:
+                        details.append(('Overdue ' if due < today else 'Due ') + due)
+                    rows.append((project['title'], ident, 'private-project:' + ident, 100 if finished else None,
+                                 finished, ' · '.join(details)))
             for ident, account in accounts.items():
+                if selected_private:
+                    continue
                 if selected_account and ident != selected_account:
                     continue
                 niche_path = niche_paths.get(account['niche_id'], '')
@@ -2146,12 +2198,23 @@ class WorkspaceWindow(QMainWindow):
 
     def _sync_account_tree(self):
         rows = self.host.income_accounts.list()
-        if rows != self._account_rows:
+        private = self.host.private_projects.list()
+        self.private_project_panel.refresh_source()
+        if rows != self._account_rows or private != self._private_projects:
             self._account_rows = rows
+            self._private_projects = private
             self._working_list_dirty = True
             if self._entries_ready and self._tree_mode == 'projects' and not self._search_view:
                 self._root_node()
                 self._focus_tree(self.workspace_state['selection'])
+
+    def _open_private_project(self, ident):
+        self._sync_account_tree()
+        self.select('private-project:' + ident)
+
+    def _refresh_private_project(self):
+        self._sync_account_tree()
+        self._preview(self.workspace_state['selection'])
 
     def _show_income_account(self):
         ident = self.account_choice.currentData()
@@ -2378,7 +2441,7 @@ class WorkspaceWindow(QMainWindow):
         self.setWindowTitle('Portfolio Manager | ' + label)
 
     def _refresh_preview_if_changed(self, selection):
-        if account_selection_id(selection):
+        if account_selection_id(selection) or private_project_id(selection):
             return
         try:
             path = context_path(self.repo, selection)
@@ -2405,6 +2468,12 @@ class WorkspaceWindow(QMainWindow):
         self.preview.show()
         self._preview_readme = None
         self._preview_future = None
+        if private_project_id(selection):
+            self.preview.hide()
+            self._preview_signature = None
+            project = self.private_project_panel.record
+            self._set_workspace_label(project['title'] if project else 'Private account project')
+            return
         account_id = account_selection_id(selection)
         if account_id:
             account = self.host.income_accounts.get(account_id)

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from business_portfolio.tools import build_browser
-from portfolio_manager.project_management import create_niche, create_project, delete_niche, delete_project
+from portfolio_manager.project_management import create_niche, create_project, delete_niche, delete_project, set_project_deadline
 from portfolio_manager.tests.test_runner import _record
 
 
@@ -62,6 +62,26 @@ class ProjectManagementTests(unittest.TestCase):
         self.assertNotIn(project['id'], {r['id'] for r in build_browser.load_portfolio(self.portfolio)['records']})
         successor = create_project(self.repo, self.selection)
         self.assertNotEqual(successor['id'], project['id'])
+
+    def test_nested_creation_and_deadline_keep_canonical_work_intact(self):
+        parent = create_project(self.repo, self.selection, 'Parent')
+        child = create_project(self.repo, self.selection, 'Child', parent_project=parent['id'], window_days=7)
+        path = self.repo / child['path']
+        original = path.read_bytes()
+        metadata, body = build_browser.parse_project(original.decode('utf-8'))
+        self.assertEqual(metadata['parent_project'], parent['id'])
+        self.assertEqual(metadata['delivery_window_days']['maximum'], 7)
+        self.assertEqual(metadata['deadline_timezone'], 'UTC')
+        with self.assertRaises(ValueError):
+            create_project(self.repo, self.selection, 'Orphan', parent_project='MISSING-001')
+        with self.assertRaises(ValueError):
+            set_project_deadline(self.repo, path, '2030-03-04', expected_sha256='0' * 64)
+        self.assertEqual(path.read_bytes(), original)
+        set_project_deadline(self.repo, path, '2030-03-04', expected_sha256=hashlib.sha256(original).hexdigest())
+        changed, changed_body = build_browser.parse_project(path.read_text(encoding='utf-8'))
+        self.assertEqual(changed, dict(metadata, due_date='2030-03-04'))
+        self.assertEqual(changed_body, body)
+        self.assertTrue((path.parent / 'work/.gitkeep').is_file())
 
     def test_delete_rejects_a_record_changed_since_confirmation(self):
         project = create_project(self.repo, self.selection)

@@ -76,6 +76,7 @@ def configure_project_day_limit(prompt, days):
 
 NICHE_ID_ROLE = ROLE + 2
 WORKING_ROLE = ROLE + 3
+PROJECT_RELATION_ROLE = ROLE + 4
 MAX_PREVIEW = 128_000
 IMAGE_FORMATS = {'.png': b'png', '.jpg': b'jpeg', '.jpeg': b'jpeg', '.bmp': b'bmp',
                  '.gif': b'gif', '.webp': b'webp', '.ico': b'ico'}
@@ -312,6 +313,7 @@ class WorkspaceWindow(QMainWindow):
         # the Qt event loop and separate from navigation/preview workers.
         self._creation_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='workspace-create')
         self._project_creation = None
+        self._deadline_edit = None
         self._project_deletion = None
         self._project_entries = []
         self._history_entries = []
@@ -502,6 +504,18 @@ class WorkspaceWindow(QMainWindow):
         self.project_working.toggled.connect(self._set_project_working)
         self.project_working.hide()
         details.addWidget(self.project_working)
+        self.project_planning = QWidget()
+        planning = QHBoxLayout(self.project_planning)
+        planning.setContentsMargins(0, 0, 0, 0)
+        self.deadline_label = QLabel()
+        planning.addWidget(self.deadline_label, 1)
+        self.edit_deadline = QPushButton('Edit deadline')
+        self.edit_deadline.clicked.connect(self._edit_project_deadline)
+        planning.addWidget(self.edit_deadline)
+        self.new_child_project = QPushButton('New nested project')
+        self.new_child_project.clicked.connect(lambda: self._new_project(nested=True))
+        planning.addWidget(self.new_child_project)
+        details.addWidget(self.project_planning)
         self.niche_tools = QWidget()
         niche_layout = QHBoxLayout(self.niche_tools)
         niche_layout.setContentsMargins(0, 0, 0, 0)
@@ -593,6 +607,7 @@ class WorkspaceWindow(QMainWindow):
         label = name if full else PurePosixPath(name).name
         icon = self._folder_icon if directory else self._file_icon
         tooltip = ''
+        relation = None
         if not directory and self._tree_mode == 'projects' and project_record_leaf(name):
             try:
                 from business_portfolio.tools.build_browser import parse_project
@@ -603,6 +618,9 @@ class WorkspaceWindow(QMainWindow):
                 stage = project_phase(meta)
                 icon = self._phase_icons[stage]
                 tooltip = display_phase(meta, stage)
+                relation = (meta['id'], meta.get('parent_project'))
+                if meta.get('due_date') and stage != 'complete':
+                    tooltip += '\nDue ' + meta['due_date'] + ' (UTC)'
             except (OSError, ValueError, KeyError, TypeError):
                 label = PurePosixPath(name).stem.replace('-', ' ').title()
         if not directory and self._tree_mode == 'completed' and '/completed_projects/' in name:
@@ -619,6 +637,8 @@ class WorkspaceWindow(QMainWindow):
             item.setToolTip(0, tooltip)
         item.setData(0, ROLE, name)
         item.setData(0, ROLE + 1, directory)
+        if relation is not None:
+            item.setData(0, PROJECT_RELATION_ROLE, relation)
         if directory:
             item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
         return item
@@ -706,6 +726,22 @@ class WorkspaceWindow(QMainWindow):
                             nodes[name].setForeground(0, QBrush(QColor('#87938f')))
                             nodes[name].setChildIndicatorPolicy(
                                 QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicatorWhenChildless)
+            if self._tree_mode == 'projects':
+                records = {}
+                for item in nodes.values():
+                    relation = item.data(0, PROJECT_RELATION_ROLE)
+                    if relation:
+                        ident, parent_id = relation
+                        records[ident] = (item, parent_id)
+                for item, parent_id in records.values():
+                    parent = records.get(parent_id)
+                    if parent:
+                        ancestor = parent[0]
+                        while ancestor is not None and ancestor is not item:
+                            ancestor = ancestor.parent()
+                        if ancestor is None:
+                            item.parent().removeChild(item)
+                            parent[0].addChild(item)
             root.setExpanded(True)
 
     def _change_view(self):
@@ -834,8 +870,22 @@ class WorkspaceWindow(QMainWindow):
                 return
             item = self.tree.topLevelItem(0)
             if self._tree_mode == 'projects' and project_record_leaf(selection):
-                niche = PurePosixPath(tree_parent(selection))
-                ancestry = (*reversed(niche.parents), niche, PurePosixPath(selection))
+                pending = [item]
+                while pending:
+                    candidate = pending.pop()
+                    if candidate.data(0, ROLE) == selection:
+                        if reveal:
+                            ancestor = candidate.parent()
+                            while ancestor is not None:
+                                ancestor.setExpanded(True)
+                                ancestor = ancestor.parent()
+                        if self.tree.currentItem() is not candidate:
+                            self.tree.setCurrentItem(candidate)
+                        if reveal:
+                            self.tree.scrollToItem(candidate)
+                        return
+                    pending.extend(candidate.child(i) for i in range(candidate.childCount()))
+                return
             else:
                 ancestry = (*reversed(PurePosixPath(selection).parents), PurePosixPath(selection))
             for parent in ancestry:
@@ -964,6 +1014,10 @@ class WorkspaceWindow(QMainWindow):
 
     def sync(self):
         try:
+            if self._deadline_edit is not None and self._deadline_edit.done():
+                future, self._deadline_edit = self._deadline_edit, None
+                self.edit_deadline.setEnabled(True)
+                future.result()
             self._sync_working_projects()
             self._finish_project_creation()
             self._finish_project_deletion()
@@ -1295,6 +1349,10 @@ class WorkspaceWindow(QMainWindow):
             ('niche', selection) if niche else ('none', selection))
         self.niche_tools.setVisible(bool(niche))
         active = current is not None and current[3] != 'complete'
+        self.project_planning.setVisible(active)
+        if active:
+            due = current[2].get('due_date')
+            self.deadline_label.setText('Due ' + due + ' (UTC)' if due else 'No deadline set')
         self.research_tools.setVisible(active)
         research = active and current[3] == 'working_phase_1'
         self.research_budget.setVisible(bool(active))
@@ -1428,17 +1486,42 @@ class WorkspaceWindow(QMainWindow):
         else:
             self._preview(self.workspace_state['selection'])
 
-    def _new_project(self):
+    def _edit_project_deadline(self):
+        current = self._current_project()
+        if not current or self._deadline_edit is not None:
+            return
+        path, _, meta, _ = current
+        try:
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            due, accepted = QInputDialog.getText(self, 'Edit deadline', 'Due date in UTC (YYYY-MM-DD):',
+                                                 text=meta.get('due_date', ''))
+            if accepted:
+                from .project_management import set_project_deadline
+                self._deadline_edit = self._creation_pool.submit(set_project_deadline, self.repo, path, due.strip(),
+                                                                  expected_sha256=expected)
+                self.edit_deadline.setEnabled(False)
+        except OSError as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _new_project(self, *, nested=False):
         """Schedule the expensive index rebuild without freezing the GUI."""
         if self._project_creation is not None:
             return  # Ignore repeated clicks while the first creation is running.
         selection = self.workspace_state.get('selection') or ''
-        if not self._selected_niche(selection):
+        current = self._current_project(selection) if nested else None
+        if nested and not current:
+            return
+        niche = tree_parent(selection) if nested else selection
+        if not self._selected_niche(niche):
             return
         self.new_project.setEnabled(False)
         try:
             from .project_management import create_project
-            future = self._creation_pool.submit(create_project, self.repo, selection)
+            options = {'parent_project': current[2]['id']} if current else {}
+            if options or self._load_project_days() != '21':
+                options['window_days'] = int(self._load_project_days())
+            future = self._creation_pool.submit(create_project, self.repo, niche, **options)
             self._project_creation = (selection, future)
             self.notice.setText('Creating project… Other controls remain usable.')
         except (OSError, ValueError, RuntimeError) as error:

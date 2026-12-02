@@ -39,6 +39,25 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_nested_project_is_shown_below_parent_and_can_be_selected(self):
+        from portfolio_manager.project_management import create_project
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-095')
+            self._copy_templates(repo)
+            niche = 'business_portfolio/niches/demo'
+            parent = create_project(repo, niche, 'Parent')
+            child = create_project(repo, niche, 'Child', parent_project=parent['id'])
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(child['path']))
+            item = window.tree.currentItem()
+            self.assertEqual(item.data(0, ROLE), child['path'])
+            self.assertEqual(item.parent().data(0, ROLE), parent['path'])
+            self.assertTrue(item.parent().isExpanded())
+            self.assertIn('(UTC)', window.deadline_label.text())
+            window._test_close()
+
     def test_working_projects_persist_and_open_in_tree(self):
         from PySide6.QtWidgets import QProgressBar
         with TemporaryDirectory() as temp:

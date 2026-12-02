@@ -1,7 +1,7 @@
 """Reversible local project and niche editing for the four-phase workspace."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -142,7 +142,7 @@ def _reserved_project_ids(portfolio: Path, data: dict) -> set[str]:
     return used
 
 
-def create_project(repo, selection, title: str = 'Empty project') -> dict:
+def create_project(repo, selection, title: str = 'Empty project', *, parent_project=None, window_days=21) -> dict:
     """Create a Phase 1 placeholder directly within the selected niche."""
     repo = Path(repo).resolve(strict=True)
     portfolio = repo / 'business_portfolio'
@@ -150,6 +150,18 @@ def create_project(repo, selection, title: str = 'Empty project') -> dict:
     with _single_writer(portfolio):
         niche, niche_meta = _niche(repo, selection)
         data = build_browser.load_portfolio(portfolio)
+        if type(window_days) is not int or not 1 <= window_days <= 999999:
+            raise ValueError('Use a valid project day limit.')
+        today = datetime.now(timezone.utc).date()
+        try:
+            due = today + timedelta(days=window_days)
+        except OverflowError as error:
+            raise ValueError('The resulting due date is out of range.') from error
+        if parent_project is not None:
+            from business_portfolio.tools.project_workflow import phase_of
+            parent = next((record for record in data['records'] if record['id'] == parent_project), None)
+            if not parent or parent['niche_id'] != niche_meta['id'] or phase_of(parent) == 'complete':
+                raise ValueError('Select an active parent project in the same niche.')
         used = _reserved_project_ids(portfolio, data)
         prefixes = {row['id'].rsplit('-', 1)[0] for row in data['records'] if row['niche_id'] == niche_meta['id']}
         words = re.findall(r'[A-Za-z0-9]+', niche_meta['title'])
@@ -170,11 +182,12 @@ def create_project(repo, selection, title: str = 'Empty project') -> dict:
                     record_type='empty_project', origin='owner_created', priority='P2',
                     work_state='planned', commercial_validation='unvalidated',
                     evidence_basis='No product or market research has been performed yet.',
-                    source_ids=[], parent_project=None, related_projects=[],
+                    source_ids=[], parent_project=parent_project, related_projects=[],
+                    created_date=today.isoformat(), due_date=due.isoformat(), deadline_timezone='UTC',
                     next_action='Run Phase 1a research then Phase 1b verification in the same chat; paste the final verified record to advance to Phase 2.',
                     last_reviewed=_today(), execution_authorized=False, privacy='public',
                     research_verification={f'phase_{i}': 'unreviewed' for i in range(1, 4)},
-                    delivery_window_days={'minimum': 2, 'maximum': 21})
+                    delivery_window_days={'minimum': min(2, window_days), 'maximum': window_days})
         body = f'''# {title}
 
 ## Project brief
@@ -243,6 +256,37 @@ Completed: empty planning record created. Remaining: all research and execution.
             raise
         return {'id': ident, 'path': (folder / 'project.md').relative_to(repo).as_posix(),
                 'title': title, 'project_phase': meta['project_phase']}
+
+
+def set_project_deadline(repo, selection, due_date, *, expected_sha256):
+    """Save a calendar deadline while preserving all other fields and project work."""
+    from .project_lifecycle import record_path
+    if not isinstance(due_date, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', due_date):
+        raise ValueError('Enter a date as YYYY-MM-DD.')
+    date.fromisoformat(due_date)
+    repo = Path(repo).resolve(strict=True)
+    portfolio = repo / 'business_portfolio'
+    with _single_writer(portfolio):
+        path = record_path(repo, selection)
+        original = path.read_bytes()
+        if hashlib.sha256(original).hexdigest() != expected_sha256:
+            raise ValueError('The project changed. Reopen the deadline editor and try again.')
+        meta, _ = build_browser.parse_project(original.decode('utf-8'), str(path))
+        if meta.get('project_phase') == 'complete':
+            raise ValueError('Reopen this finished project before editing its deadline.')
+        meta.update(due_date=due_date, deadline_timezone='UTC')
+        lines = original.splitlines(keepends=True)
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == b'---')
+        replacement = ('---\n' + json.dumps(meta, ensure_ascii=False, indent=2) + '\n---\n').encode('utf-8')
+        views = _view_snapshot(portfolio)
+        _backup_record(portfolio, meta['id'], original)
+        _atomic_bytes(path, replacement + b''.join(lines[end + 1:]))
+        try:
+            build_browser.build(portfolio)
+        except Exception:
+            _atomic_bytes(path, original)
+            _restore_views(views)
+            raise
 
 
 def create_niche(repo, selection, title: str) -> dict:

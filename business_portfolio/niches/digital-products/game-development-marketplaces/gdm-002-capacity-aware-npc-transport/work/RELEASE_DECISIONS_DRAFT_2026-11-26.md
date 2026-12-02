@@ -12,8 +12,8 @@ A later local review, `capacity-aware-npc-transport/install-review-onboarding-20
 
 1. **Rights and license:** Verify ownership and any third-party rights for the exact files, decide what a recipient may do with the add-on and examples, and prepare appropriate license and notice text. The package currently grants no approved license. Choosing a distribution platform does not establish rights.
 2. **Support and maintenance:** Decide who receives issues, a real support contact and the scope and duration of any maintenance or updates. Do not promise response times or services that have not been approved.
-3. **Compatibility and claims:** Approve an accurate support scope and concise known-limits statement. Current evidence covers standard Godot 4.4.1, 4.5.1 and 4.7.2 on one Windows machine; synthetic scenarios are not proof for all games or platforms. No performance guarantee, proven commercial advantage or sales claim is established.
-4. **Accessibility and hands-on acceptance:** Decide how to complete the still-open real-input and accessibility checks, or document an explicit scope decision after review. Background screenshots and injected events do not replace them.
+3. **Compatibility and claims:** Approve an accurate support scope and concise known-limits statement. The current private 27-file QA candidate's four examples and editor discovery passed on standard Godot 4.4.1, 4.5.1, 4.5.2, 4.6.3 and 4.7.2 on one Windows x86-64 host; a separate synthetic game passed 42/42 cases on 4.5.2, 4.6.3 and 4.7.2. These results do not test this older 21/22/27-file review as a final release, arbitrary games or other platforms. No performance guarantee, proven commercial advantage or sales claim is established.
+4. **Accessibility and hands-on acceptance:** The owner reported that the requested hands-on demo/editor check works and supplied screenshots on 2026-11-26; record this as owner-reported completion of that bounded check. It does not establish screen-reader, keyboard-only, native-DPI, cross-platform or comprehensive accessibility acceptance. Do not describe the bounded check as still pending.
 5. **Delivery and consent:** Select the actual final file list, check the target platform's then-current terms and fees, inspect the final artifact and obtain separate owner approval before publication or spending. No account creation, outreach, price, publication, purchase or schedule is authorized here.
 
 ## Preserved evidence
@@ -67,9 +67,24 @@ The full expanded 42-case runner passed on standard Godot 4.7.2 on Windows using
 
 The owner selected the direction **commercial game use and modification, with no standalone redistribution**. `LICENSE_TERMS_DRAFT_2026-11-26.md` contains a local non-operative draft and lists unresolved ownership, team access, source-available game, legal and support questions. It is not an approved final license or a grant of rights.
 
-The owner chose to perform the physical-input check personally. `owner-acceptance-2026-11-26/START_HERE.md` and its two launchers prepare that check in a separate local project and isolated user-data directory. The project startup probe passed headlessly; no hands-on pass has been recorded and no visible window was launched by the agent.
+At the time of this 2026-11-26 setup note, the owner had chosen to perform the physical-input check personally. `owner-acceptance-2026-11-26/START_HERE.md` and its two launchers prepared that check in a separate local project and isolated user-data directory. The project startup probe passed headlessly; no owner-reported hands-on pass had yet been recorded. The later owner-reported acceptance update below supersedes that pending status; no visible window was launched by the agent.
+
+### Owner-reported acceptance update — 2026-11-26
+
+After opening the separate project, the owner reported “everything works” and supplied screenshots of the running demo and editor marker. This closes the requested bounded manual interaction check as an owner report. It is not an independent observation and does not establish broad accessibility, native OS DPI, other hardware/platform behavior or a final customer-package test.
 
 
 ## Full broad-game compatibility — 2026-11-26
 
 The expanded synthetic game's complete 42-case runner subsequently passed on standard Godot 4.4.1 and 4.5.1 on Windows, matching the earlier 4.7.2 full run. The tested add-on remained byte-identical to the local review archive after the runs. Avoidance, routes and vehicle movement belong to the test game, not a general add-on policy. The physical owner check, rights/license completion, performance uncertainty and final release approval remain open.
+
+
+## Current local review — 2026-11-30
+
+The owner supplied screenshots of the demo and editor marker and reported “everything works” after receiving the manual interaction checklist. This closes that bounded owner-reported check, not screen-reader, native DPI, cross-platform or comprehensive accessibility assessment. Earlier entries describing the check as pending are historical.
+
+The unchanged local review ZIP was re-audited: all 27 manifest entries match source bytes and the 28 archive entries including the manifest match; ZIP integrity passed. SHA-256 remains `7b58ad30f8e61a9a730539c5980bd56155e0495a0c23e6821461224f60fc47ee`. It is still unlicensed, unpublished and not a final approved delivery. The experimental temporary-game fleet changes are outside this archive.
+
+The shipped-in-review performance note already discloses the observed callback gaps, their unknown cause and the lack of an FPS or capacity guarantee. That disclosure is not a resolution of the underlying performance uncertainty; the owner has not approved it as final release scope. The exact documented evidence is limited to synthetic scenarios on the tested Windows machine and Godot versions.
+
+Still required before any distribution: establish authority to license every included file; settle the final license and team/source-sharing terms; designate an actual support contact and approved scope; review the exact release artifact, destination rules and current fees; obtain explicit publication approval and, separately, spending approval for any cost. No permission or factual rights are inferred from the local draft.

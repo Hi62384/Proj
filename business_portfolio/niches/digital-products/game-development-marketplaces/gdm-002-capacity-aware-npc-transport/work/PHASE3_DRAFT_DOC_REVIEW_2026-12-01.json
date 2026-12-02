@@ -1,0 +1,25 @@
+{
+  "checked_on": "2026-12-01",
+  "scope": "private release-document consistency only; documents are not a customer package",
+  "checks": {
+    "all_seven_files_marked_internal": true,
+    "README_matches_five_version_smoke_and_three_version_integration_matrix": true,
+    "support_template_reports_latest_test_matrix_without_support_promise": true,
+    "compatibility_report_links_present": true,
+    "listing_draft_reports_latest_test_matrix": true,
+    "integration_report_42_of_42_per_engine_and_12_addon_hash_matches": true,
+    "qa_candidate_manifest_still_matches_report": true
+  },
+  "candidate_manifest_sha256": "09808198bbec4738d6398dec87b0c90a65e329468ccbbac8f025987a93969a40",
+  "document_sha256": {
+    "README.md": "f9605b47892a51b3738ee2a1e041faf9a6adaa9c3523641e7bd759bd9d7df47a",
+    "INSTALLATION.md": "0ab0dbeda6cb8348f5ed29845f8f4f451badb54f889d9dfe7cc70d7545fb1cdb",
+    "API.md": "9c3fd32cdf9ff1e9aee176a5165b67a263ec43ec8708670e53d3d31b4bd7c7fe",
+    "COMPATIBILITY.md": "1f40848dd0bc0e559758b42c897cf4b3cb1ecd2b8ff0622f7eda5f864776f5de",
+    "PERFORMANCE.md": "9047332a108bcb55ee23d8b6475c7b7090a68236dc758cff1d2de98d7d23f012",
+    "SUPPORT.md": "71e7b4964ac1d18933a8b544990a8ddef2980fa9995583ff179dff26fefe1e3a",
+    "DRAFT_STATUS.md": "d26ee440aee51243e32ea49d374d1792ccfdda3d092e07729c4b73e2d3e82a57"
+  },
+  "source_report_sha256": "dcb4c5a19ba4f2fa4d274602fb89ec0bee0ce444514e272c349ee8a46c8dcb7a",
+  "external_effects": []
+}

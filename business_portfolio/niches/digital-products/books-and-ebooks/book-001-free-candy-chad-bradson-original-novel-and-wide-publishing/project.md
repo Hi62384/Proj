@@ -9,7 +9,7 @@
   "origin": "current_package",
   "priority": "P1",
   "work_state": "planned",
-  "project_phase": "working_phase_2",
+  "project_phase": "working_phase_3",
   "commercial_validation": "unvalidated",
   "evidence_basis": "owner_supplied_book_assets_verified_locally_and_current_official_platform_rules_without_sales_or_store_approval",
   "source_ids": [
@@ -96,7 +96,17 @@
     "previous_workflow_version": 2,
     "previous_project_phase": "working_phase_4",
     "research_approval_inferred": false
-  }
+  },
+  "phase_history": [
+    {
+      "from": "working_phase_2",
+      "to": "working_phase_3",
+      "actor": "user",
+      "workflow_version": 3,
+      "at": "2026-12-01T04:58:49+00:00",
+      "evidence": "MANUAL OVERRIDE — previous phase NOT VERIFIED. Preserve outstanding tasks, artifacts, URLs and blockers; reconcile prerequisites before new release/marketing actions."
+    }
+  ]
 }
 ---
 

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "project_id": "GDM-002",
+  "checked_on": "2026-12-02",
+  "candidate": "owner-review-candidate-2026-12-01",
+  "candidate_manifest_sha256": "d1058685017f3da165c3e5ba8e4f6e7197fa632e676ec8b588b43795c9a89307",
+  "manifest_entry_count": 26,
+  "file_type_counts": {
+    ".cfg": 1,
+    ".gd": 18,
+    ".md": 7
+  },
+  "load_preload_reference_count": 20,
+  "all_references_within_candidate_manifest": true,
+  "references": [
+    ["addons/transit_coordinator/core/continuity_audit.gd", 5, "res://addons/transit_coordinator/core/transit_graph.gd"],
+    ["addons/transit_coordinator/core/journey_coordinator.gd", 5, "res://addons/transit_coordinator/core/transit_graph.gd"],
+    ["addons/transit_coordinator/core/journey_coordinator.gd", 6, "res://addons/transit_coordinator/core/seat_ledger.gd"],
+    ["addons/transit_coordinator/core/journey_coordinator.gd", 28, "res://addons/transit_coordinator/core/journey_coordinator.gd"],
+    ["addons/transit_coordinator/core/seat_ledger.gd", 17, "res://addons/transit_coordinator/core/seat_ledger.gd"],
+    ["addons/transit_coordinator/core/transit_graph.gd", 104, "res://addons/transit_coordinator/core/transit_graph.gd"],
+    ["addons/transit_coordinator/editor/plugin.gd", 3, "res://addons/transit_coordinator/editor/stop_gizmo.gd"],
+    ["addons/transit_coordinator/editor/stop_gizmo.gd", 3, "res://addons/transit_coordinator/editor/stop_marker.gd"],
+    ["addons/transit_coordinator/transit_coordinator.gd", 6, "res://addons/transit_coordinator/core/journey_coordinator.gd"],
+    ["examples/cooperative_avoidance/multi_game.gd", 2, "res://addons/transit_coordinator/transit_coordinator.gd"],
+    ["examples/cooperative_avoidance/multi_game.gd", 3, "res://addons/transit_coordinator/controller_bridge.gd"],
+    ["examples/cooperative_avoidance/multi_game.gd", 4, "res://examples/cooperative_avoidance/npc.gd"],
+    ["examples/cooperative_avoidance/run.gd", 6, "res://examples/cooperative_avoidance/multi_game.gd"],
+    ["examples/mapped_physical_dispatch.gd", 3, "res://addons/transit_coordinator/transit_coordinator.gd"],
+    ["examples/mapped_physical_dispatch.gd", 4, "res://addons/transit_coordinator/controller_bridge.gd"],
+    ["examples/mapped_physical_dispatch.gd", 5, "res://examples/cooperative_avoidance/npc.gd"],
+    ["examples/physical_transfer.gd", 3, "res://addons/transit_coordinator/transit_coordinator.gd"],
+    ["examples/physical_transfer.gd", 4, "res://addons/transit_coordinator/controller_bridge.gd"],
+    ["examples/physical_transfer.gd", 5, "res://examples/passenger_controller.gd"],
+    ["examples/quickstart.gd", 5, "res://addons/transit_coordinator/transit_coordinator.gd"]
+  ],
+  "interpretation": "The exact manifest bundles GDScript, documentation and plugin configuration only. Every syntactically matched preload/load resource path resolves to a manifest-listed candidate file; no separate third-party package or binary dependency is present in the manifest.",
+  "limits": [
+    "This is a static inventory and preload/load-reference check, not a comprehensive dependency or code-origin audit.",
+    "It does not prove source originality, who authored each file, absence of copied code or protected inputs, employer/client assignment status, applicable AI-service terms, or authority to license the files.",
+    "The owner reports that Codex created the project and candidate files; all legal rights statuses remain unverified."
+  ],
+  "external_effects": []
+}

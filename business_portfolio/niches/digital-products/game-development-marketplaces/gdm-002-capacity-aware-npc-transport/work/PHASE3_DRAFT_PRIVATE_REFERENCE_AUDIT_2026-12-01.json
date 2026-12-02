@@ -1,0 +1,59 @@
+{
+  "project_id": "GDM-002",
+  "checked_on": "2026-12-01",
+  "scope": [
+    "README.md",
+    "INSTALLATION.md",
+    "API.md",
+    "COMPATIBILITY.md",
+    "PERFORMANCE.md"
+  ],
+  "results": [
+    {
+      "file": "README.md",
+      "private_evidence_refs": [],
+      "candidate_folder_identifier_present": false,
+      "candidate_manifest_hash_present": false,
+      "internal_draft_warning_retained": true,
+      "local_links": [],
+      "trailing_whitespace_lines": []
+    },
+    {
+      "file": "INSTALLATION.md",
+      "private_evidence_refs": [],
+      "candidate_folder_identifier_present": false,
+      "candidate_manifest_hash_present": false,
+      "internal_draft_warning_retained": true,
+      "local_links": [],
+      "trailing_whitespace_lines": []
+    },
+    {
+      "file": "API.md",
+      "private_evidence_refs": [],
+      "candidate_folder_identifier_present": false,
+      "candidate_manifest_hash_present": false,
+      "internal_draft_warning_retained": true,
+      "local_links": [],
+      "trailing_whitespace_lines": []
+    },
+    {
+      "file": "COMPATIBILITY.md",
+      "private_evidence_refs": [],
+      "candidate_folder_identifier_present": false,
+      "candidate_manifest_hash_present": false,
+      "internal_draft_warning_retained": true,
+      "local_links": [],
+      "trailing_whitespace_lines": []
+    },
+    {
+      "file": "PERFORMANCE.md",
+      "private_evidence_refs": [],
+      "candidate_folder_identifier_present": false,
+      "candidate_manifest_hash_present": false,
+      "internal_draft_warning_retained": true,
+      "local_links": [],
+      "trailing_whitespace_lines": []
+    }
+  ],
+  "disposition": "Removed internal report paths and exact candidate identifiers from product-document drafts; internal-only warnings retained; drafts remain unapproved and are not a customer package."
+}

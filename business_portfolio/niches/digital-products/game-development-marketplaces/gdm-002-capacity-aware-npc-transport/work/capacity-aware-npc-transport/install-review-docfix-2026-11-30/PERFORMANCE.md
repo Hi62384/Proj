@@ -1,0 +1,9 @@
+# Performance and scope — local review
+
+This file describes local observations, not a performance guarantee, supported NPC count, benchmark comparison or license. This review is unlicensed and not approved for distribution.
+
+The coordinator does not move vehicles or create a crowd-avoidance policy. The included physical and cooperative-yield examples use small, fixed, game-owned controllers and routes. Profile the actual game's navigation, movement, collisions, rendering and target devices before choosing a workload. Graph input-validation limits in `API.md` are not performance targets.
+
+The Windows development fixtures exercised up to 20 passengers in constrained headless scenarios. One 4.4.1 run recorded a 240.286 ms interval between physics callbacks; a separate three-run-per-version host-sampling follow-up recorded one 133.2 ms interval in a 4.4.1 run. The other runs in those checks did not exceed 100 ms. Subsequent 4.4.1 adapter and timestamped-host diagnostics also did not reproduce a gap over 100 ms. The cause remains unknown: host activity was not controlled or correlated closely enough to identify it. These intervals are not rendered FPS, and no fix, add-on defect or absence of a defect is established. The tests cover constrained headless scenes on one Windows machine, not rendering or arbitrary projects, hardware or operating systems. The broader local work tree retains the dated measurements and limitations; its development evidence file is not included in this package.
+
+For integration, start with the included examples, verify physical arrival before acknowledging transit actions, and increase your own workload gradually. Check stalled requests, seat retention, callback timing and visual frame pacing under representative conditions. Preserve logs and a minimal reproduction for any issue. The support terms for this unapproved review have not been established.

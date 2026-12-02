@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "project_id": "GDM-002",
+  "date": "2026-12-01",
+  "scope": "keyword scan of exact 27-file review candidate; not a legal, authorship, originality or license detector",
+  "candidate_manifest_sha256": "09808198bbec4738d6398dec87b0c90a65e329468ccbbac8f025987a93969a40",
+  "files_scanned": 27,
+  "files_with_notice_hits": 2,
+  "scan_patterns": "copyright|SPDX-License-Identifier|\\b(?:MIT|Apache|BSD|GPL|MPL|CC-BY|CC0)\\s+(?:License|[0-9])|license\\s*[:=]|author\\s*[:=]|authored\\s+by|AI[- ]assisted|AI[- ]generated|third[- ]party|adapted\\s+from|derived\\s+from|source\\s*:",
+  "interpretation": "No search result changes rights_status. Absence of a notice does not prove original authorship or ownership. The local provenance draft says the examples were adapted from purpose-built temporary integration fixtures. addons/transit_coordinator/plugin.cfg labels its author as GDM-002, which is a project identifier rather than a named legal rights holder.",
+  "files": [
+    {
+      "path": "addons/transit_coordinator/controller_bridge.gd",
+      "candidate_sha256": "ef26a7ebcfaa77c8396e41bc869c32d29849f23b60ed9b4800476bfede2d6f8d",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/core/continuity_audit.gd",
+      "candidate_sha256": "6a1390a124d45201c6c6eef61d7313ff2232547af6056268165d502d44c12ce2",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/core/journey_coordinator.gd",
+      "candidate_sha256": "67d598478cba88425f74e77ef96943e67081b982c4b387650b8fa805efbb0e7d",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/core/seat_ledger.gd",
+      "candidate_sha256": "25bf5fd0ad062ae28932789cfb7a577b070d2766a0e7a7e6d552d39ad9ca1d8f",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/core/transit_graph.gd",
+      "candidate_sha256": "d98157ebd088feb95b6eab441779a1ac1d14691cb98146460bd3ffddf1429bcb",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/debug_overlay.gd",
+      "candidate_sha256": "f16cebffd875dd375c396b1fd58e9855e6b26cf3a8ebebb6165f3ef1315b0ce7",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/editor/plugin.gd",
+      "candidate_sha256": "be72020d6e84c5f62062950ba8756e69cd5e937d3bc787ca8374cdb7a6aac25e",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/editor/stop_gizmo.gd",
+      "candidate_sha256": "f232b08642083f8eb5a68a79a56b96f95089c4778c77e14e38ff1e11dda5524e",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/editor/stop_marker.gd",
+      "candidate_sha256": "aee476e286d5aad7a34bdbb9b470be005896e75067cf292c7dfedce270ec52dd",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/navigation_adapter.gd",
+      "candidate_sha256": "2b804b3de9ef3d0459d7e2175ea326a83cd7327282b8b3220a8e3544c9bab349",
+      "notice_hits": []
+    },
+    {
+      "path": "addons/transit_coordinator/plugin.cfg",
+      "candidate_sha256": "dff032d7a4c92676692cc962e3632eedfcea86a5891d73a885d11f4037580026",
+      "notice_hits": [
+        {
+          "line": 5,
+          "text": "author=\"GDM-002\""
+        }
+      ]
+    },
+    {
+      "path": "addons/transit_coordinator/transit_coordinator.gd",
+      "candidate_sha256": "078dc4c10fb3f570b24410af52378ef9c2309b90a452d18a70b5bd9f01d09359",
+      "notice_hits": []
+    },
+    {
+      "path": "API.md",
+      "candidate_sha256": "40671024db96eebeb7f7d6b76c6485fe4aacc9376c683abdc787a142632cceeb",
+      "notice_hits": []
+    },
+    {
+      "path": "COMPATIBILITY.md",
+      "candidate_sha256": "c55e597e7373e72457755276975bfffb796f9afb87e9fcc548c8443b22d2abc6",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/cooperative_avoidance/multi_game.gd",
+      "candidate_sha256": "67e0c703a41e93c7c677dedf9b310c48be4f8b23957c0a5a96f02104890bc2d8",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/cooperative_avoidance/npc.gd",
+      "candidate_sha256": "c668c9e3624d6bf69f3d59cfee7e7c354df3d45e5a1bb438c6e44aaee109856a",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/cooperative_avoidance/run.gd",
+      "candidate_sha256": "6131938bffd813963fe083a76cfaf4f846d9826a91aa3de4479c754513f9f75a",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/mapped_physical_dispatch.gd",
+      "candidate_sha256": "e8e2b0bdc71394af7cb17fa9c3dc443e9aa5271dad663217ff561a7f829c5598",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/passenger_controller.gd",
+      "candidate_sha256": "b1602b4ae5b096864329ee3f75865942b7fc5df1fb17bb6590358022a6b93e70",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/physical_transfer.gd",
+      "candidate_sha256": "012d3003a9674b9fc5e2f7c4eef578639bd9be1c59e3b4def5a2efc97c300587",
+      "notice_hits": []
+    },
+    {
+      "path": "examples/quickstart.gd",
+      "candidate_sha256": "3b0f8be23f6fd0c9712d4fac43d8e868074bd2148fb96fdd58cd2077c49b80a9",
+      "notice_hits": []
+    },
+    {
+      "path": "INSTALLATION.md",
+      "candidate_sha256": "77328d1a6b43709398fd0bb507e577cc6f05de8edcc455d930aeec2bac7d8886",
+      "notice_hits": []
+    },
+    {
+      "path": "LOCAL_REVIEW_ONLY.txt",
+      "candidate_sha256": "4e61547237a6ba5986b91f7d232f702e08d89b412a05189e2e1c5e5fc4c803dd",
+      "notice_hits": []
+    },
+    {
+      "path": "PERFORMANCE.md",
+      "candidate_sha256": "8ae4e77b66ead9063e68e2f516e5cc4fa8f41cc4e81c8cd06d01eefc3f52e7ce",
+      "notice_hits": []
+    },
+    {
+      "path": "PROVENANCE_DRAFT.md",
+      "candidate_sha256": "a24d865c95fa1169bf86cba4b1c7761a427b5092c71a080438ddbf1be7bcc63d",
+      "notice_hits": [
+        {
+          "line": 9,
+          "text": "| `examples/` | Local logical quickstart and scripted physical-transfer, cooperative-yield and mapped-dispatch examples adapted from temporary integration fixtures and their game-owned controllers. |"
+        },
+        {
+          "line": 13,
+          "text": "| Earlier GDM-002 research and third-party experiments | Kept in the separate proof/research directory; they are not copied by the current add-on installation script. Do not include third-party files without a separate rights and license review. |"
+        },
+        {
+          "line": 15,
+          "text": "Before distribution, verify the actual final file list and provenance, select an owner-approved license, include all required notices, review any third-party dependencies and redistribution terms, and obtain the owner's separate approval to publish. No purchase or publication is authorized by this i"
+        }
+      ]
+    },
+    {
+      "path": "README.md",
+      "candidate_sha256": "daf647e9270c984ac9abeb2a6edad5f98e2a96755967663a29b922caa89e9ae7",
+      "notice_hits": []
+    },
+    {
+      "path": "SUPPORT_DRAFT.md",
+      "candidate_sha256": "407afd7ffeaf97ed2c55c9d6172caa6f7990223bdd7c6cff178fccecace80770",
+      "notice_hits": []
+    }
+  ],
+  "rights_status": "All 27 entries remain unverified."
+}

@@ -1,0 +1,177 @@
+{
+  "checked_on": "2026-12-01",
+  "candidate": "work/owner-review-candidate-2026-12-01/",
+  "manifest_sha256": "59bd7063e89db54355d60fb71a19dc8a7a531615016530750b763c41f86a43b9",
+  "manifest_entry_count": 26,
+  "product_file_count": 24,
+  "internal_terms_draft_count": 2,
+  "all_manifest_entries_match": true,
+  "manifest_checks": [
+    {
+      "path": "API.md",
+      "match": true
+    },
+    {
+      "path": "COMPATIBILITY.md",
+      "match": true
+    },
+    {
+      "path": "INSTALLATION.md",
+      "match": true
+    },
+    {
+      "path": "LICENSE_DRAFT.md",
+      "match": true
+    },
+    {
+      "path": "PERFORMANCE.md",
+      "match": true
+    },
+    {
+      "path": "README.md",
+      "match": true
+    },
+    {
+      "path": "SUPPORT_DRAFT.md",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/controller_bridge.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/continuity_audit.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/journey_coordinator.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/seat_ledger.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/transit_graph.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/debug_overlay.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/editor/plugin.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/editor/stop_gizmo.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/editor/stop_marker.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/navigation_adapter.gd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/plugin.cfg",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/transit_coordinator.gd",
+      "match": true
+    },
+    {
+      "path": "examples/cooperative_avoidance/multi_game.gd",
+      "match": true
+    },
+    {
+      "path": "examples/cooperative_avoidance/npc.gd",
+      "match": true
+    },
+    {
+      "path": "examples/cooperative_avoidance/run.gd",
+      "match": true
+    },
+    {
+      "path": "examples/mapped_physical_dispatch.gd",
+      "match": true
+    },
+    {
+      "path": "examples/passenger_controller.gd",
+      "match": true
+    },
+    {
+      "path": "examples/physical_transfer.gd",
+      "match": true
+    },
+    {
+      "path": "examples/quickstart.gd",
+      "match": true
+    }
+  ],
+  "addon_files_match_integration_fixture": {
+    "addons/transit_coordinator/controller_bridge.gd": true,
+    "addons/transit_coordinator/core/continuity_audit.gd": true,
+    "addons/transit_coordinator/core/journey_coordinator.gd": true,
+    "addons/transit_coordinator/core/seat_ledger.gd": true,
+    "addons/transit_coordinator/core/transit_graph.gd": true,
+    "addons/transit_coordinator/debug_overlay.gd": true,
+    "addons/transit_coordinator/editor/plugin.gd": true,
+    "addons/transit_coordinator/editor/stop_gizmo.gd": true,
+    "addons/transit_coordinator/editor/stop_marker.gd": true,
+    "addons/transit_coordinator/navigation_adapter.gd": true,
+    "addons/transit_coordinator/plugin.cfg": true,
+    "addons/transit_coordinator/transit_coordinator.gd": true
+  },
+  "addon_files_match_qa_source": {
+    "addons/transit_coordinator/controller_bridge.gd": true,
+    "addons/transit_coordinator/core/continuity_audit.gd": true,
+    "addons/transit_coordinator/core/journey_coordinator.gd": true,
+    "addons/transit_coordinator/core/seat_ledger.gd": true,
+    "addons/transit_coordinator/core/transit_graph.gd": true,
+    "addons/transit_coordinator/debug_overlay.gd": true,
+    "addons/transit_coordinator/editor/plugin.gd": true,
+    "addons/transit_coordinator/editor/stop_gizmo.gd": true,
+    "addons/transit_coordinator/editor/stop_marker.gd": true,
+    "addons/transit_coordinator/navigation_adapter.gd": true,
+    "addons/transit_coordinator/plugin.cfg": true,
+    "addons/transit_coordinator/transit_coordinator.gd": true
+  },
+  "example_files_match_qa_source": {
+    "examples/cooperative_avoidance/multi_game.gd": true,
+    "examples/cooperative_avoidance/npc.gd": true,
+    "examples/cooperative_avoidance/run.gd": true,
+    "examples/mapped_physical_dispatch.gd": true,
+    "examples/passenger_controller.gd": true,
+    "examples/physical_transfer.gd": true,
+    "examples/quickstart.gd": true
+  },
+  "product_docs_match_latest_drafts": {
+    "README.md": true,
+    "INSTALLATION.md": true,
+    "API.md": true,
+    "COMPATIBILITY.md": true,
+    "PERFORMANCE.md": true
+  },
+  "terms_drafts": {
+    "LICENSE_DRAFT.md": {
+      "sha256": "c6604eab8eeada9103e0bdb2f806733cb2a4de8cecfdd8a3b0b7858b730156cc",
+      "marked_internal": true
+    },
+    "SUPPORT_DRAFT.md": {
+      "sha256": "be4011c98eaa1d4fd999d667c673a39cc298c65595d2fa61cab6aecced2ce584",
+      "marked_internal": true
+    }
+  },
+  "all_composition_checks_pass": true,
+  "compatibility_report": "PHASE3_OWNER_REVIEW_CANDIDATE_UPDATED_COMPATIBILITY_2026-12-01.json",
+  "compatibility_report_sha256": "bae09ea37b55ea9d5f892d3acd390573b028430257c6c9654d0ea85a9f021690",
+  "release_ready": false,
+  "external_effects": [],
+  "manifest_is_exact_file_inventory": true,
+  "unlisted_files": [],
+  "missing_files": []
+}

@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "project_id": "GDM-002",
+  "checked_at_local": "2026-12-01 America/Vancouver",
+  "test_type": "temporary Godot game integration",
+  "temporary_game_path": "business_portfolio/niches/digital-products/game-development-marketplaces/gdm-002-capacity-aware-npc-transport/work/temporary-broad-install-review-game-2026-11-26",
+  "exact_candidate_manifest_sha256": "09808198bbec4738d6398dec87b0c90a65e329468ccbbac8f025987a93969a40",
+  "runner": {
+    "path": "business_portfolio/niches/digital-products/game-development-marketplaces/gdm-002-capacity-aware-npc-transport/work/temporary-broad-install-review-game-2026-11-26/run_checks.py",
+    "sha256": "bcba126cb995541ce6b15efbbd53a1ca2b02f3aeb8616e0925e20c534487c300",
+    "project_godot_sha256": "60268285f0dfce1933e48fe5515b80301a80f234be4b888b4dff605188e74c38",
+    "scenario_count": 42,
+    "scenarios": [
+      {
+        "path": "test_game.gd",
+        "sha256": "bc3704a86ac898c8600082ff7ff5c29c33fcaf0e9cb820cc9823891ea9cd177b"
+      },
+      {
+        "path": "test_disruption.gd",
+        "sha256": "ed0f08535869e99e737a840ea7f9ef47949deffc8a0dbaff2c5bf47be413475b"
+      },
+      {
+        "path": "test_disruption_world_restore.gd",
+        "sha256": "edb1665e593bd4907e833539634baf3a0a09e7eb176ef5bc8dc1fa26ac62f37e"
+      },
+      {
+        "path": "test_multi_game.gd",
+        "sha256": "c9a5f7fd2e035bcfb7033ff5d4c8d01eac1d83ef3521e86f1942e5ba075eb31a"
+      },
+      {
+        "path": "test_passenger_blocking.gd",
+        "sha256": "be583b22a8dab1647f880f9c8d7becb3ffa602b7301722fba7bdd6394fb6f62e"
+      },
+      {
+        "path": "test_dispatch_requeue.gd",
+        "sha256": "63b0fe53a65fd1525b1daa7a21db3f528645f2212ff7d0c620dea6c234d53ca7"
+      },
+      {
+        "path": "test_auto_avoidance.gd",
+        "sha256": "5831383c88dc04aad705a65a941e887a77dfc1aafbaf70ffaf26f354003bbada"
+      },
+      {
+        "path": "test_late_demand.gd",
+        "sha256": "e802f4b40b3ecaf63989b36a499310cb22513b10c0a6fb196a416e8a7b668c06"
+      },
+      {
+        "path": "test_demand_return.gd",
+        "sha256": "42a07d6a79fc6a51c887ee90911ecd8a7d98b6b0abe1a62eeec9babbfec5cccc"
+      },
+      {
+        "path": "test_alternate_yield.gd",
+        "sha256": "549e830e0cb74876d844827a1dff078e9be47a9fd3746d2c4efe91827b232aec"
+      },
+      {
+        "path": "test_no_safe_yield.gd",
+        "sha256": "244d27155384ffd57e1f998eed770fa8a3a1746e46cd7095c45afd1f04f88bf4"
+      },
+      {
+        "path": "test_no_floor_yield.gd",
+        "sha256": "e7262b36e53cc7559b404d2361c091762e3d39124b7434019a0a45988fa4e5e6"
+      },
+      {
+        "path": "test_two_routes.gd",
+        "sha256": "d8458ce004f51d9eb5612fe50dede8d380e07b4e774fc2354039896c25df04cc"
+      },
+      {
+        "path": "test_extended_avoidance.gd",
+        "sha256": "25c8440aae6150e9b63b33b7c6e3cda8e9af36d8b6d25a11c73cf096c1c64ce5"
+      },
+      {
+        "path": "test_yield_floor_gap.gd",
+        "sha256": "0badd91b29a6692785794c6e730b6f3d084515f0b1797a789743fc006c7644d0"
+      },
+      {
+        "path": "test_yield_new_obstacle.gd",
+        "sha256": "6485e0af280b2ea95a7b70ebb75f5893bd43fb40d9986fa56ca68189801309e5"
+      },
+      {
+        "path": "test_seeded_dispatch.gd",
+        "sha256": "c7d0d75a812032a47a759a7545ff0f04ebaac291be8075d8fa6a8bd7aa692e3f"
+      },
+      {
+        "path": "test_parallel_vehicles.gd",
+        "sha256": "398f7d4bc5d93760f02a7873cd412e03fe1dff444f59f6bcb3d59167c34978ca"
+      },
+      {
+        "path": "test_parallel_disruption.gd",
+        "sha256": "0a44a5b76c0f5d5d1f568ecebac4067bdeedab07cd6bd3fb0c4bb4e951a33a52"
+      },
+      {
+        "path": "test_three_passenger_avoidance.gd",
+        "sha256": "2576d881dc9e53ce7509569de8def49d295b0bf81f809264420e9d8c0fd3dd5b"
+      },
+      {
+        "path": "test_moving_crowd.gd",
+        "sha256": "a118b718903e9438f28e3251684ba54940f67f9c103bea0fbb846829203bffdd"
+      },
+      {
+        "path": "test_mapped_physical_dispatch.gd",
+        "sha256": "ea6ccf5203ccac1b93d14c93f4b4cb4feededc0f8e6fa5dfc9f5c6577cb67f56"
+      },
+      {
+        "path": "test_moving_crowd_cancel.gd",
+        "sha256": "6a3ef96b3f088c2258d26c308f7bb3c4f09becae6bbca5893ea807092fa9b0c1"
+      },
+      {
+        "path": "test_three_moving_crowd.gd",
+        "sha256": "5d7564d4fcab9fa337c9d9b65749cf35147d80da89f2cc904ebf921c5b67f297"
+      },
+      {
+        "path": "test_mapped_dispatch_recovery.gd",
+        "sha256": "75a145fa8bacaeadde78de4ce6d19ac8daf0aeddb2b43ed736fc5f91ad39c26f"
+      },
+      {
+        "path": "test_four_moving_crowd.gd",
+        "sha256": "997e77b7c0e8a39d6e8163da1159f588fff95af26c22dce85f6fae3638510ed2"
+      },
+      {
+        "path": "test_crossing_vehicle_dispatch.gd",
+        "sha256": "7fc6b246b85c52a6ad84ed5df3cdbfd1078112b5fc269d1c634b847f352e1350"
+      },
+      {
+        "path": "test_multi_junction_dispatch.gd",
+        "sha256": "11f9943aeff6fd86c2b0d2098d4766cbc6a939564042c363fafa75b8706c8dec"
+      },
+      {
+        "path": "test_junction_interruption_recovery.gd",
+        "sha256": "c909a3fb820bea35f33abfdbced6ba1c724b1cc8dc242ddf2173da4050b80c72"
+      },
+      {
+        "path": "test_coordinator_junction_dispatch.gd",
+        "sha256": "563cedb1aabbd525ee8ebbe84a92f6158e1a5bfbbd6687a336aae866c3d764c2"
+      },
+      {
+        "path": "test_generated_junction_layouts.gd",
+        "sha256": "c8ee382c2ddc53c39035b3f79e5d603d467ca15d0d6abe8bb8c08471741a3ad7"
+      },
+      {
+        "path": "test_junction_crossing_restore.gd",
+        "sha256": "e518f8be78b9d60afbafdb3282b7b7e7ae8ab01c249409ef338395ea5aa5d78d"
+      },
+      {
+        "path": "test_capacity_two_crossing_restore.gd",
+        "sha256": "a130cc575ef42a057ba4658f81c98018039840e0e7194c6b685455ff35f25613"
+      },
+      {
+        "path": "test_navigation_unreachable.gd",
+        "sha256": "d8c9b2b515e427dec0e08e4731f03f305195d1c6eae2f45bfee4c72933c9af0d"
+      },
+      {
+        "path": "test_seeded_physical_dispatch.gd",
+        "sha256": "5dc608ca7ef1a6dc645e1ff0aa0257ca9c821f030d3653efd833a3476964274f"
+      },
+      {
+        "path": "test_generated_fleet_dispatch.gd",
+        "sha256": "892fef4b768f635a05680e8c2d4c0f76309b0b581e78d4bd6735e1f96c436e68"
+      },
+      {
+        "path": "test_fleet_dispatch_restore.gd",
+        "sha256": "1adf7b196c641cad967425df916fa0eb402cb82ddef6759fb35f75d51c99de82"
+      },
+      {
+        "path": "test_recovery_dispatch_restore.gd",
+        "sha256": "fc6925faf02a7de3627a1e01dc3062f297b4ef6f069c1d96916167e0b0382a1e"
+      },
+      {
+        "path": "test_parallel_recovery_restore.gd",
+        "sha256": "2e34a909e2a460697cc34e9907d54e614b4c0acb76cc7ab17a2abd561532ec24"
+      },
+      {
+        "path": "test_footprint_clearance.gd",
+        "sha256": "e35c4e9daf69ea3186faf0dd0860d1192bbefa82be4649f0549905cf89c7650e"
+      },
+      {
+        "path": "test_endpoint_clearance.gd",
+        "sha256": "3416f81a0a9536a4c79ac26f663ac2518737ad41bb32712eeb5a684814b5551f"
+      },
+      {
+        "path": "test_seeded_opposing_avoidance.gd",
+        "sha256": "69374f65d17fbfe0ddaac5367a371daaafd2e4f3567a86fdf10f391348b7152f"
+      }
+    ]
+  },
+  "addon_source_match": {
+    "count": 12,
+    "all_match": true,
+    "files": [
+      {
+        "path": "addons/transit_coordinator/controller_bridge.gd",
+        "temporary_game_sha256": "ef26a7ebcfaa77c8396e41bc869c32d29849f23b60ed9b4800476bfede2d6f8d",
+        "candidate_sha256": "ef26a7ebcfaa77c8396e41bc869c32d29849f23b60ed9b4800476bfede2d6f8d",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/core/continuity_audit.gd",
+        "temporary_game_sha256": "6a1390a124d45201c6c6eef61d7313ff2232547af6056268165d502d44c12ce2",
+        "candidate_sha256": "6a1390a124d45201c6c6eef61d7313ff2232547af6056268165d502d44c12ce2",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/core/journey_coordinator.gd",
+        "temporary_game_sha256": "67d598478cba88425f74e77ef96943e67081b982c4b387650b8fa805efbb0e7d",
+        "candidate_sha256": "67d598478cba88425f74e77ef96943e67081b982c4b387650b8fa805efbb0e7d",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/core/seat_ledger.gd",
+        "temporary_game_sha256": "25bf5fd0ad062ae28932789cfb7a577b070d2766a0e7a7e6d552d39ad9ca1d8f",
+        "candidate_sha256": "25bf5fd0ad062ae28932789cfb7a577b070d2766a0e7a7e6d552d39ad9ca1d8f",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/core/transit_graph.gd",
+        "temporary_game_sha256": "d98157ebd088feb95b6eab441779a1ac1d14691cb98146460bd3ffddf1429bcb",
+        "candidate_sha256": "d98157ebd088feb95b6eab441779a1ac1d14691cb98146460bd3ffddf1429bcb",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/debug_overlay.gd",
+        "temporary_game_sha256": "f16cebffd875dd375c396b1fd58e9855e6b26cf3a8ebebb6165f3ef1315b0ce7",
+        "candidate_sha256": "f16cebffd875dd375c396b1fd58e9855e6b26cf3a8ebebb6165f3ef1315b0ce7",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/editor/plugin.gd",
+        "temporary_game_sha256": "be72020d6e84c5f62062950ba8756e69cd5e937d3bc787ca8374cdb7a6aac25e",
+        "candidate_sha256": "be72020d6e84c5f62062950ba8756e69cd5e937d3bc787ca8374cdb7a6aac25e",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/editor/stop_gizmo.gd",
+        "temporary_game_sha256": "f232b08642083f8eb5a68a79a56b96f95089c4778c77e14e38ff1e11dda5524e",
+        "candidate_sha256": "f232b08642083f8eb5a68a79a56b96f95089c4778c77e14e38ff1e11dda5524e",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/editor/stop_marker.gd",
+        "temporary_game_sha256": "aee476e286d5aad7a34bdbb9b470be005896e75067cf292c7dfedce270ec52dd",
+        "candidate_sha256": "aee476e286d5aad7a34bdbb9b470be005896e75067cf292c7dfedce270ec52dd",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/navigation_adapter.gd",
+        "temporary_game_sha256": "2b804b3de9ef3d0459d7e2175ea326a83cd7327282b8b3220a8e3544c9bab349",
+        "candidate_sha256": "2b804b3de9ef3d0459d7e2175ea326a83cd7327282b8b3220a8e3544c9bab349",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/plugin.cfg",
+        "temporary_game_sha256": "dff032d7a4c92676692cc962e3632eedfcea86a5891d73a885d11f4037580026",
+        "candidate_sha256": "dff032d7a4c92676692cc962e3632eedfcea86a5891d73a885d11f4037580026",
+        "match": true
+      },
+      {
+        "path": "addons/transit_coordinator/transit_coordinator.gd",
+        "temporary_game_sha256": "078dc4c10fb3f570b24410af52378ef9c2309b90a452d18a70b5bd9f01d09359",
+        "candidate_sha256": "078dc4c10fb3f570b24410af52378ef9c2309b90a452d18a70b5bd9f01d09359",
+        "match": true
+      }
+    ]
+  },
+  "engine_runs": [
+    {
+      "godot_version": "4.5.2",
+      "executable_path": "business_portfolio/.local/gdm-002-godot-compat/4.5.2/extracted/Godot_v4.5.2-stable_win64_console.exe",
+      "executable_sha256": "446e08f71624052572f96de9031850ba96382ce6752adde38bb955b0a49bed01",
+      "scenario_count": 42,
+      "passed": 42,
+      "failed": 0,
+      "runner_exit_code": 0,
+      "evidence_status": "passed-confirmed",
+      "environment_warning_per_scenario": "Failed to read the root certificate store"
+    },
+    {
+      "godot_version": "4.6.3",
+      "executable_path": "business_portfolio/.local/gdm-002-godot-compat/4.6.3/extracted/Godot_v4.6.3-stable_win64_console.exe",
+      "executable_sha256": "63b3b2208819714c9677fbfdd8217c5b7dee8ecf5f383502e826bc9e2227ff5a",
+      "scenario_count": 42,
+      "passed": 42,
+      "failed": 0,
+      "runner_exit_code": 0,
+      "evidence_status": "passed-confirmed",
+      "environment_warning_per_scenario": "Failed to read the root certificate store"
+    },
+    {
+      "godot_version": "4.7.2",
+      "executable_path": "business_portfolio/.local/gdm-002-godot-compat/4.7.2/Godot_v4.7.2-stable_win64_console.exe",
+      "executable_sha256": "c8f0a6bc45a19b33541501e57f6f7cd972ab18453743266339d495cbbe846643",
+      "scenario_count": 42,
+      "passed": 42,
+      "failed": 0,
+      "runner_exit_code": 0,
+      "evidence_status": "passed-this-run",
+      "environment_warning_per_scenario": "Failed to read the root certificate store"
+    }
+  ],
+  "limits": [
+    "One Windows x86-64 host and one synthetic temporary game.",
+    "Does not establish broad compatibility with arbitrary commercial games, performance guarantees, Linux/macOS support, rights clearance, or a final customer package.",
+    "Root certificate-store warning occurred once per headless Godot invocation; runner suppresses only that known warning and fails on script errors or other ERROR lines."
+  ],
+  "external_effects": []
+}

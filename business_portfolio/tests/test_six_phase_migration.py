@@ -41,7 +41,7 @@ class SixPhaseMigrationTests(unittest.TestCase):
         self.assertNotIn('/projects/', rows[0]['to'])
         self.assertFalse(self.legacy.exists())
         self.assertTrue((target.parent / 'work/.gitkeep').is_file())
-        meta, body = build_browser.parse_project(target.read_text())
+        meta, body = build_browser.parse_project(target.read_text(encoding='utf-8'))
         self.assertEqual(meta['project_phase'], 'working_phase_4')
         self.assertEqual(meta['workflow_version'], 2)
         self.assertEqual(meta['workflow_migration']['previous_record_path'], old_path)
@@ -57,13 +57,14 @@ class SixPhaseMigrationTests(unittest.TestCase):
         old = self.folder_record()
         artifact = old.parent / 'work/product.bin'
         artifact.write_bytes(b'\x00\xffSome actual artifact\n')
-        meta, body = build_browser.parse_project(old.read_text())
+        meta, body = build_browser.parse_project(old.read_text(encoding='utf-8'))
         old_folder = old.parent.relative_to(self.repo).as_posix()
         old.write_text('---\n' + json.dumps(meta) + '\n---\n' + body + '\n' + old_folder + '/work/product.bin\n')
         rows = migrate(self.repo, rebuild=False)
         target = self.repo / rows[0]['to']
         self.assertEqual((target.parent / 'work/product.bin').read_bytes(), b'\x00\xffSome actual artifact\n')
-        self.assertIn(target.parent.relative_to(self.repo).as_posix() + '/work/product.bin', target.read_text())
+        self.assertIn(target.parent.relative_to(self.repo).as_posix() + '/work/product.bin',
+                      target.read_text(encoding='utf-8'))
         self.assertFalse(old.parent.parent.exists())
 
     def test_old_platform_research_maps_to_release_research(self):

@@ -1,0 +1,179 @@
+{
+  "checked_on": "2026-12-02",
+  "candidate": "work/owner-review-candidate-2026-12-01/",
+  "manifest_sha256": "d1058685017f3da165c3e5ba8e4f6e7197fa632e676ec8b588b43795c9a89307",
+  "manifest_entry_count": 26,
+  "product_file_count": 24,
+  "internal_terms_draft_count": 2,
+  "all_manifest_entries_match": true,
+  "files": [
+    {
+      "path": "API.md",
+      "bytes": 10224,
+      "sha256": "9c3fd32cdf9ff1e9aee176a5165b67a263ec43ec8708670e53d3d31b4bd7c7fe",
+      "match": true
+    },
+    {
+      "path": "COMPATIBILITY.md",
+      "bytes": 3323,
+      "sha256": "551f3957a34d99290bb801ff0fbd1fe8372e088496ad8cb2193e91e23f3d47d7",
+      "match": true
+    },
+    {
+      "path": "INSTALLATION.md",
+      "bytes": 2415,
+      "sha256": "0ab0dbeda6cb8348f5ed29845f8f4f451badb54f889d9dfe7cc70d7545fb1cdb",
+      "match": true
+    },
+    {
+      "path": "LICENSE_DRAFT.md",
+      "bytes": 1982,
+      "sha256": "c6604eab8eeada9103e0bdb2f806733cb2a4de8cecfdd8a3b0b7858b730156cc",
+      "match": true
+    },
+    {
+      "path": "PERFORMANCE.md",
+      "bytes": 2749,
+      "sha256": "c4b257a08952f5e049c602c616e59fff257b7a52d9fa362aa31ac70de9a6a696",
+      "match": true
+    },
+    {
+      "path": "README.md",
+      "bytes": 4260,
+      "sha256": "686dfad44621d0c34e0e7621ac2b59284ef316d53b7b42f8879786562a964c46",
+      "match": true
+    },
+    {
+      "path": "SUPPORT_DRAFT.md",
+      "bytes": 1830,
+      "sha256": "be4011c98eaa1d4fd999d667c673a39cc298c65595d2fa61cab6aecced2ce584",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/controller_bridge.gd",
+      "bytes": 5800,
+      "sha256": "ef26a7ebcfaa77c8396e41bc869c32d29849f23b60ed9b4800476bfede2d6f8d",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/continuity_audit.gd",
+      "bytes": 2279,
+      "sha256": "6a1390a124d45201c6c6eef61d7313ff2232547af6056268165d502d44c12ce2",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/journey_coordinator.gd",
+      "bytes": 23790,
+      "sha256": "67d598478cba88425f74e77ef96943e67081b982c4b387650b8fa805efbb0e7d",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/seat_ledger.gd",
+      "bytes": 4352,
+      "sha256": "25bf5fd0ad062ae28932789cfb7a577b070d2766a0e7a7e6d552d39ad9ca1d8f",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/core/transit_graph.gd",
+      "bytes": 6356,
+      "sha256": "d98157ebd088feb95b6eab441779a1ac1d14691cb98146460bd3ffddf1429bcb",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/debug_overlay.gd",
+      "bytes": 1931,
+      "sha256": "f16cebffd875dd375c396b1fd58e9855e6b26cf3a8ebebb6165f3ef1315b0ce7",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/editor/plugin.gd",
+      "bytes": 350,
+      "sha256": "be72020d6e84c5f62062950ba8756e69cd5e937d3bc787ca8374cdb7a6aac25e",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/editor/stop_gizmo.gd",
+      "bytes": 905,
+      "sha256": "f232b08642083f8eb5a68a79a56b96f95089c4778c77e14e38ff1e11dda5524e",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/editor/stop_marker.gd",
+      "bytes": 129,
+      "sha256": "aee476e286d5aad7a34bdbb9b470be005896e75067cf292c7dfedce270ec52dd",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/navigation_adapter.gd",
+      "bytes": 7397,
+      "sha256": "2b804b3de9ef3d0459d7e2175ea326a83cd7327282b8b3220a8e3544c9bab349",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/plugin.cfg",
+      "bytes": 192,
+      "sha256": "dff032d7a4c92676692cc962e3632eedfcea86a5891d73a885d11f4037580026",
+      "match": true
+    },
+    {
+      "path": "addons/transit_coordinator/transit_coordinator.gd",
+      "bytes": 4658,
+      "sha256": "078dc4c10fb3f570b24410af52378ef9c2309b90a452d18a70b5bd9f01d09359",
+      "match": true
+    },
+    {
+      "path": "examples/cooperative_avoidance/multi_game.gd",
+      "bytes": 6600,
+      "sha256": "67e0c703a41e93c7c677dedf9b310c48be4f8b23957c0a5a96f02104890bc2d8",
+      "match": true
+    },
+    {
+      "path": "examples/cooperative_avoidance/npc.gd",
+      "bytes": 4039,
+      "sha256": "c668c9e3624d6bf69f3d59cfee7e7c354df3d45e5a1bb438c6e44aaee109856a",
+      "match": true
+    },
+    {
+      "path": "examples/cooperative_avoidance/run.gd",
+      "bytes": 1056,
+      "sha256": "6131938bffd813963fe083a76cfaf4f846d9826a91aa3de4479c754513f9f75a",
+      "match": true
+    },
+    {
+      "path": "examples/mapped_physical_dispatch.gd",
+      "bytes": 6778,
+      "sha256": "e8e2b0bdc71394af7cb17fa9c3dc443e9aa5271dad663217ff561a7f829c5598",
+      "match": true
+    },
+    {
+      "path": "examples/passenger_controller.gd",
+      "bytes": 975,
+      "sha256": "b1602b4ae5b096864329ee3f75865942b7fc5df1fb17bb6590358022a6b93e70",
+      "match": true
+    },
+    {
+      "path": "examples/physical_transfer.gd",
+      "bytes": 4457,
+      "sha256": "012d3003a9674b9fc5e2f7c4eef578639bd9be1c59e3b4def5a2efc97c300587",
+      "match": true
+    },
+    {
+      "path": "examples/quickstart.gd",
+      "bytes": 1912,
+      "sha256": "3b0f8be23f6fd0c9712d4fac43d8e868074bd2148fb96fdd58cd2077c49b80a9",
+      "match": true
+    }
+  ],
+  "manifest_is_exact_product_inventory": true,
+  "unlisted_files": [],
+  "missing_files": [],
+  "compatibility_report": "PHASE3_OWNER_REVIEW_CANDIDATE_COMPATIBILITY_2026-12-02.json",
+  "compatibility_report_sha256": "f6f461f4c87ea2c089917a7e7e71bad5669a974d1dad00a1818327e86bd34191",
+  "all_composition_checks_pass": true,
+  "release_ready": false,
+  "external_effects": [],
+  "limits": [
+    "Manifest verifies bytes and identity only.",
+    "Rights, buyer evidence, operative terms, platform compatibility, release approval remain open."
+  ]
+}

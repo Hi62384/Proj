@@ -1,9 +1,15 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import unittest
+from unittest.mock import patch
 
+from business_portfolio.tools.build_browser import parse_project
 from portfolio_manager.accounts import Accounts
+from portfolio_manager.account_completion import finish_locked
 from portfolio_manager.coordinator import Coordinator
+from portfolio_manager.project_lifecycle import _single_writer, read_completions, set_phase
+from portfolio_manager.project_management import create_project
 from portfolio_manager.tests.test_runner import _record
 
 
@@ -23,3 +29,52 @@ class AccountTests(unittest.TestCase):
             self.assertFalse(reopened.record_event(ident, 'research-1', 'research', {'result': 'pending'}))
             with self.assertRaises(ValueError):
                 reopened.record_event(ident, 'research-1', 'research', {'result': 'changed'})
+
+    def test_nested_work_is_absorbed_and_retry_preserves_single_event(self):
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            _record(repo, 'DEMO-100')
+            portfolio = repo / 'business_portfolio'
+            template = portfolio / 'tools/browser_template.html'
+            template.parent.mkdir()
+            template.write_bytes(
+                (Path(__file__).resolve().parents[2] / 'business_portfolio/tools/browser_template.html').read_bytes())
+            coordinator = Coordinator(repo)
+            accounts = Accounts(coordinator)
+            first = accounts.create('N-demo', 'Printing Tool Business')
+            second = accounts.create('N-demo', 'Unrelated Business')
+            niche = 'business_portfolio/niches/demo'
+            parent = create_project(repo, niche, 'Parent', accounts=accounts, account_id=first)
+            with self.assertRaisesRegex(ValueError, 'inherit'):
+                create_project(repo, niche, 'Wrong owner', accounts=accounts, account_id=second,
+                               parent_project=parent['id'])
+            child = create_project(repo, niche, 'Child', accounts=accounts, parent_project=parent['id'])
+            for project in (parent, child):
+                path = repo / project['path']
+                meta, body = parse_project(path.read_text(encoding='utf-8'))
+                meta.update(project_phase='working_phase_4', draft=False)
+                path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+            artifact = (repo / child['path']).parent / 'work/artifact.txt'
+            artifact.write_text('Completed deliverable', encoding='utf-8')
+            evidence = dict(actor='codex', description='Verified test project', evidence='Fixture evidence',
+                            sale_urls=['https://example.test/access'], marketing_urls=['https://example.test/promo'],
+                            accounts=accounts)
+            with self.assertRaisesRegex(ValueError, 'Finish nested'):
+                set_phase(repo, parent['path'], 'complete', **evidence)
+            with patch('portfolio_manager.account_completion._move_to_recovery', side_effect=OSError('Injected move failure')):
+                with self.assertRaisesRegex(OSError, 'Injected'):
+                    set_phase(repo, child['path'], 'complete', **evidence)
+            self.assertTrue(artifact.exists())
+            with _single_writer(portfolio):
+                result = finish_locked(repo, child['id'], accounts)
+                self.assertEqual(finish_locked(repo, child['id'], accounts), result)
+            self.assertFalse(artifact.exists())
+            self.assertEqual((Path(result['recovery']) / 'work/artifact.txt').read_text(), 'Completed deliverable')
+            self.assertEqual(read_completions(repo), [])
+            set_phase(repo, parent['path'], 'complete', **evidence)
+            self.assertEqual({row['id'] for row in accounts.completed_projects(first)}, {parent['id'], child['id']})
+            self.assertEqual(accounts.completed_projects(second), [])
+            with coordinator._database() as db:
+                history = db.execute('SELECT account_id, event_id FROM income_account_history ORDER BY event_id').fetchall()
+            self.assertEqual([tuple(row) for row in history],
+                             [(first, 'completed:' + ident) for ident in sorted((parent['id'], child['id']))])

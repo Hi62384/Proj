@@ -533,6 +533,18 @@ class WorkspaceWindow(QMainWindow):
         self.account_choice = QComboBox()
         self.account_choice.setAccessibleName('Ongoing accounts in this niche')
         accounts_layout.addRow('Ongoing accounts', self.account_choice)
+        self.account_history = QPlainTextEdit()
+        self.account_history.setAccessibleName('Selected account history')
+        self.account_history.setReadOnly(True)
+        self.account_history.setMaximumHeight(145)
+        accounts_layout.addRow(self.account_history)
+        self.account_choice.currentIndexChanged.connect(self._show_income_account)
+        self.new_account_project = QPushButton('New project for this account')
+        self.new_account_project.clicked.connect(lambda: self._new_project(for_account=True))
+        self.account_choice.currentIndexChanged.connect(
+            lambda: self.new_account_project.setEnabled(self.account_choice.currentData() is not None))
+        self.new_account_project.setEnabled(False)
+        accounts_layout.addRow(self.new_account_project)
         self.new_account = QPushButton('New ongoing account')
         self.new_account.clicked.connect(self._new_income_account)
         accounts_layout.addRow(self.new_account)
@@ -1526,6 +1538,24 @@ class WorkspaceWindow(QMainWindow):
         for row in rows:
             self.account_choice.addItem(f"{row['title']} · {row['status']}", row['id'])
 
+    def _show_income_account(self):
+        ident = self.account_choice.currentData()
+        account = self.host.income_accounts.get(ident) if ident else None
+        self.account_history.setVisible(account is not None)
+        if account is None:
+            return
+        lines = [account['title'], 'Status: ' + account['status']]
+        if account['purpose']:
+            lines.append(account['purpose'])
+        if account['platforms']:
+            lines.append('Platforms: ' + ', '.join(account['platforms']))
+        completed = self.host.income_accounts.completed_projects(ident)
+        for project in completed:
+            lines.extend(('', project['title'] + ' · ' + project['completed_at'], project['description']))
+            for field in ('sale_links', 'marketing_links', 'other_links'):
+                lines.extend(project.get(field, ()))
+        self.account_history.setPlainText('\n'.join(lines))
+
     def _new_income_account(self):
         from .project_management import _niche
         selection = self.workspace_state['selection']
@@ -1541,7 +1571,7 @@ class WorkspaceWindow(QMainWindow):
             self.notice.setText('Could not create account: ' + str(error)[:400])
             self.notice.show()
 
-    def _new_project(self, *, nested=False):
+    def _new_project(self, *, nested=False, for_account=False):
         """Schedule the expensive index rebuild without freezing the GUI."""
         if self._project_creation is not None:
             return  # Ignore repeated clicks while the first creation is running.
@@ -1552,10 +1582,17 @@ class WorkspaceWindow(QMainWindow):
         niche = tree_parent(selection) if nested else selection
         if not self._selected_niche(niche):
             return
+        account_id = self.account_choice.currentData() if for_account else None
+        if for_account and account_id is None:
+            return
         self.new_project.setEnabled(False)
         try:
             from .project_management import create_project
             options = {'parent_project': current[2]['id']} if current else {}
+            if account_id is not None:
+                options['account_id'] = account_id
+            if nested or for_account:
+                options['accounts'] = self.host.income_accounts
             if options or self._load_project_days() != '21':
                 options['window_days'] = int(self._load_project_days())
             future = self._creation_pool.submit(create_project, self.repo, niche, **options)

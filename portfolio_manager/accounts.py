@@ -57,6 +57,18 @@ class Accounts:
                 'SELECT * FROM income_accounts WHERE niche_id=? ORDER BY title COLLATE NOCASE, id',
                 (niche_id,))]
 
+    def get(self, ident):
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT * FROM income_accounts WHERE id=?', (ident,)).fetchone()
+            return dict(row, platforms=json.loads(row['platforms'])) if row else None
+
+    def completed_projects(self, ident):
+        with self.coordinator._database() as db:
+            return [json.loads(row['payload']) for row in db.execute(
+                """SELECT payload FROM income_account_history
+                   WHERE account_id=? AND kind='project_completed'
+                   ORDER BY created_at DESC, event_id""", (ident,))]
+
     def record_event(self, account_id, event_id, kind, data):
         """Replaying an identical event is safe; conflicting content is rejected."""
         payload = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)

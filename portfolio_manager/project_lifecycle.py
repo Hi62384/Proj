@@ -146,7 +146,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
               description: str | None = None, sale_urls=(),
               marketing_urls=(), other_urls=(), actor: str = "user",
               evidence: str | None = None, title: str | None = None,
-              outcome_evidence: str | None = None) -> dict:
+              outcome_evidence: str | None = None, accounts=None) -> dict:
     """Apply one handoff; execution transitions belong to the Codex work prompt.
 
     ``actor`` identifies the caller for the audit trail, not an authorization
@@ -160,8 +160,15 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
     repo = Path(repo).resolve(strict=True)
     path = record_path(repo, selection)
     with _single_writer(repo / "business_portfolio"):
-        raw = path.read_text(encoding="utf-8")
+        original_bytes = path.read_bytes()
+        raw = original_bytes.decode("utf-8").replace("\r\n", "\n")
         meta, body = parse_project(raw, str(path))
+        ident = meta.get("id")
+        if not isinstance(ident, str) or not re.fullmatch(r"[A-Z][A-Z0-9_-]*-[0-9]{3,}", ident):
+            raise ValueError("Invalid project ID.")
+        pending = repo / "business_portfolio/.local/account_completions" / ident / "completion.json"
+        if pending.is_file():
+            raise ValueError("Resume the pending handoff with recover-account-completion.")
         meta, body = upgrade_record(meta, body)
         old = project_phase(meta)
         model = income_model(meta)
@@ -261,8 +268,24 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                             "evidence": evidence.strip() if isinstance(evidence, str) else
                             "Phase reopened for review."})
         updated = "---\n" + json.dumps(meta, ensure_ascii=False, indent=2) + "\n---\n\n" + body.rstrip() + "\n"
-        if path.read_text(encoding="utf-8") != raw:
+        if path.read_bytes() != original_bytes:
             raise ValueError("Project was edited by another chat; reload before changing phase.")
+        if receipt is not None:
+            from business_portfolio.tools import build_browser
+            from business_portfolio.tools.project_ownership import account_owner
+            catalog = build_browser.load_portfolio(repo / "business_portfolio")
+            records = {item["id"]: item for item in catalog["records"]}
+            owner = account_owner(meta, records)
+            children = [item["id"] for item in records.values()
+                        if item.get("parent_project") == meta["id"] and project_phase(item) != COMPLETE]
+            if children:
+                raise ValueError("Finish nested projects before completing this project: " + ", ".join(children))
+            if owner:
+                from .account_completion import complete_locked, installed_accounts
+                accounts = accounts if accounts is not None else installed_accounts(repo)
+                expected = hashlib.sha256(original_bytes).hexdigest()
+                return complete_locked(repo, path, meta, owner, receipt, updated, accounts,
+                                       expected_sha256=expected)
         if receipt is not None:
             # Create snapshot first, never overwrite an existing completed receipt.
             completion.parent.mkdir(parents=True, exist_ok=True)
@@ -287,7 +310,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("set-phase", "list-completed"))
+    parser.add_argument("command", choices=("set-phase", "list-completed", "recover-account-completion"))
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--project", help="project.md path (or its project folder) relative to the checkout")
     parser.add_argument("--phase", choices=PHASES)
@@ -300,20 +323,31 @@ def main(argv=None):
     parser.add_argument("--marketing-url", action="append", default=[], help="Public promotion URL")
     parser.add_argument("--other-url", action="append", default=[], help="Other relevant public URL")
     parser.add_argument("--outcome-evidence", help="Sanitized non-product execution/review report, relative to project work/")
+    parser.add_argument("--project-id", help="Stable project ID of an interrupted account completion")
+    parser.add_argument("--account-state", type=Path, help="Alternate Portfolio Manager state directory")
     args = parser.parse_args(argv)
     try:
         if args.command == "list-completed":
             result = read_completions(args.repo)
+        elif args.command == "recover-account-completion":
+            from .account_completion import finish_locked, installed_accounts
+            repo = args.repo.resolve(strict=True)
+            with _single_writer(repo / "business_portfolio"):
+                result = finish_locked(repo, args.project_id, installed_accounts(repo, args.account_state))
         elif not args.project or not args.phase:
             parser.error("set-phase requires --project and --phase")
         elif args.workflow_version != VERSION:
             parser.error("Copy the current execution prompt: set-phase requires --workflow-version 3.")
         else:
+            accounts = None
+            if args.account_state is not None and args.phase == COMPLETE:
+                from .account_completion import installed_accounts
+                accounts = installed_accounts(args.repo, args.account_state)
             result = set_phase(args.repo, args.project, args.phase,
                                description=args.description, sale_urls=args.sale_url,
                                marketing_urls=args.marketing_url, other_urls=args.other_url,
                                actor=args.actor, evidence=args.evidence, title=args.title,
-                               outcome_evidence=args.outcome_evidence)
+                               outcome_evidence=args.outcome_evidence, accounts=accounts)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, ValueError) as error:

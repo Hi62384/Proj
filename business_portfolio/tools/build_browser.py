@@ -398,7 +398,16 @@ def load_portfolio(root: Path) -> dict:
         records.append(dict(m,path=p.relative_to(root).as_posix(),body=body,
                             content_sha256=hashlib.sha256(p.read_bytes()).hexdigest()))
     ensure_acyclic({r['id']:r['parent_project'] for r in records},'project parents')
+    try:
+        from .project_ownership import account_owner
+    except ImportError:
+        from project_ownership import account_owner
+    by_id = {record['id']: record for record in records}
     for r in records:
+        try:
+            account_owner(r, by_id)
+        except ValueError as error:
+            raise ValidationError(str(error)) from error
         if any(i not in ids for i in r['related_projects']):
             raise ValidationError(f"Unknown related project in {r['id']}")
     records.sort(key=lambda r:r['id'])

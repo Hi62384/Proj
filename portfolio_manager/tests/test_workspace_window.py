@@ -50,7 +50,13 @@ class WorkspaceWindowTests(unittest.TestCase):
             with patch.object(QInputDialog, 'getText', return_value=('Science Channel', True)):
                 window.new_account.click()
             self.assertEqual(window.account_choice.currentText(), 'Science Channel · planning')
-            self.assertEqual(len(window.host.income_accounts.list('N-demo')), 1)
+            account, = window.host.income_accounts.list('N-demo')
+            self._copy_templates(repo)
+            window.new_account_project.click()
+            window._project_creation[1].result(timeout=10)
+            window.sync()
+            selected = window._current_project()
+            self.assertEqual(selected[2]['account_id'], account['id'])
             window._test_close()
 
     def test_nested_project_is_shown_below_parent_and_can_be_selected(self):

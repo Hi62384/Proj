@@ -127,6 +127,9 @@ def _reserved_project_ids(portfolio: Path, data: dict) -> set[str]:
                 prior, _ = build_browser.parse_project(path.read_text(encoding='utf-8'), str(path))
                 used.add(prior['id'])
     if private.exists() or private.is_symlink():
+        completions = _local_folder(portfolio, 'account_completions')
+        used.update(path.name for path in completions.iterdir()
+                    if re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', path.name))
         deleted_projects = _local_folder(portfolio, 'deleted_projects')
         for prior_path in build_browser.walk_files(deleted_projects):
             if prior_path.name == 'project.md' and build_browser.project_record_path(prior_path):
@@ -142,7 +145,8 @@ def _reserved_project_ids(portfolio: Path, data: dict) -> set[str]:
     return used
 
 
-def create_project(repo, selection, title: str = 'Empty project', *, parent_project=None, window_days=21) -> dict:
+def create_project(repo, selection, title: str = 'Empty project', *, parent_project=None, window_days=21,
+                   account_id=None, accounts=None) -> dict:
     """Create a Phase 1 placeholder directly within the selected niche."""
     repo = Path(repo).resolve(strict=True)
     portfolio = repo / 'business_portfolio'
@@ -150,6 +154,7 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
     with _single_writer(portfolio):
         niche, niche_meta = _niche(repo, selection)
         data = build_browser.load_portfolio(portfolio)
+        by_id = {record['id']: record for record in data['records']}
         if type(window_days) is not int or not 1 <= window_days <= 999999:
             raise ValueError('Use a valid project day limit.')
         today = datetime.now(timezone.utc).date()
@@ -159,9 +164,18 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
             raise ValueError('The resulting due date is out of range.') from error
         if parent_project is not None:
             from business_portfolio.tools.project_workflow import phase_of
-            parent = next((record for record in data['records'] if record['id'] == parent_project), None)
+            from business_portfolio.tools.project_ownership import account_owner
+            parent = by_id.get(parent_project)
             if not parent or parent['niche_id'] != niche_meta['id'] or phase_of(parent) == 'complete':
                 raise ValueError('Select an active parent project in the same niche.')
+            inherited = account_owner(parent, by_id)
+            if account_id is not None and account_id != inherited:
+                raise ValueError('Nested projects inherit their parent account.')
+            account_id = inherited
+        if account_id is not None:
+            account = accounts.get(account_id) if accounts is not None else None
+            if not account or account['niche_id'] != niche_meta['id']:
+                raise ValueError('Select an existing account in the same niche.')
         used = _reserved_project_ids(portfolio, data)
         prefixes = {row['id'].rsplit('-', 1)[0] for row in data['records'] if row['niche_id'] == niche_meta['id']}
         words = re.findall(r'[A-Za-z0-9]+', niche_meta['title'])
@@ -188,6 +202,8 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
                     last_reviewed=_today(), execution_authorized=False, privacy='public',
                     research_verification={f'phase_{i}': 'unreviewed' for i in range(1, 4)},
                     delivery_window_days={'minimum': min(2, window_days), 'maximum': window_days})
+        if account_id is not None and parent_project is None:
+            meta['account_id'] = account_id
         body = f'''# {title}
 
 ## Project brief
@@ -368,6 +384,8 @@ def delete_project(repo, selection, *, expected_sha256: str | None = None) -> di
         if expected_sha256 is not None and hashlib.sha256(original_bytes).hexdigest() != expected_sha256:
             raise ValueError('The project changed after confirmation. Review it and try again.')
         meta, _ = build_browser.parse_project(original_bytes.decode('utf-8'), str(project))
+        if (portfolio / '.local/account_completions' / meta['id'] / 'completion.json').exists():
+            raise ValueError('Resume the pending account completion before deleting the project.')
         if meta['niche_id'] != niche_meta['id'] or meta['niche_path'] != niche_meta['path']:
             raise ValueError('Project does not belong to the selected niche.')
         records = build_browser.load_portfolio(portfolio)['records']

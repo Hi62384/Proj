@@ -3,12 +3,12 @@ import sqlite3
 
 from PySide6.QtCore import Qt, QSignalBlocker, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+                               QPlainTextEdit, QPushButton, QVBoxLayout)
 
 from .applications import EVIDENCE, STAGES, TRANSITIONS
 from .excerpt_dialog import review_excerpt
+from .record_form import edit_record
 
 
 class ApplicationsDialog(QDialog):
@@ -113,55 +113,8 @@ class ApplicationsDialog(QDialog):
         self.preview.setPlainText('\n'.join(text))
 
     def _edit(self, title, fields, save, *, evidence=False):
-        dialog = QDialog(self)
-        dialog.setWindowTitle(title)
-        dialog.resize(550, 470 if evidence else 270)
-        layout = QVBoxLayout(dialog)
-        content = QWidget()
-        form = QFormLayout(content)
-        if evidence:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setWidget(content)
-            layout.addWidget(scroll, 1)
-        else:
-            layout.addWidget(content)
-        editors = []
-        for label, initial, multiline in fields:
-            field = QPlainTextEdit(initial) if multiline else QLineEdit(initial)
-            if multiline:
-                field.setMaximumHeight(80)
-            form.addRow(label, field)
-            editors.append(field)
-        confirmed = QCheckBox('I checked the employer, current opening, and application route.') if evidence else None
-        if confirmed is not None:
-            form.addRow(confirmed)
-        error = QLabel()
-        error.setTextFormat(Qt.TextFormat.PlainText)
-        error.setWordWrap(True)
-        layout.addWidget(error)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        result = []
-
-        def apply():
-            values = [field.toPlainText() if isinstance(field, QPlainTextEdit) else field.text() for field in editors]
-            try:
-                result.append(save(values, confirmed.isChecked() if confirmed is not None else False))
-            except (OSError, ValueError, sqlite3.Error) as exc:
-                error.setText(str(exc)[:400])
-                return
-            dialog.accept()
-
-        buttons.accepted.connect(apply)
-        try:
-            if dialog.exec() == QDialog.DialogCode.Accepted:
-                return True, result[0]
-            return False, None
-        finally:
-            buttons.accepted.disconnect(apply)
-            dialog.deleteLater()
+        confirmation = 'I checked the employer, current opening, and application route.' if evidence else None
+        return edit_record(self, title, fields, save, confirmation=confirmation, scroll=evidence)
 
     def _add(self):
         fields = [('Employer', '', False), ('Job title', '', False), ('Direct application URL', '', False)]

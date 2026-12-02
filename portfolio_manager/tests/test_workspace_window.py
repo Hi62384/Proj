@@ -298,6 +298,47 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            account = host.income_accounts.create(niche, 'Contract account')
+            row = agreed_fixture(host, account)
+            ident = host.contracts.create_delivery(account, row['id'], revision=row['revision'], title='Report',
+                                                   scope='Agreed report and acceptance criteria', due='2030-03-03')
+            window._entry_future.result(timeout=10)
+            window.sync()
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertFalse(window.contract_opportunities.isHidden())
+            self.assertTrue(window.job_applications.isHidden())
+            dialog = ContractsDialog(window, host.contracts, account)
+            self.assertIn('CAD 95', dialog.preview.toPlainText())
+            dialog.delivery_selected.connect(window._open_private_project)
+            dialog.open_delivery.click()
+            private = window.private_project_panel
+            self.assertFalse(private.isHidden())
+            self.assertIn('Agreed report', private.delivery_info.toPlainText())
+            private.notes.setPlainText('Unsaved work notes')
+            with patch('portfolio_manager.private_project_panel.edit_record') as edit:
+                def accept(parent, title, fields, save):
+                    save(['Customer approved report', 'Fixture feedback'], False)
+                    return True, None
+                edit.side_effect = accept
+                private.delivery_acceptance.click()
+            self.assertIn('Customer approved report', private.delivery_info.toPlainText())
+            self.assertEqual(private.notes.toPlainText(), 'Unsaved work notes')
+            private.state.setCurrentIndex(private.state.findData('complete'))
+            private.save.click()
+            self.assertEqual(host.private_projects.get(ident)['state'], 'complete')
+            dialog.deleteLater()
+            window._test_close()
+
     def test_mail_assignment_creates_and_opens_one_private_account_project(self):
         from PySide6.QtWidgets import QInputDialog
         from portfolio_manager.communications import _message

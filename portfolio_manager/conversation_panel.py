@@ -162,6 +162,13 @@ class ConversationPanel(QWidget):
             'If the application’s rules prohibit AI assistance, explain the restriction and do not draft. '
             'Do not invent credentials, submit an application, or contact the employer.', new=True)
 
+    def draft_contract_proposal(self, account, excerpt):
+        self._analyze_account_excerpt(
+            account, excerpt, 'Contract proposal draft',
+            'Draft a bounded proposal for owner review using only approved facts. Separate agreed and suggested scope, '
+            'ask about uncertain terms, and identify any client permission or disclosure needed. '
+            'Do not fabricate qualifications, contact anyone, or submit a proposal for the owner.', new=True)
+
     def _analyze_account_excerpt(self, account, excerpt, title, instructions, *, new=False):
         if self.scope != 'account:' + account:
             return

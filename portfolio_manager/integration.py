@@ -32,6 +32,7 @@ class ManagerHost:
         from .applications import Applications
         from .account_scheduler import AccountScheduler
         from .coordinator import Coordinator
+        from .contracts import Contracts
         from .conversations import Conversations
         from .communications import Communications
         from .finances import Finances
@@ -54,6 +55,7 @@ class ManagerHost:
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources)
         self.communications = Communications(self.coordinator)
         self.private_projects = PrivateProjects(self.coordinator)
+        self.contracts = Contracts(self.private_projects)
         self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()
 

@@ -7,14 +7,16 @@ from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QLabel, QLin
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
+from .record_form import edit_record
 
 
 class PrivateProjectPanel(QWidget):
     saved = Signal()
 
-    def __init__(self, store):
+    def __init__(self, store, contracts):
         super().__init__()
         self.store = store
+        self.contracts = contracts
         self.ident = None
         self.record = None
         layout = QVBoxLayout(self)
@@ -22,6 +24,12 @@ class PrivateProjectPanel(QWidget):
         self.source.setTextFormat(Qt.TextFormat.PlainText)
         self.source.setWordWrap(True)
         layout.addWidget(self.source)
+        self.delivery_info = QPlainTextEdit()
+        self.delivery_info.setReadOnly(True)
+        self.delivery_info.setAccessibleName('Agreed deliverable and customer acceptance')
+        self.delivery_info.setMaximumHeight(125)
+        self.delivery_info.hide()
+        layout.addWidget(self.delivery_info)
         form = QFormLayout()
         layout.addLayout(form)
         self.title = QLineEdit()
@@ -43,6 +51,10 @@ class PrivateProjectPanel(QWidget):
         self.accept_source = QPushButton('Acknowledge assignment update')
         self.accept_source.clicked.connect(lambda: self._save(accept=True))
         actions.addWidget(self.accept_source)
+        self.delivery_acceptance = QPushButton('Record customer acceptance…')
+        self.delivery_acceptance.clicked.connect(self._record_delivery_acceptance)
+        self.delivery_acceptance.hide()
+        actions.addWidget(self.delivery_acceptance)
         self.save = QPushButton('Save private work')
         self.save.clicked.connect(self._save)
         actions.addWidget(self.save)
@@ -70,6 +82,7 @@ class PrivateProjectPanel(QWidget):
             self.due.clear()
             self.notes.clear()
             self.source.clear()
+            self.delivery_info.clear()
             self.status.clear()
 
     def reload(self):
@@ -81,6 +94,8 @@ class PrivateProjectPanel(QWidget):
             self.save.setEnabled(False)
             self.files.setEnabled(False)
             self.accept_source.hide()
+            self.delivery_info.hide()
+            self.delivery_acceptance.hide()
             return
         self.record = record
         self.title.setText(record['title'])
@@ -105,6 +120,20 @@ class PrivateProjectPanel(QWidget):
 
     def _show_source(self):
         record = self.record
+        delivery = record.get('delivery')
+        self.delivery_info.setVisible(bool(delivery))
+        self.delivery_acceptance.setVisible(bool(delivery))
+        self.delivery_acceptance.setEnabled(record['state'] != 'complete')
+        if delivery:
+            self.accept_source.hide()
+            self.source.setText('Delivery project linked to an accepted agreement.')
+            parts = [delivery['scope']]
+            if delivery['acceptance']:
+                parts.extend(('', 'Accepted · ' + delivery['accepted_at'], delivery['acceptance']))
+            if delivery['feedback']:
+                parts.extend(('', 'Customer feedback', delivery['feedback']))
+            self.delivery_info.setPlainText('\n'.join(parts))
+            return
         changed = record['source_version'] != record['latest_version']
         self.source.setText(f"Updated assignment: {record['latest_title']}\n"
                             f"Source due date: {record['latest_due'] or 'None'}" if changed
@@ -126,6 +155,26 @@ class PrivateProjectPanel(QWidget):
             self.reload()
             self.status.setText('Private project saved.')
             self.saved.emit()
+
+    def _record_delivery_acceptance(self):
+        record, ident = self.record, self.ident
+        if not record or not record.get('delivery'):
+            return
+        delivery = record['delivery']
+        fields = [('Observed acceptance evidence', delivery['acceptance'], True),
+                  ('Customer feedback', delivery['feedback'], True)]
+
+        def save(values, _):
+            if self.ident != ident:
+                raise ValueError('Reopen the intended delivery project before recording acceptance.')
+            self.contracts.record_acceptance(ident, revision=record['revision'],
+                                             evidence=values[0], feedback=values[1])
+
+        saved, _ = edit_record(self, 'Record customer acceptance', fields, save)
+        if saved and self.ident == ident:
+            self.record = self.store.get(ident)
+            self._show_source()
+            self.status.setText('Customer acceptance saved.')
 
     def _open_files(self):
         try:

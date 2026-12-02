@@ -1,4 +1,4 @@
-"""Finite assignments with a stable local identity and private work notes."""
+"""Finite account work with a stable local identity and private notes."""
 from datetime import date
 from hashlib import sha256
 import json
@@ -41,13 +41,27 @@ class PrivateProjects:
         self.available = not coordinator.db_path.is_relative_to(coordinator.repo)
         if self.available:
             with coordinator._database(write=True) as db:
+                legacy = any(row['name'] == 'thread_key' and row['notnull']
+                             for row in db.execute('PRAGMA table_info(private_account_projects)'))
+                if legacy:
+                    db.execute('ALTER TABLE private_account_projects RENAME TO mailbox_project_migration')
                 db.execute("""CREATE TABLE IF NOT EXISTS private_account_projects (
-                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL, thread_key TEXT NOT NULL,
+                    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES income_accounts(id), thread_key TEXT,
                     title TEXT NOT NULL, due_date TEXT, state TEXT NOT NULL, notes TEXT NOT NULL,
                     source_version TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
                     UNIQUE(account_id,thread_key),
                     FOREIGN KEY(account_id,thread_key) REFERENCES income_assignments(account_id,thread_key)
                 )""")
+                if legacy:
+                    db.execute('INSERT INTO private_account_projects SELECT * FROM mailbox_project_migration')
+                    db.execute('DROP TABLE mailbox_project_migration')
+
+    @staticmethod
+    def _insert(db, account, thread_key, title, due, version):
+        ident = uuid4().hex
+        db.execute("""INSERT INTO private_account_projects(id,account_id,thread_key,title,due_date,state,notes,source_version)
+                      VALUES (?,?,?,?,?,'planned','',?)""", (ident, account, thread_key, title, due, version))
+        return ident
 
     def _require_private_storage(self):
         if not self.available:
@@ -85,11 +99,7 @@ class PrivateProjects:
                                 (account, thread_key)).fetchone()
             if linked:
                 return linked['id']
-            ident = uuid4().hex
-            db.execute("""INSERT INTO private_account_projects(id,account_id,thread_key,title,due_date,state,notes,source_version)
-                          VALUES (?,?,?,?,?,'planned','',?)""",
-                       (ident, account, thread_key, title, source['due_date'], expected))
-            return ident
+            return self._insert(db, account, thread_key, title, source['due_date'], expected)
 
     def list(self):
         if not self.available:
@@ -104,6 +114,10 @@ class PrivateProjects:
             row = db.execute('SELECT * FROM private_account_projects WHERE id=?', (ident,)).fetchone()
             if not row:
                 raise ValueError('The private project is unavailable.')
+            if row['thread_key'] is None:
+                delivery = db.execute('SELECT * FROM contract_deliveries WHERE project_id=?', (ident,)).fetchone()
+                return {**dict(row), 'delivery': dict(delivery) if delivery else None,
+                        'latest_version': row['source_version']}
             source = self._source(db, row['account_id'], row['thread_key'])
             return {**dict(row), 'latest_title': source['title'], 'latest_due': source['due_date'],
                     'latest_version': _version(source)}
@@ -128,6 +142,11 @@ class PrivateProjects:
             row = db.execute('SELECT * FROM private_account_projects WHERE id=?', (ident,)).fetchone()
             if not row or row['revision'] != revision:
                 raise ValueError('The project changed. Reload it before saving.')
+            if row['thread_key'] is None and state == 'complete':
+                accepted = db.execute("""SELECT 1 FROM contract_deliveries
+                                         WHERE project_id=? AND acceptance!=''""", (ident,)).fetchone()
+                if not accepted:
+                    raise ValueError('Record reviewed customer acceptance before completing delivery.')
             version = row['source_version']
             if accept_assignment is not None:
                 source = self._source(db, row['account_id'], row['thread_key'])

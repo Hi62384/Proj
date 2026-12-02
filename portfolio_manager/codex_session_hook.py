@@ -22,7 +22,7 @@ def workspace_context(event, client):
         return None
     if not Path(cwd).resolve(strict=True).is_relative_to(ROOT):
         return None
-    client.ensure()
+    client.ensure(portfolio_only=True)
     # Reserve the binding without opening a window for every repository chat.
     # The explicit portfolio_open operation shows the window when requested.
     key = client.request('bridge_bind_codex_session', {'session_id': session_id, 'show': False})[

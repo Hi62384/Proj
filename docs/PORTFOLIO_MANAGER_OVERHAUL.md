@@ -1,5 +1,7 @@
 # Portfolio Manager overhaul checkpoint
 
+On Windows, **Setup_Portfolio_Manager.cmd** installs the bundled Python dependencies and Chromium. **Start_Portfolio_Manager.cmd** opens the standalone host. It uses the same private portfolio database and singleton lock as the optional Computer Bridge. The portfolio CLI and Codex session hook can start the standalone host in the tray. Existing portfolio chat tools can use either host. For legacy desktop or Chrome controls, quit the standalone host from its tray menu and start **Start_Computer_Bridge.cmd**. Starting Portfolio Manager while that controller is active opens its Portfolio Manager window and preserves its state.
+
 Development branch `codex/portfolio-manager-overhaul` starts from the live four-phase application. Keep the existing phase gates, browser views, owner approval controls, and scoped worker as the compatibility baseline. The active records and artifact folders remain in place while the new organization is developed.
 
 The first checkpoint adds logical child projects through the existing stable parent ID and supports editable UTC calendar deadlines. The existing catalog validates the parent graph and the project deletion path guards references. New records receive a date from the configured project window. Existing records can receive an owner-supplied deadline without resetting their research or editing their work log.

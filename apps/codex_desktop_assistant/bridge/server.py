@@ -65,7 +65,7 @@ async def list_tools():
     try:
         server.request_context  # real initialized MCP request, not a metadata unit test
         await asyncio.to_thread(client.request,'bridge_mcp_connected')
-    except LookupError:pass
+    except (LookupError, OSError, ValueError, RuntimeError):pass
     readonly={'portfolio_status','bridge_status','bridge_health','bridge_capabilities','bridge_get_active_work','bridge_get_pending_requests','bridge_history','bridge_reason_tasks','chrome.list_tabs','chrome.list_windows','chrome.inspect','chrome.frames','files.read','files.list','projects.list','projects.status','projects.result'}
     return [Tool(name=name,description=description(name,operation),inputSchema=schema(operation),annotations=ToolAnnotations(readOnlyHint=operation in readonly,destructiveHint=operation not in readonly,openWorldHint=operation.startswith(('chrome.','browser.','desktop.')))) for name,operation in OPERATIONS.items()]
 
@@ -75,7 +75,7 @@ async def call_tool(name,arguments):
     if name not in OPERATIONS:raise ValueError('Unknown computer bridge tool')
     operation=OPERATIONS[name];arguments=arguments or {}
     data={} if operation.startswith('bridge_') and operation not in ('bridge_reason_result','bridge_get_artifact','bridge_wait_ready') else arguments['arguments']
-    await asyncio.to_thread(client.ensure)  # preflight/recover before dispatch, never replay an action
+    await asyncio.to_thread(client.ensure, portfolio_only=operation in PORTFOLIO_OPERATIONS)
     await asyncio.to_thread(client.request,'bridge_mcp_connected')
     request_id=uuid.uuid4().hex
     try:value=await asyncio.to_thread(client.request,operation,data,request_id)
@@ -93,7 +93,7 @@ async def call_tool(name,arguments):
 
 
 async def main():
-    await asyncio.to_thread(client.ensure);client.start_heartbeat()
+    client.start_heartbeat()
     try:
         async with stdio_server() as (read,write):await server.run(read,write,server.create_initialization_options())
     finally:client.close()

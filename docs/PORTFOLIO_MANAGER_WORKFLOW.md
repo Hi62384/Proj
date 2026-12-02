@@ -1,5 +1,11 @@
 # Portfolio Manager workflow
 
+## Start Portfolio Manager on Windows
+
+Run [Setup_Portfolio_Manager.cmd](../Setup_Portfolio_Manager.cmd) once to install dependencies and Chromium. Open [Start_Portfolio_Manager.cmd](../Start_Portfolio_Manager.cmd) to launch the standalone host. The project explorer, research, account browser, worker manager, and existing Portfolio Manager chat tools use the local controller.
+
+For legacy Computer Access, quit the standalone host from its tray menu and run [Start_Computer_Bridge.cmd](../apps/codex_desktop_assistant/Start_Computer_Bridge.cmd). Both launchers use the same private portfolio state and only one controller can run at a time.
+
 ## Universal income-opportunity workflow
 
 The portfolio covers all legitimate income sources, not only businesses. The protected niche path selects one of five income models via `business_portfolio/tools/income_models.py`: **product** (digital products/ecommerce/legacy), **content** (Digital Content), **service** (Services and Asset Rental), **investment** (Investing) or **reward** (Alternative Income). All models use the same six active prompt files, same phase IDs and workflow_version 3; the copied prompt includes INCOME_MODEL. Product research and real release/marketing evidence requirements remain unchanged. Other models use equivalent evidence-led research and initial execution requirements, not fictional customers or forced promotional links.

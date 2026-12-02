@@ -12,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 
 def main():
-    if os.name!='nt':raise RuntimeError('Desktop control requires Windows')
+    if os.name!='nt':raise RuntimeError('This launcher requires Windows')
     # Qt 6 establishes per-monitor v2 DPI awareness before constructing widgets.
     from PySide6.QtWidgets import QApplication,QMessageBox
     from PySide6.QtCore import QLockFile
@@ -22,8 +22,11 @@ def main():
     parser.add_argument('--bridge',action='store_true',help='Start the computer bridge (default)')
     parser.add_argument('--bridge-only',action='store_true',help='Open the legacy dashboard for rollback or diagnostics')
     parser.add_argument('--portfolio-only',action='store_true',help='Open the Portfolio Manager workspace without the legacy dashboard')
+    parser.add_argument('--standalone',action='store_true',help='Run Portfolio Manager with portfolio-only local tools')
     parser.add_argument('--background',action='store_true',help='Start in the system tray')
     args=parser.parse_args()
+    if args.standalone and (args.bridge or args.bridge_only or args.portfolio_only):
+        parser.error('--standalone selects its own controller mode')
     directory=private_directory();directory.mkdir(parents=True,exist_ok=True)
     state=Path(args.data_dir).resolve() if args.data_dir else directory
     if state.is_relative_to(ROOT) or not state.is_relative_to(Path.home()):raise ValueError('State must stay in the private user profile outside the checkout')
@@ -35,12 +38,15 @@ def main():
         try:
             client=ControllerClient(state)
             health=client.request('bridge_health')
-            if args.portfolio_only:
+            if args.portfolio_only or args.standalone:
                 if not health.get('portfolio_manager'):
                     QMessageBox.information(None,'Portfolio Manager','The older Computer Bridge is running. Quit it from its tray menu, then start Portfolio Manager again.')
                     return 1
                 client.request('bridge_open_portfolio')
                 return 0
+            if health.get('standalone'):
+                QMessageBox.information(None,'Computer Access','Quit standalone Portfolio Manager from its tray menu before starting the optional Computer Bridge.')
+                return 1
             client.request('bridge_open_dashboard')
             if not args.bridge_only and not health.get('portfolio_manager'):
                 QMessageBox.information(None,'Portfolio Manager','The older Computer Bridge is running. Quit it from its tray menu, then open Portfolio Manager again.')
@@ -48,6 +54,11 @@ def main():
         except (OSError,ValueError,RuntimeError):
             QMessageBox.information(None,'Portfolio Manager','The controller is already running. Open it from the Windows system tray.')
             return 1
+    if args.standalone:
+        from portfolio_manager.standalone import PortfolioDesktop
+        desktop=PortfolioDesktop(app, ROOT, state, background=args.background)
+        try:return app.exec()
+        finally:lock.unlock()
     from bridge.migration import backup_state
     backup_state(state)
     if not args.bridge_only:
@@ -62,7 +73,7 @@ def main():
         from portfolio_manager.workspace import ChatWorkspaces
         workspace=ChatWorkspaces(manager.coordinator).attach('0'*32)
         window.show_workspace(workspace)
-    elif not args.background and not manager:window.show()
+    elif not args.background and (args.bridge or not manager):window.show_dashboard()
     result=app.exec();lock.unlock();return result
 
 

@@ -36,7 +36,7 @@ class ControllerClient:
         if not response.get('ok'):raise RuntimeError(response.get('error','Controller failed'))
         return response['result']
 
-    def ensure(self):
+    def ensure(self, *, portfolio_only=False):
         try:return self.request('bridge_health')
         except (OSError,ValueError,RuntimeError):pass
         # Nonsecret diagnostics distinguish transport startup from Windows job
@@ -50,12 +50,14 @@ class ControllerClient:
         except (OSError,ValueError):pass
         # Fixed app entrypoint only. No model-selected executable, elevation, shell
         # command, browser profile or alternate Codex inference process.
-        subprocess.Popen([str(APP/'.venv/Scripts/pythonw.exe'),str(APP/'run.py'),'--bridge','--background'],cwd=APP,creationflags=subprocess.CREATE_NO_WINDOW)
+        mode = '--standalone' if portfolio_only else '--bridge'
+        subprocess.Popen([str(APP/'.venv/Scripts/pythonw.exe'),str(APP/'run.py'),mode,'--background'],cwd=APP,creationflags=subprocess.CREATE_NO_WINDOW)
         deadline=time.monotonic()+25
         while time.monotonic()<deadline:
             try:return self.request('bridge_health')
             except (OSError,ValueError,RuntimeError):time.sleep(.25)
-        raise RuntimeError('Windows controller could not start. Open Start_Computer_Bridge.cmd and inspect its dashboard. No task action was replayed.')
+        launcher = 'Start_Portfolio_Manager.cmd' if portfolio_only else 'Start_Computer_Bridge.cmd'
+        raise RuntimeError(f'Windows controller could not start. Open {launcher} and inspect its status.')
 
     def start_heartbeat(self):
         def beat():

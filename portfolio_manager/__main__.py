@@ -27,7 +27,7 @@ def main():
         data['path'] = args.path
     client = ControllerClient()
     try:
-        health = client.ensure()
+        health = client.ensure(portfolio_only=True)
         if not health.get('portfolio_manager'):
             raise RuntimeError('Quit the older Computer Bridge from its tray menu, then open Start_Portfolio_Manager.cmd.')
         operation = 'portfolio_' + args.action

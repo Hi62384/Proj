@@ -409,7 +409,7 @@ class WorkspaceWindow(QMainWindow):
         header.addWidget(self.mode)
         self.resume_after_stop = QPushButton('Resume after stop')
         self.resume_after_stop.setAccessibleName('Resume after stop')
-        self.resume_after_stop.setToolTip('Clear the Computer Bridge stopped state without starting background workers.')
+        self.resume_after_stop.setToolTip('Clear the stopped state without starting background workers.')
         self.resume_after_stop.setEnabled(on_resume is not None)
         if on_resume is not None:
             self.resume_after_stop.clicked.connect(on_resume)
@@ -422,7 +422,8 @@ class WorkspaceWindow(QMainWindow):
         self.worker_manager_action.toggled.connect(self._show_worker_manager)
         self._worker_stop_all = on_stop_all
         self._worker_emergency = on_emergency
-        menu.addAction('Computer Access', on_access)
+        if on_access is not None:
+            menu.addAction('Computer Access', on_access)
         menu.addAction('Emergency Stop', on_emergency)
         more.setMenu(menu)
         header.addWidget(more)
@@ -497,7 +498,8 @@ class WorkspaceWindow(QMainWindow):
 
     def _stop_worker_services(self):
         self.host.stop_workspace_services()
-        self._worker_stop_all()
+        if self._worker_stop_all is not None:
+            self._worker_stop_all()
 
     def _queue_worker_start(self, operation, workspace, *args):
         if not self._can_start_worker():

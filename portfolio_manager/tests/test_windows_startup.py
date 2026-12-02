@@ -16,6 +16,12 @@ from bridge.client import ControllerClient
 @unittest.skipUnless(os.name == 'nt', 'Windows controller required')
 class WindowsStartupTests(unittest.TestCase):
     def test_startup_reuses_one_integrated_controller(self):
+        self._startup_check(standalone=False)
+
+    def test_standalone_reuses_controller_and_serves_portfolio_without_computer_access(self):
+        self._startup_check(standalone=True)
+
+    def _startup_check(self, *, standalone):
         with tempfile.TemporaryDirectory(prefix='portfolio-launch-') as temporary:
             local = Path(temporary)
             environment = {**os.environ, 'LOCALAPPDATA': str(local), 'QT_QPA_PLATFORM': 'offscreen'}
@@ -26,6 +32,8 @@ class WindowsStartupTests(unittest.TestCase):
                       'sys.exit(runpy.run_path(sys.argv.pop(1))["main"]())')
             packages = Path(sys.prefix) / 'Lib' / 'site-packages'
             command = [sys._base_executable, '-c', invoke, str(packages), str(APP / 'run.py'), '--background']
+            if standalone:
+                command.append('--standalone')
             flags = subprocess.CREATE_NO_WINDOW
             first = subprocess.Popen(command, cwd=APP, env=environment, creationflags=flags,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -49,6 +57,20 @@ class WindowsStartupTests(unittest.TestCase):
                                            capture_output=True, timeout=10)
                 self.assertEqual(duplicate.returncode, 0, duplicate.stderr.decode(errors='replace')[-2000:])
                 self.assertEqual(client.request('bridge_health')['pid'], first.pid)
+                if standalone:
+                    self.assertTrue(health['standalone'])
+                    self.assertFalse(health['computer_access'])
+                    self.assertFalse((local / 'CodexDesktopAssistant' / 'assistant.sqlite3').exists())
+                    unbound = client.request('portfolio_context')
+                    opened = client.request('portfolio_open', {'reconnect_key': unbound['reconnect_key']})
+                    self.assertEqual(opened['id'], unbound['id'])
+                    self.assertEqual(client.request('bridge_open_portfolio'), {'requested': True})
+                    with self.assertRaisesRegex(RuntimeError, 'optional Computer Bridge'):
+                        client.request('chrome.list_tabs')
+                    rival = subprocess.run([*command[:-1], '--bridge'], cwd=APP, env=environment,
+                                           creationflags=flags, capture_output=True, timeout=10)
+                    self.assertEqual(rival.returncode, 0)
+                    self.assertEqual(client.request('bridge_health')['pid'], first.pid)
             finally:
                 first.terminate()
                 first.wait(timeout=10)

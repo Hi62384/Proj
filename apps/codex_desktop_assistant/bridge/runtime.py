@@ -10,7 +10,7 @@ from pathlib import Path
 
 from assistant.attachments import Attachments,MAX_FILE,file_hash
 from assistant.browser import Browser
-from assistant.chrome_bridge import UserPipeListener,private_json
+from assistant.chrome_bridge import MultiplexPipeListener,private_json
 from assistant.desktop import Desktop,EmergencyStop,SessionGuard
 from assistant.file_policy import FilePolicy
 from assistant.permissions import Permissions,Denied
@@ -18,14 +18,6 @@ from assistant.storage import Store
 from assistant.tools import Broker,CAPABILITIES
 
 MAX_REQUEST=150000
-
-
-class MultiplexPipeListener(UserPipeListener):
-    def create(self):
-        import win32pipe
-        first=0x00080000 if not getattr(self,'created_once',False) else 0
-        self.handle=win32pipe.CreateNamedPipe(self.address,win32pipe.PIPE_ACCESS_DUPLEX|0x40000000|first,win32pipe.PIPE_TYPE_MESSAGE|win32pipe.PIPE_READMODE_MESSAGE|win32pipe.PIPE_WAIT|0x8,16,65536,65536,1000,self.attributes)
-        self.created_once=True
 
 
 class OperationCancellation(threading.Event):

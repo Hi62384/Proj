@@ -29,6 +29,7 @@ class ManagerHost:
     def __init__(self, repo, directory):
         from .account_browsers import AccountBrowsers
         from .accounts import Accounts
+        from .account_scheduler import AccountScheduler
         from .coordinator import Coordinator
         from .conversations import Conversations
         from .communications import Communications
@@ -49,6 +50,7 @@ class ManagerHost:
         self.research = ResearchJobs(self.coordinator, resources=self.resources)
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources)
         self.communications = Communications(self.coordinator)
+        self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()
 
     def get_workspace(self, ident):
@@ -303,19 +305,21 @@ class ManagerHost:
         return self.coordinator.control()
 
     def stop_workspace_services(self):
+        self.schedules.forget_mail()
         self.account_browsers.stop_all()
         self.communications.stop_all()
         self.research.stop_all()
         self.conversations.stop_all()
 
     def emergency_stop(self):
-        self.stop_workspace_services()
         self.supervisor.stop_all(emergency=True)
+        self.stop_workspace_services()
 
     def restore(self):
         self.supervisor.restore()
 
     def close(self):
+        self.schedules.close()
         self.account_browsers.close()
         self.communications.close()
         self.conversations.close()

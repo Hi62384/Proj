@@ -1,0 +1,113 @@
+"""Persistent account schedules, bounded dispatch, and safe session recovery."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+from portfolio_manager.account_scheduler import AccountScheduler
+from portfolio_manager.communications import _message
+from portfolio_manager.finances import SCALE
+from portfolio_manager.integration import ManagerHost
+from portfolio_manager.tests.test_communications import ORIGINAL
+from portfolio_manager.tests.test_runner import _record, _wait
+
+
+class AccountScheduleTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        repo = root / 'repo'
+        _record(repo, 'FAKE-001')
+        self.host = ManagerHost(repo, root / 'state')
+        for service in (self.host.communications, self.host.research, self.host.conversations):
+            self.addCleanup(service.executor.shutdown, wait=True)
+        self.addCleanup(self.host.close)
+        self.account = self.host.income_accounts.create('N-demo', 'Fixture account')
+        self.selection = self.account.replace('-', ':', 1)
+        self.now = 1_800_000_000.0
+        self.scheduler = self.host.schedules
+        self.scheduler.clock = lambda: self.now
+
+    def _settings(self, kind):
+        configured, recent = self.scheduler.settings(self.account)
+        return configured[kind], recent.get(kind)
+
+    def test_background_performance_uses_one_occurrence_after_missed_intervals(self):
+        self.assertFalse(self.scheduler.tick())
+        self.host.finances.record(self.selection, kind='payment', reference='fixture payment',
+                                  occurred='2026-01-15', amount='25')
+        self.scheduler.configure(self.account, 'performance', hours=1, enabled=True)
+        self.assertFalse(self.scheduler.tick())
+        self.now += 10 * 3600
+        self.host.emergency_stop()
+        self.assertFalse(self.scheduler.tick())
+        self.assertIsNone(self._settings('performance')[1])
+        self.host.coordinator.resume(clear_emergency=True)
+        notice = Event()
+        self.scheduler.start(notice.set)
+        self.assertTrue(notice.wait(5))
+        state, result = self._settings('performance')
+        self.assertEqual(result['status'], 'complete')
+        self.assertEqual(state['next_due'], self.now + 3600)
+        self.assertEqual(json.loads(result['report'])['amounts']['CAD']['payment'], 25 * SCALE)
+        self.scheduler.close()
+        recovered = AccountScheduler(self.host, clock=lambda: self.now)
+        self.addCleanup(recovered.close)
+        self.assertFalse(recovered.tick())
+        self.assertEqual(recovered.settings(self.account)[1]['performance']['id'], result['id'])
+
+    def test_scheduled_mail_authorization_is_session_bound_and_never_saved(self):
+        calls = []
+        message = _message(ORIGINAL, 'fixture-source', '1:1')
+
+        def fetch(host, username, folder, password, stop):
+            calls.append(password)
+            return [message] if len(calls) > 1 else []
+
+        self.host.communications.fetcher = fetch
+        self.host.communications.check(self.account, 'mail.example.test', 'owner@example.test',
+                                       'INBOX', 'setup-fixture-password').result(timeout=10)
+        self.scheduler.authorize_mail(self.account, 'scheduled-fixture-password')
+        self.scheduler.configure(self.account, 'mail', hours=3, enabled=True)
+        self.scheduler.run_now(self.account, 'mail')
+        self.scheduler.tick()
+        _wait(lambda: next(iter(self.scheduler.mail_runs.values())).done())
+        self.scheduler.tick()
+        self.assertEqual(self._settings('mail')[1]['status'], 'complete')
+        self.assertEqual(len(self.host.communications.messages(self.account)), 1)
+        self.assertNotIn(b'scheduled-fixture-password', self.host.coordinator.db_path.read_bytes())
+        recovered = AccountScheduler(self.host, clock=lambda: self.now)
+        self.addCleanup(recovered.close)
+        recovered.run_now(self.account, 'mail')
+        recovered.tick()
+        settings, runs = recovered.settings(self.account)
+        self.assertFalse(settings['mail']['enabled'])
+        self.assertEqual(runs['mail']['status'], 'needs input')
+        self.assertEqual(calls, ['setup-fixture-password', 'scheduled-fixture-password'])
+
+    def test_scheduled_public_research_uses_independent_review_and_saves_no_project(self):
+        stages = []
+
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            url = f'https://example.test/{stage}'
+            emit('RESEARCH_SOURCE_OPENED', url)
+            return {'kind': 'result', 'summary': f'Fixture research evidence at {url}'}
+
+        self.host.research.turn = turn
+        self.scheduler.configure(self.account, 'research', hours=168, enabled=True)
+        self.scheduler.run_now(self.account, 'research')
+        with patch.object(self.host.research, '_prompt', return_value='Fixture prompt'):
+            self.scheduler.tick()
+            _, run = self._settings('research')
+            current = run['id']
+            _wait(lambda: self.host.research.run_status(current)['status'] == 'complete')
+        self.scheduler.tick()
+        _, run = self._settings('research')
+        self.assertEqual(run['status'], 'complete')
+        self.assertIn('https://example.test/1b', run['report'])
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertEqual(set(self.host.coordinator._catalog()[0]), {'FAKE-001'})

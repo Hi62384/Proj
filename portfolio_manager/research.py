@@ -113,7 +113,8 @@ class ResearchJobs:
                        niche=scope['path'] if scope else '', model=income_model({'niche_path': scope['path']}) if scope else 'multiple')
         return self._start(selection, request)
 
-    def start_account(self, selection, niche_selection, *, instructions='', budget='100', days=21):
+    def start_account(self, selection, niche_selection, *, instructions='', budget='100', days=21,
+                      review_only=False, run_id=None):
         from .accounts import Accounts
         self._validate_request(instructions, budget, days)
         ident = account_selection_id(selection)
@@ -123,7 +124,9 @@ class ResearchJobs:
             raise ValueError('The selected ongoing account is unavailable in this niche.')
         request = dict(discovery=True, account_id=ident, budget=budget, days=days, instructions=instructions.strip(),
                        niche=niche['path'], model=income_model({'niche_path': niche['path']}))
-        return self._start(selection, request)
+        if review_only:
+            request['review_only'] = True
+        return self._start(selection, request, run_id=run_id)
 
     def _validate_request(self, instructions, budget, days):
         if not isinstance(instructions, str) or len(instructions) > 12_000:
@@ -135,9 +138,14 @@ class ResearchJobs:
         if _stopped(self.coordinator):
             raise ValueError('Resume Portfolio Manager before starting research.')
 
-    def _start(self, selection, request):
-        ident = uuid4().hex
+    def _start(self, selection, request, *, run_id=None):
+        ident = run_id or uuid4().hex
         with self.coordinator._database(write=True) as db:
+            prior = db.execute('SELECT scope,request FROM portfolio_research WHERE id=?', (ident,)).fetchone()
+            if prior:
+                if prior['scope'] == selection and json.loads(prior['request']) == request:
+                    return ident
+                raise ValueError('Research run identity has already been used.')
             active = db.execute("""SELECT 1 FROM portfolio_research
                                    WHERE scope=? AND status IN ('queued','running')""", (selection,)).fetchone()
             if active:
@@ -147,6 +155,11 @@ class ResearchJobs:
                        (ident, selection, json.dumps(request), 'Waiting for research capacity.', _now()))
         self._enqueue(ident)
         return ident
+
+    def run_status(self, ident):
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT status,detail,report FROM portfolio_research WHERE id=?', (ident,)).fetchone()
+        return dict(row) if row else None
 
     def resume(self, selection):
         if _stopped(self.coordinator):
@@ -246,7 +259,13 @@ class ResearchJobs:
                               'Recommend waiting when evidence is insufficient. Propose only kind=project in the exact '
                               'selected niche. Every new project will be owned by the existing account. '
                               'Private account facts and communications are unavailable, so do not speculate about them.')
-            if draft is not None:
+            if request.get('review_only'):
+                directive = ('Review this ongoing account using public information and its public projects. '
+                             'Identify verified changes, gaps, and evidence-based owner decisions. Write a Markdown report '
+                             'in summary with inspected source URLs. Do not create projects, make purchases, or act externally. '
+                             'If there is a prior draft, independently verify it, inspect fresh direct evidence, and cite it. '
+                             'Use kind=owner for a blocker or kind=result for a substantiated review.')
+            elif draft is not None:
                 directive += (
                     ' For kind=result, summary MUST be one JSON object (no Markdown fence), with verdict, report, candidates. '
                     'Use verdict GO, NO_GO, RESEARCH_BLOCKED, or CONDITIONAL_PROOF_ONLY. Report is readable Markdown. '
@@ -355,6 +374,9 @@ class ResearchJobs:
             if SENSITIVE_TEXT.search(report):
                 raise ValueError('The returned record contains protected material and was not imported.')
             if request.get('discovery'):
+                if request.get('review_only'):
+                    self._update(ident, status='complete', detail='Independent account review saved.')
+                    return
                 self._update(ident, stage='apply', detail='Validating the discovery plan before saving local records.')
                 self._apply_discovery(ident, request, report, opened, stop)
                 return

@@ -719,6 +719,10 @@ class WorkspaceWindow(QMainWindow):
         self.new_account.clicked.connect(self._new_income_account)
         accounts_layout.addRow(self.new_account)
         details.addWidget(self.niche_accounts)
+        self.schedule_reviews = QPushButton('Scheduled reviews…')
+        self.schedule_reviews.clicked.connect(self._edit_schedules)
+        self.schedule_reviews.hide()
+        details.addWidget(self.schedule_reviews)
         self.research_tools = QWidget()
         research_layout = QFormLayout(self.research_tools)
         self.research_budget = QLineEdit(self._load_research_budget())
@@ -1819,6 +1823,7 @@ class WorkspaceWindow(QMainWindow):
             ('niche', selection) if niche else ('account', selection) if account_id else ('none', selection))
         self.niche_tools.setVisible(bool(niche))
         self.niche_accounts.setVisible(bool(niche or account_id))
+        self.schedule_reviews.setVisible(bool(account_id))
         self.new_account.setVisible(bool(niche))
         active = current is not None and current[3] != 'complete'
         self.project_planning.setVisible(active)
@@ -2166,6 +2171,17 @@ class WorkspaceWindow(QMainWindow):
             for field in ('sale_links', 'marketing_links', 'other_links'):
                 lines.extend(project.get(field, ()))
         self.account_history.setPlainText('\n'.join(lines))
+
+    def _edit_schedules(self):
+        from .schedule_dialog import ScheduleDialog
+
+        ident = account_selection_id(self.workspace_state['selection'])
+        if ident:
+            dialog = ScheduleDialog(self, self.host.schedules, ident)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
 
     def _new_income_account(self):
         from .project_management import _niche

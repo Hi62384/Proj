@@ -151,7 +151,7 @@ class Communications:
                            (account, host, username, folder))
             stop = self.active[account] = threading.Event()
             self.results[account] = ('running', 'Checking the mailbox…')
-            self.executor.submit(self._fetch, account, host, username, folder, password, stop)
+            return self.executor.submit(self._fetch, account, host, username, folder, password, stop)
 
     def _fetch(self, account, host, username, folder, password, stop):
         outcome = ('failed', 'Unable to read the mailbox. Check the connection, IMAP settings, and credentials.')
@@ -176,6 +176,7 @@ class Communications:
             with self.lock:
                 self.results[account] = outcome
                 self.active.pop(account, None)
+        return outcome
 
     def status(self, account):
         with self.lock:

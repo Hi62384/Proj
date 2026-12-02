@@ -37,6 +37,8 @@ class Dashboard(QMainWindow):
         self.tray=QSystemTrayIcon(self.style().standardIcon(QStyle.SP_ComputerIcon),self);self.tray.setToolTip('Codex Computer Bridge')
         menu=QMenu();menu.addAction('Open dashboard',self.show_dashboard);menu.addAction('Emergency Stop',self.runtime.stop);menu.addAction('Quit Portfolio Manager' if manager else 'Quit Bridge',self.quit_bridge);self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_dashboard() if reason==QSystemTrayIcon.Trigger else None);self.tray.messageClicked.connect(self.show_dashboard);self.tray.show()
         self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(1000);self.runtime.start_pipe();self.refresh()
+        if self.manager:
+            self.manager.schedules.start(lambda:self.events.event.emit('schedule_ready',None,None))
         # Legacy workers remain available for explicit recovery only. Starting
         # the context service must never launch another Codex execution path.
 
@@ -105,6 +107,8 @@ class Dashboard(QMainWindow):
         if kind=='request':
             if not self.manager or self.manager.control()['mode']=='human':
                 self.tray.showMessage('Codex needs your input','Open Computer Access to review the required action.',QSystemTrayIcon.Warning,10000)
+        if kind=='schedule_ready':
+            self.tray.showMessage('Portfolio Manager scheduled work','Open Scheduled reviews on the account to see the result.')
         self.refresh()
 
     def refresh(self):

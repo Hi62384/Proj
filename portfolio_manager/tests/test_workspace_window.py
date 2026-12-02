@@ -228,6 +228,30 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(window.host.coordinator.control()['max_workers'], 2)
             window._test_close()
 
+    def test_account_schedule_dialog_is_opt_in_and_stays_scoped(self):
+        from portfolio_manager.schedule_dialog import ScheduleDialog
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            project = _record(repo, 'FAKE-001').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Fixture account')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertFalse(window.schedule_reviews.isHidden())
+            dialog = ScheduleDialog(window, window.host.schedules, account)
+            self.assertFalse(dialog.enabled.isChecked())
+            dialog.hours.setValue(48)
+            dialog.enabled.setChecked(True)
+            dialog._save()
+            self.assertIn('Next run', dialog.status.text())
+            self.assertEqual(window.host.schedules.settings(account)[0]['performance']['hours'], 48)
+            dialog.kind.setCurrentIndex(dialog.kind.findData('research'))
+            self.assertFalse(dialog.enabled.isChecked())
+            self.assertTrue(window.select(project))
+            self.assertTrue(window.schedule_reviews.isHidden())
+            dialog.deleteLater()
+            window._test_close()
+
     def test_project_priority_edit_is_used_for_the_next_claim(self):
         from PySide6.QtWidgets import QInputDialog
         with TemporaryDirectory() as temp:

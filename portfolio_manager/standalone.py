@@ -141,6 +141,7 @@ class PortfolioEndpoint:
 
 class PortfolioDesktop(QObject):
     show_requested = Signal(object)
+    schedule_ready = Signal()
 
     def __init__(self, app, repo, directory, *, background):
         super().__init__()
@@ -165,6 +166,8 @@ class PortfolioDesktop(QObject):
             self.tray.show()
         app.setQuitOnLastWindowClosed(self.tray is None and not background)
         app.aboutToQuit.connect(self.close)
+        self.schedule_ready.connect(self.show_schedule_notice)
+        self.host.schedules.start(self.schedule_ready.emit)
         self.host.restore()
         if not background:
             self.open_root()
@@ -176,6 +179,14 @@ class PortfolioDesktop(QObject):
     def open_root(self):
         workspace = self.host.workspace('0' * 32, {})
         self.show_workspace({key: value for key, value in workspace.items() if key != 'reconnect_key'})
+
+    def show_schedule_notice(self):
+        message = 'Open Scheduled reviews on the account to see the result.'
+        if self.tray is not None:
+            self.tray.showMessage('Portfolio Manager scheduled work', message)
+        for window in self.windows.values():
+            window.notice.setText(message)
+            window.notice.show()
 
     def show_workspace(self, workspace):
         ident = workspace['id']

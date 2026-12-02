@@ -165,6 +165,50 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(window.communications_panel.isHidden())
             window._test_close()
 
+    def test_financial_performance_saves_and_follows_selected_account(self):
+        from PySide6.QtWidgets import QDialogButtonBox
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            window = self._open_window(repo, root / 'state')
+            first = window.host.income_accounts.create('N-demo', 'Fixture account')
+            second = window.host.income_accounts.create('N-demo', 'Other account')
+            self.assertTrue(window.select(first.replace('-', ':', 1)))
+            window.finances_action.setChecked(True)
+            panel = window.finances_panel
+
+            def collect():
+                try:
+                    panel.pending[2].result(timeout=10)
+                finally:
+                    panel._poll()
+
+            collect()
+            self.assertIn('Fixture account', panel.title.text())
+            panel.add.click()
+            dialog = panel.dialog[1]
+            dialog.kind.setCurrentIndex(dialog.kind.findData('payment'))
+            dialog.amount.setText('bad-amount')
+            dialog.buttons.button(QDialogButtonBox.StandardButton.Save).click()
+            with self.assertRaises(ValueError):
+                collect()
+            self.assertIs(panel.dialog[1], dialog)
+            self.assertIn('Enter a number', dialog.error.text())
+            dialog.amount.setText('43.75')
+            dialog.buttons.button(QDialogButtonBox.StandardButton.Save).click()
+            collect()
+            collect()
+            self.assertEqual(panel.rows.item(0, 2).text(), 'CAD 43.75')
+            self.assertTrue(window.select(second.replace('-', ':', 1)))
+            self.assertEqual(panel.rows.rowCount(), 0)
+            collect()
+            self.assertIn('Other account', panel.title.text())
+            self.assertEqual(panel.rows.rowCount(), 0)
+            window.finances_action.setChecked(False)
+            self.assertIs(window._workspace_pages.currentWidget(), window._explorer_page)
+            window._test_close()
+
     def test_account_browser_preview_follows_only_the_selected_account(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

@@ -8,6 +8,7 @@ from business_portfolio.tools.build_browser import parse_project
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.account_completion import finish_locked
 from portfolio_manager.coordinator import Coordinator
+from portfolio_manager.finances import Finances, SCALE
 from portfolio_manager.project_lifecycle import _single_writer, read_completions, set_phase
 from portfolio_manager.project_management import create_project
 from portfolio_manager.tests.test_runner import _record
@@ -32,14 +33,14 @@ class AccountTests(unittest.TestCase):
 
     def test_nested_work_is_absorbed_and_retry_preserves_single_event(self):
         with TemporaryDirectory() as temp:
-            repo = Path(temp)
+            repo = Path(temp) / 'repo'
             _record(repo, 'DEMO-100')
             portfolio = repo / 'business_portfolio'
             template = portfolio / 'tools/browser_template.html'
             template.parent.mkdir()
             template.write_bytes(
                 (Path(__file__).resolve().parents[2] / 'business_portfolio/tools/browser_template.html').read_bytes())
-            coordinator = Coordinator(repo)
+            coordinator = Coordinator(repo, Path(temp) / 'private' / 'coordinator.sqlite3')
             accounts = Accounts(coordinator)
             first = accounts.create('N-demo', 'Printing Tool Business')
             second = accounts.create('N-demo', 'Unrelated Business')
@@ -49,6 +50,9 @@ class AccountTests(unittest.TestCase):
                 create_project(repo, niche, 'Wrong owner', accounts=accounts, account_id=second,
                                parent_project=parent['id'])
             child = create_project(repo, niche, 'Child', accounts=accounts, parent_project=parent['id'])
+            ledger = Finances(accounts)
+            ledger.record(child['path'], kind='invoice', reference='test-invoice', occurred='2026-01-15', amount='70')
+            ledger.record(child['path'], kind='revenue', reference='test-earnings', occurred='2026-01-15', amount='70')
             for project in (parent, child):
                 path = repo / project['path']
                 meta, body = parse_project(path.read_text(encoding='utf-8'))
@@ -74,6 +78,14 @@ class AccountTests(unittest.TestCase):
             set_phase(repo, parent['path'], 'complete', **evidence)
             self.assertEqual({row['id'] for row in accounts.completed_projects(first)}, {parent['id'], child['id']})
             self.assertEqual(accounts.completed_projects(second), [])
+            account_scope = first.replace('-', ':', 1)
+            ledger.record(account_scope, kind='payment', reference='test-payment', occurred='2026-01-16',
+                          amount='30', invoice_ref='test-invoice')
+            totals = ledger.report(account_scope)['amounts']['CAD']
+            self.assertEqual(totals['revenue'], 70 * SCALE)
+            self.assertEqual(totals['outstanding'], 40 * SCALE)
+            self.assertEqual(ledger.report('.')['amounts']['CAD'], totals)
+            self.assertEqual(ledger.report(second.replace('-', ':', 1))['rows'], [])
             with coordinator._database() as db:
                 history = db.execute('SELECT account_id, event_id FROM income_account_history ORDER BY event_id').fetchall()
             self.assertEqual([tuple(row) for row in history],

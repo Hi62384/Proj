@@ -323,6 +323,7 @@ class WorkspaceWindow(QMainWindow):
         self._worker_start = None
         self._worker_scope = None
         self.worker_manager_panel = None
+        self.finances_panel = None
         self._project_entries = []
         self._account_rows = []
         self._next_account_check = 0.0
@@ -420,6 +421,9 @@ class WorkspaceWindow(QMainWindow):
         self.worker_manager_action = menu.addAction('Worker manager')
         self.worker_manager_action.setCheckable(True)
         self.worker_manager_action.toggled.connect(self._show_worker_manager)
+        self.finances_action = menu.addAction('Financial performance')
+        self.finances_action.setCheckable(True)
+        self.finances_action.toggled.connect(self._show_finances)
         self._worker_stop_all = on_stop_all
         self._worker_emergency = on_emergency
         if on_access is not None:
@@ -455,6 +459,7 @@ class WorkspaceWindow(QMainWindow):
 
     def _show_worker_manager(self, visible):
         if visible:
+            self.finances_action.setChecked(False)
             if self.worker_manager_panel is None:
                 from .ui import ManagerPanel
 
@@ -473,6 +478,24 @@ class WorkspaceWindow(QMainWindow):
             self._workspace_pages.setCurrentWidget(self._explorer_page)
             self.worker_manager_panel.set_polling(False)
         self.worker_manager_action.setText('Back to Projects' if visible else 'Worker manager')
+
+    def _show_finances(self, visible):
+        if visible:
+            self.worker_manager_action.setChecked(False)
+            if self.finances_panel is None:
+                from .finance_panel import FinancePanel
+
+                self.finances_panel = FinancePanel(self.host.finances, self._creation_pool)
+                self._workspace_pages.addWidget(self.finances_panel)
+            self._workspace_pages.setCurrentWidget(self.finances_panel)
+            selection = self.workspace_state['selection']
+            if selection == self.finances_panel.selection:
+                self.finances_panel.refresh()
+            else:
+                self.finances_panel.set_selection(selection)
+        else:
+            self._workspace_pages.setCurrentWidget(self._explorer_page)
+        self.finances_action.setText('Back to Projects' if visible else 'Financial performance')
 
     def _sync_worker_scope(self, selection):
         if self.worker_manager_panel is None:
@@ -1209,6 +1232,8 @@ class WorkspaceWindow(QMainWindow):
             return
         if self.worker_manager_action.isChecked():
             self.worker_manager_action.setChecked(False)
+        if self.finances_action.isChecked():
+            self.finances_action.setChecked(False)
         if self._tree_mode != 'projects' or self._search_view or self._search is not None:
             self.view_mode.setCurrentIndex(self.view_mode.findData('projects'))
             self._change_view()
@@ -1442,6 +1467,8 @@ class WorkspaceWindow(QMainWindow):
             return
         selection = workspace['selection']
         self._sync_worker_scope(selection)
+        if self.finances_action.isChecked():
+            self.finances_panel.set_selection(selection)
         self.conversation_panel.set_selection(selection)
         self.communications_panel.set_account(account_selection_id(selection))
         self.account_browser_panel.set_account(account_selection_id(selection))

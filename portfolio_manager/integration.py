@@ -32,6 +32,7 @@ class ManagerHost:
         from .coordinator import Coordinator
         from .conversations import Conversations
         from .communications import Communications
+        from .finances import Finances
         from .runner import Supervisor
         from .research import ResearchJobs
 
@@ -41,6 +42,7 @@ class ManagerHost:
         self.supervisor = Supervisor(self.coordinator)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
+        self.finances = Finances(self.income_accounts)
         self.account_browsers = AccountBrowsers(self.income_accounts)
         self.research = ResearchJobs(self.coordinator)
         self.conversations = Conversations(self.coordinator, self.research._official_turn)

@@ -2583,8 +2583,11 @@ class WorkspaceWindow(QMainWindow):
                 'Find live contracts and direct business opportunities with direct public evidence. '
                 'Compare fixed-price, recurring, and funded work, existing customer needs, and demonstrable business problems. '
                 'Assess real compensation, scope, effort, required skills, fees, customer legitimacy, and likelihood. '
+                'Open the original posting where possible and record the checked date, application deadline, '
+                'location eligibility, payment terms, and whether the posting remains open; mark unknowns explicitly. '
                 'Identify deposit scams and other risks. Suggest bounded proposals for review and include direct links. '
-                'Avoid speculative implementation and all outreach or submission actions.')
+                'Assess applicable contact rules and consent without treating public contact details as permission. '
+                'Avoid speculative implementation, mass messaging, and all outreach or submission actions.')
 
         def open_delivery(ident):
             if self.workspace_state['selection'] == selection:

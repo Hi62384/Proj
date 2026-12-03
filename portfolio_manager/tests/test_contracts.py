@@ -82,6 +82,12 @@ class ContractTests(unittest.TestCase):
                     host.contracts.import_findings(account, [finding, {**finding, 'kind': 'invalid'}])
                 self.assertEqual(host.contracts.get(account, result[0]['id'])['evidence']['scope'], 'Reported scope')
                 self.assertEqual(len(host.contracts.list(account)), 1)
+                other = host.income_accounts.create(niche, 'Other contracts')
+                other_result = host.contracts.import_findings(other, [changed])
+                self.assertTrue(other_result[0]['created'])
+                self.assertNotEqual(other_result[0]['id'], result[0]['id'])
+                self.assertEqual(host.contracts.get(account, result[0]['id'])['evidence']['scope'], 'Reported scope')
+                self.assertEqual(host.contracts.get(other, other_result[0]['id'])['evidence']['scope'], 'Conflicting new claim')
             finally:
                 host.close()
 

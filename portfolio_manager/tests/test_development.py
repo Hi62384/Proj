@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from portfolio_manager.development import (BubblewrapVerifier, DevelopmentError, DevelopmentScope, _NODE_TEST_DRIVER, _PYTHON_TEST_LOADER, _test_result,
+from portfolio_manager.development import (BubblewrapVerifier, CandidateTestFailure, DevelopmentError, DevelopmentScope, _NODE_TEST_DRIVER, _PYTHON_TEST_LOADER, _test_result,
                                            DevelopmentWorkspace, candidate_review, apply_reviewed_candidate)
 from portfolio_manager.runner import OfficialExecutor, Supervisor
 from portfolio_manager.coordinator import Coordinator, CoordinatorError
@@ -22,6 +22,34 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class DevelopmentTests(unittest.TestCase):
+    def test_only_explicit_test_failure_provides_bounded_repair_feedback(self):
+        verifier = BubblewrapVerifier('Ubuntu', capture_failure=True)
+        workspace = SimpleNamespace(root=Path('fixture'), scope=SimpleNamespace(
+            folder='demo', test_paths=('demo/test_fixture.py',)))
+        def process_with(output):
+            def spawn(*args, **kwargs):
+                kwargs['stderr'].write(output)
+                process = Mock()
+                process.poll.return_value = 1
+                process.returncode = 1
+                context = Mock()
+                context.__enter__ = Mock(return_value=process)
+                context.__exit__ = Mock(return_value=False)
+                return context
+            return spawn
+        with patch.object(verifier, '_prefix', return_value=['wsl.exe']), \
+             patch('subprocess.check_output', return_value=b'/tmp/fixture'), \
+             patch('subprocess.Popen', side_effect=process_with(b'AssertionError: fixture\n__PORTFOLIO_TEST_FAILURE__\n')):
+            with self.assertRaises(CandidateTestFailure) as error:
+                verifier.run(workspace, threading.Event())
+            self.assertIn('AssertionError: fixture', error.exception.output)
+        with patch.object(verifier, '_prefix', return_value=['wsl.exe']), \
+             patch('subprocess.check_output', return_value=b'/tmp/fixture'), \
+             patch('subprocess.Popen', side_effect=process_with(b'bwrap unavailable')):
+            with self.assertRaises(DevelopmentError) as error:
+                verifier.run(workspace, threading.Event())
+            self.assertNotIsInstance(error.exception, CandidateTestFailure)
+
     def test_python_loader_supports_relative_imports_in_test_packages(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -172,9 +200,13 @@ if not result.wasSuccessful() or result.testsRun != 1:
         self.call(workspace, 'write', folder + '/test_app.py',
                   'from unittest import TestCase\nfrom app import value\n'
                   'class Tests(TestCase):\n    def test_value(self): self.assertEqual(value, 42)\n', 'new')
-        verifier = BubblewrapVerifier(os.environ['PORTFOLIO_TEST_SANDBOX'] if os.name == 'nt' else None)
+        verifier = BubblewrapVerifier(os.environ['PORTFOLIO_TEST_SANDBOX'] if os.name == 'nt' else None,
+                                      capture_failure=True)
         with self.assertRaisesRegex(DevelopmentError, 'failed'):
             workspace.verify(verifier)
+        with self.assertRaises(CandidateTestFailure) as failed:
+            verifier.run(workspace, threading.Event())
+        self.assertIn('AssertionError', failed.exception.output)
         self.change(workspace, folder + '/app.py', 'value = 42\n')
         evidence = workspace.verify(verifier)
         self.assertEqual(candidate_review(self.repo, self.private, evidence['path'], evidence['sha256'])['test_provenance'], 'candidate')

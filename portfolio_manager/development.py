@@ -42,6 +42,14 @@ class DevelopmentError(RuntimeError):
     """A development candidate cannot safely proceed or be verified."""
 
 
+class CandidateTestFailure(DevelopmentError):
+    """A sandboxed test suite reported a failure, with untrusted bounded output."""
+
+    def __init__(self, output):
+        super().__init__('The draft-supplied tests failed in the isolated snapshot.')
+        self.output = output
+
+
 def _test_result(output):
     """Read the verifier's final result even when tests print earlier output."""
     output.seek(0, os.SEEK_END)
@@ -577,10 +585,17 @@ with open('/proc/net/route') as routes:
     if len(routes.readlines()) != 1:
         raise SystemExit('Unexpected network routes in verifier')
 suite = unittest.TestSuite()
-for i, path in enumerate(sys.argv[2:]):
-    suite.addTests(load_test_file(path, i, sys.argv[1]))
+try:
+    for i, path in enumerate(sys.argv[2:]):
+        suite.addTests(load_test_file(path, i, sys.argv[1]))
+except Exception:
+    import traceback
+    traceback.print_exc()
+    print('__PORTFOLIO_TEST_FAILURE__', file=sys.stderr, flush=True)
+    raise SystemExit(1)
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 if not result.wasSuccessful() or result.testsRun <= len(result.skipped):
+    print('__PORTFOLIO_TEST_FAILURE__', file=sys.stderr, flush=True)
     raise SystemExit(1)
 print(json.dumps({'tests_run': result.testsRun - len(result.skipped)}))
 '''
@@ -608,10 +623,10 @@ stream.on('test:pass', event => {
   if (event.details.type === 'test' && typeof event.file === 'string' &&
       Number.isInteger(event.line) && !event.skip && !event.todo) passed++;
 });
-stream.on('test:fail', () => { failed = true; });
+stream.on('test:fail', event => { failed = true; process.stderr.write(String(event.details?.error?.message || 'Test failed').slice(0, 2000) + '\n'); });
 stream.on('error', () => { failed = true; });
 stream.on('end', () => {
-  if (failed || passed < 1) process.exitCode = 1;
+  if (failed || passed < 1) { process.stderr.write('__PORTFOLIO_TEST_FAILURE__\n'); process.exitCode = 1; }
   else process.stdout.write(JSON.stringify({ tests_run: passed }) + '\n');
 });
 stream.resume();
@@ -621,13 +636,14 @@ stream.resume();
 class BubblewrapVerifier:
     """Run exact trusted tests inside a networkless Linux namespace."""
 
-    def __init__(self, distribution=None, *, timeout=30):
+    def __init__(self, distribution=None, *, timeout=30, capture_failure=False):
         if distribution is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', distribution):
             raise ValueError('An exact provisioned WSL distribution is required.')
         if not 1 <= timeout <= 120:
             raise ValueError('Verification timeout is outside its bounds.')
         self.distribution = distribution
         self.timeout = timeout
+        self.capture_failure = capture_failure
 
     def _prefix(self):
         if os.name == 'nt':
@@ -713,6 +729,14 @@ class BubblewrapVerifier:
                                     raise InterruptedError('The sandboxed tests were cancelled.')
                                 raise DevelopmentError('The sandboxed tests timed out.')
                         if process.returncode != 0:
+                            if self.capture_failure:
+                                errors.seek(0, os.SEEK_END)
+                                end = errors.tell()
+                                errors.seek(max(0, end - 12000))
+                                output_text = errors.read().decode('utf-8', errors='replace')
+                                if '__PORTFOLIO_TEST_FAILURE__' in output_text:
+                                    from portfolio_autopilot.codex_relay.diagnostics import sanitize
+                                    raise CandidateTestFailure(sanitize(output_text.replace('__PORTFOLIO_TEST_FAILURE__', ''))[-6000:])
                             raise DevelopmentError('The sandboxed tests failed or the isolated runtime was unavailable.')
                     count = _test_result(output)
             except InterruptedError:

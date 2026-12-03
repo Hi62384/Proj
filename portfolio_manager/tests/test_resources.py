@@ -28,7 +28,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_waiting_turn_can_cancel_and_limits_survive_reconnect(self):
         limits = self.resources
-        limits.update(ai_turns=3, browser_sessions=4, max_workers=6, reduced=True, timeout_retries=2)
+        limits.update(ai_turns=3, browser_sessions=4, max_workers=6, reduced=True, timeout_retries=2, repair_retries=7)
         cancelled = Event()
         result = []
 
@@ -52,6 +52,7 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(persisted['ai_turns'], 3)
         self.assertEqual(persisted['max_workers'], 6)
         self.assertEqual(persisted['timeout_retries'], 2)
+        self.assertEqual(persisted['repair_retries'], 7)
         with self.assertRaises(ValueError):
             limits.update(ai_turns=3, browser_sessions=4, max_workers=6, reduced=True, timeout_retries=-1)
         self.assertEqual(persisted['effective_ai_turns'], 1)

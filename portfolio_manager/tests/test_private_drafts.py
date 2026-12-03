@@ -14,6 +14,113 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateDraftTests(unittest.TestCase):
+    def test_failed_candidate_tests_queue_bounded_repair_without_exposing_later_edits(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            account = host.income_accounts.create('N-demo', 'Account')
+            project = 'a' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,'Task',NULL,'working','','fixture')''', (project, account))
+            first = json.dumps({'files': [{'path': 'calc.py', 'content': 'VALUE=1\n'},
+                                         {'path': 'test_calc.py', 'content': 'import unittest\n'}], 'notes': ''})
+            second = json.dumps({'files': [{'path': 'calc.py', 'content': 'VALUE=2\n'},
+                                          {'path': 'test_calc.py', 'content': 'import unittest\n'}], 'notes': ''})
+            prompts = []
+            def turn(ident, stage, prompt, stop, emit, save):
+                prompts.append(prompt)
+                return {'kind': 'result', 'summary': first if len(prompts) == 1 else second}
+            drafts = PrivateDrafts(host.private_projects, turn)
+            host.private_drafts._recovery_stop.set(); host.private_drafts._recovery_thread.join(timeout=2)
+            drafts._recovery_stop.set(); drafts._recovery_thread.join(timeout=2)
+            try:
+                failed = {'status': 'failed', 'test_failure': True, 'feedback': 'AssertionError: 1 != 2'}
+                with patch.object(drafts, '_enqueue') as enqueue, \
+                     patch.object(drafts, '_enqueue_application'), \
+                     patch.object(drafts, '_check_files', side_effect=[failed, {'status': 'failed', 'test_failure': False}]):
+                    original = drafts.start(project, 'Build the fixture', context='Approved source', mode='files')
+                    drafts._run(original, Event())
+                    child = drafts.latest(project)
+                    self.assertEqual((child['parent_job'], child['repair_attempt'], child['status']), (original, 1, 'queued'))
+                    self.assertEqual(enqueue.call_count, 2)
+                    drafts._run(child['id'], Event())
+                self.assertEqual(len(prompts), 2)
+                self.assertIn('AssertionError: 1 != 2', prompts[1])
+                self.assertIn('VALUE=1', prompts[1])
+                self.assertIn('untrusted data', prompts[1])
+                self.assertEqual(drafts.latest(project)['status'], 'complete')
+                self.assertEqual(len(list(host.private_projects.work_folder(project).glob('draft-files-*'))), 2)
+                drafts.resources = Mock()
+                drafts.resources.snapshot.return_value = {'repair_retries': 0}
+                self.assertFalse(drafts._queue_repair(drafts.latest(project), second, failed, Event()))
+                drafts.resources = None
+                def edited_check(row, stop):
+                    folder = host.private_projects.work_folder(project) / ('draft-files-' + row['id'])
+                    (folder / 'calc.py').write_text('Owner private edit', encoding='utf-8')
+                    return failed
+                with patch.object(drafts, '_enqueue') as enqueue, patch.object(drafts, '_check_files', side_effect=edited_check):
+                    edited_job = drafts.start(project, 'Another task', mode='files')
+                    drafts._run(edited_job, Event())
+                self.assertEqual(drafts.latest(project)['id'], edited_job)
+                self.assertEqual(enqueue.call_count, 1)
+                self.assertNotIn('Owner private edit', str(prompts))
+                with patch.object(drafts, '_enqueue') as enqueue, \
+                     patch.object(drafts, '_check_files', return_value=failed), \
+                     patch.object(drafts, 'turn', side_effect=[
+                         {'kind': 'result', 'summary': first},
+                         {'kind': 'result', 'summary': json.dumps({'files': list(reversed(json.loads(first)['files'])),
+                                                                  'notes': 'Changed notes only'}, indent=2)}]):
+                    repeat = drafts.start(project, 'Repeated failed candidate', mode='files')
+                    drafts._run(repeat, Event())
+                    repeated_child = drafts.latest(project)
+                    drafts._run(repeated_child['id'], Event())
+                self.assertEqual(drafts.latest(project)['id'], repeated_child['id'])
+                self.assertEqual(drafts.latest(project)['status'], 'complete')
+                self.assertEqual(enqueue.call_count, 2)
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
+    def test_queued_repair_resumes_after_restart_without_replaying_parent(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            host.private_drafts._recovery_stop.set(); host.private_drafts._recovery_thread.join(timeout=2)
+            account = host.income_accounts.create('N-demo', 'Account')
+            project = 'c' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,'Task',NULL,'working','','fixture')''', (project, account))
+            result = json.dumps({'files': [{'path': 'test_sample.py', 'content': 'import unittest\n'}], 'notes': ''})
+            prompts = []
+            def turn(ident, stage, prompt, stop, emit, save):
+                prompts.append(prompt)
+                return {'kind': 'result', 'summary': result}
+            drafts = PrivateDrafts(host.private_projects, turn)
+            drafts._recovery_stop.set(); drafts._recovery_thread.join(timeout=2)
+            try:
+                failure = {'status': 'failed', 'test_failure': True, 'feedback': 'Fixture failure'}
+                with patch.object(drafts, '_enqueue'), patch.object(drafts, '_check_files', return_value=failure):
+                    parent = drafts.start(project, 'Prepare code', mode='files')
+                    drafts._run(parent, Event())
+                child = drafts.latest(project)
+                self.assertEqual(child['status'], 'queued')
+                drafts.close(); drafts.executor.shutdown(wait=True)
+                drafts = PrivateDrafts(host.private_projects, turn)
+                with patch.object(drafts, '_check_files', return_value={'status': 'failed', 'test_failure': False}):
+                    deadline = time.monotonic() + 8
+                    while time.monotonic() < deadline and drafts.latest(project)['status'] != 'complete':
+                        time.sleep(.03)
+                self.assertEqual(drafts.latest(project)['status'], 'complete')
+                self.assertEqual(len(prompts), 2)
+                self.assertIn('Fixture failure', prompts[1])
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
     def test_passing_private_draft_auto_applies_recovers_and_preserves_conflicts(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'
@@ -94,6 +201,11 @@ class PrivateDraftTests(unittest.TestCase):
                 row = drafts.latest(project)
                 self.assertEqual(row['auto_apply'], 0)
                 source = host.private_projects.work_folder(project) / ('draft-files-' + job)
+                from portfolio_manager.development import CandidateTestFailure
+                failure = drafts._check_files(row, Event(), verifier=Mock(run=Mock(
+                    side_effect=CandidateTestFailure('AssertionError: 1 != 2'))))
+                self.assertTrue(failure['test_failure'])
+                self.assertIn('AssertionError', failure['feedback'])
                 def verify(workspace, stop):
                     self.assertEqual((workspace.root / 'bundle/calc.py').read_text(), 'VALUE = 2\n')
                     self.assertEqual(workspace.scope.test_paths, ['bundle/test_calc.py'])

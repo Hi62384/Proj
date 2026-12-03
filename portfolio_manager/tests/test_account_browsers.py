@@ -121,6 +121,12 @@ class BrowserSite(BaseHTTPRequestHandler):
                      'Explicit local Playwright fixture opt-in is required')
 class RealAccountBrowserTests(unittest.TestCase):
     def test_worker_proposal_pauses_for_owner_and_dispatches_exactly_once(self):
+        self._check_worker_upload(uncertain=False)
+
+    def test_worker_upload_with_uncertain_result_resumes_after_owner_verification(self):
+        self._check_worker_upload(uncertain=True)
+
+    def _check_worker_upload(self, *, uncertain):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             repo = root / 'repo'
@@ -136,11 +142,14 @@ class RealAccountBrowserTests(unittest.TestCase):
 
             class Executor:
                 def run(self, claim, workspace, cancelled, emit, save_session):
-                    if 'acknowledged the exact reviewed file' not in (claim['checkpoint'] or ''):
+                    checkpoint = claim['checkpoint'] or ''
+                    if not any(mark in checkpoint for mark in ('acknowledged the exact reviewed file',
+                                                               'confirmed the approved action took effect')):
                         test.assertIn(TOOL_NAME, workspace.extra_tools)
                         _call(workspace, 'write', 'result.md', 'Exact approved attachment', 'new')
                         proposal = workspace.call_extra(TOOL_NAME, {
-                            'path': 'result.md', 'form': '1', 'reason': 'Upload the fictional task artifact.'})
+                            'path': 'result.md', 'form': '2' if uncertain else '1',
+                            'reason': 'Upload the fictional task artifact.'})
                         test.assertEqual(proposal['status'], 'prepared for owner approval')
                     else:
                         _call(workspace, 'write', 'result.md', 'Site acknowledged the reviewed artifact.', 'new')
@@ -159,7 +168,8 @@ class RealAccountBrowserTests(unittest.TestCase):
                     self.assertTrue(supervisor._run_turn(worker['id'], claim, Event()), supervisor.status())
                     request, = coordinator.snapshot()['requests']
                     self.assertEqual(request['action'], ACTION)
-                    self.assertIn(address + '/receive-file', request['scope'])
+                    endpoint = '/receive-uncertain' if uncertain else '/receive-file'
+                    self.assertIn(address + endpoint, request['scope'])
                     self.assertEqual(site.uploads, [])
                     self.assertIsNone(coordinator.claim(worker['id']))
                     with self.assertRaisesRegex(ValueError, 'Human Available'):
@@ -167,6 +177,19 @@ class RealAccountBrowserTests(unittest.TestCase):
                     coordinator.set_mode('human')
                     coordinator.resolve_request(request['id'], 'approve')
                     resumed = coordinator.claim(worker['id'])
+                    if uncertain:
+                        self.assertFalse(supervisor._run_turn(worker['id'], resumed, Event()))
+                        self.assertIsNone(coordinator.claim(worker['id']))
+                        project = coordinator.snapshot()['projects'][0]
+                        effect, = project['uncertain_effects']
+                        self.assertIn(endpoint, effect['scope'])
+                        self.assertEqual(len(site.uploads), 1)
+                        restarted = Coordinator(repo, coordinator.db_path)
+                        result = restarted.review_effect(project['project_id'], effect['id'], status='verified',
+                                                         note='The synthetic provider recorded the uploaded bytes.')
+                        self.assertTrue(result['requeued'])
+                        resumed = coordinator.claim(worker['id'])
+                        self.assertNotIn('synthetic provider', resumed['checkpoint'])
                     self.assertTrue(supervisor._run_turn(worker['id'], resumed, Event()), supervisor.status())
                     self.assertEqual(len(site.uploads), 1)
                     self.assertIn(b'Exact approved attachment', site.uploads[0][2])

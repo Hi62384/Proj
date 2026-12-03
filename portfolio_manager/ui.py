@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import sqlite3
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QTimer, Qt, QUrl
@@ -379,6 +380,12 @@ class ManagerPanel(QWidget):
         self.review_task = _button("Review interrupted task…", self._review_task)
         self.review_task.hide()
         detail_layout.addWidget(self.review_task, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.review_effect = _button('Review external action…', self._review_effect)
+        self.review_effect.hide()
+        detail_layout.addWidget(self.review_effect, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.effect_history = _button('External action history…', self._show_effect_history)
+        self.effect_history.hide()
+        detail_layout.addWidget(self.effect_history, alignment=Qt.AlignmentFlag.AlignLeft)
         self.verify_candidate = _button('Verify applied changes', self._verify_candidate)
         self.verify_candidate.hide()
         detail_layout.addWidget(self.verify_candidate, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -762,7 +769,11 @@ class ManagerPanel(QWidget):
     def _render_project(self):
         project = self._projects.get(self._selected_project)
         reviewable = self._reviewable(project)
-        self.review_task.setVisible(bool(reviewable))
+        uncertain = (project or {}).get('uncertain_effects', [])
+        self.review_effect.setVisible(bool(uncertain))
+        self.review_effect.setEnabled(not (project or {}).get('worker_id'))
+        self.effect_history.setVisible(bool((project or {}).get('has_effect_reviews')))
+        self.review_task.setVisible(bool(reviewable) and not uncertain)
         has_candidate = any((task.get('evidence') or {}).get('kind') == 'passed_test' for task in reviewable)
         self.review_task.setText('Review work…' if has_candidate else 'Review interrupted task…')
         self.verify_candidate.setVisible(bool(self.candidate_host and has_candidate))
@@ -808,6 +819,93 @@ class ManagerPanel(QWidget):
     def _reviewable(project):
         return [task for task in (project or {}).get("milestones", [])
                 if task.get("status") in {"blocked", "reconcile"}]
+
+    def _review_effect(self):
+        project_id = self._selected_project
+        effects = (self._projects.get(project_id) or {}).get('uncertain_effects', [])
+        if not effects:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Review external action')
+        dialog.resize(600, 460)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(_label('Check the account website before recording the outcome. '
+                                'Leave the action pending if you cannot verify what happened.', wrap=True))
+        action = QComboBox()
+        for effect in effects:
+            action.addItem(effect['action'], effect)
+        layout.addWidget(action)
+        scope = QPlainTextEdit()
+        scope.setReadOnly(True)
+        scope.setAccessibleName('Exact approved action')
+        layout.addWidget(scope, 1)
+
+        def show_scope():
+            effect = action.currentData()
+            scope.setPlainText(f"Approved cost CAD {effect['cost_cad']:g}\n\n{effect['scope']}")
+
+        action.currentIndexChanged.connect(show_scope)
+        show_scope()
+        outcome = QComboBox()
+        outcome.setAccessibleName('Verified external outcome')
+        outcome.addItem('Choose what you verified', None)
+        outcome.addItem('The action took effect', 'verified')
+        outcome.addItem('The action did not take effect', 'failed_verified')
+        layout.addWidget(outcome)
+        note = QPlainTextEdit()
+        note.setPlaceholderText('Describe what you checked on the website in up to 2,000 characters.')
+        note.setAccessibleName('Private verification note')
+        note.setMaximumHeight(95)
+        layout.addWidget(note)
+        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        save = controls.addButton('Record verified outcome', QDialogButtonBox.ButtonRole.AcceptRole)
+        save.setEnabled(False)
+
+        def update_save():
+            save.setEnabled(bool(outcome.currentData() and 0 < len(note.toPlainText().strip()) <= 2000))
+
+        outcome.currentIndexChanged.connect(update_save)
+        note.textChanged.connect(update_save)
+        controls.accepted.connect(dialog.accept)
+        controls.rejected.connect(dialog.reject)
+        layout.addWidget(controls)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self._act(self.coordinator.review_effect, project_id, action.currentData()['id'],
+                          status=outcome.currentData(), note=note.toPlainText().strip(),
+                          success='External outcome recorded.')
+        finally:
+            dialog.deleteLater()
+
+    def _show_effect_history(self):
+        project_id = self._selected_project
+        if not project_id:
+            return
+        try:
+            reviews = self.coordinator.reviewed_effects(project_id)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle('External action history')
+        dialog.resize(600, 460)
+        layout = QVBoxLayout(dialog)
+        detail = QPlainTextEdit()
+        detail.setReadOnly(True)
+        detail.setAccessibleName('Private external outcome history')
+        detail.setPlainText('\n\n'.join(
+            f"{datetime.fromtimestamp(row['updated_at']):%Y-%m-%d %H:%M} · {row['action']}\n"
+            + ('Took effect' if row['state'] == 'verified' else 'Did not take effect')
+            + f"\n{row['scope']}\n\n{row['owner_note']}"
+            for row in reviews))
+        layout.addWidget(detail)
+        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        controls.rejected.connect(dialog.reject)
+        layout.addWidget(controls)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _review_task(self):
         project_id = self._selected_project

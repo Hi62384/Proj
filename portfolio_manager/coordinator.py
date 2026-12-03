@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS effects (
     scope TEXT NOT NULL, cost_cad REAL NOT NULL, state TEXT NOT NULL, evidence TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(project_id,dedup_key)
 );
+CREATE TABLE IF NOT EXISTS effect_reviews (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id), owner_note TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS history (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT, worker_id TEXT,
     kind TEXT NOT NULL, detail TEXT NOT NULL, created_at REAL NOT NULL
@@ -941,6 +944,47 @@ class Coordinator:
             self._log(db, 'effect_' + status, effect_id, project_id=row['project_id'])
             return dict(db.execute('SELECT * FROM effects WHERE id=?', (effect_id,)).fetchone())
 
+    def review_effect(self, project_id, effect_id, *, status, note):
+        """Record the owner's provider check and release the task in one transaction."""
+        summaries = {
+            'verified': 'The owner checked the external provider and confirmed the approved action took effect.',
+            'failed_verified': 'The owner checked the external provider and confirmed the approved action did not take effect.',
+        }
+        if status not in summaries:
+            raise CoordinatorError('Choose the outcome you verified on the website.')
+        note = _text(note, 'verification note', 2000)
+        with self._database(write=True) as db:
+            self._expire(db)
+            if self._control(db)['mode'] != 'human':
+                raise CoordinatorError('Use Human Available mode to record the external result.')
+            effect = db.execute("""SELECT * FROM effects WHERE id=? AND project_id=?
+                AND state='uncertain'""", (effect_id, project_id)).fetchone()
+            if not effect:
+                raise CoordinatorError('This project’s external action is no longer awaiting review.')
+            if db.execute('SELECT 1 FROM leases WHERE project_id=?', (project_id,)).fetchone():
+                raise CoordinatorError('Wait for the active worker to release this project before recording the result.')
+            summary, now = summaries[status], time.time()
+            db.execute('INSERT INTO effect_reviews VALUES (?,?)', (effect_id, note))
+            db.execute('UPDATE effects SET state=?,evidence=?,updated_at=? WHERE id=?',
+                       (status, summary, now, effect_id))
+            requeued = False
+            if not self._unreconciled_effect(db, project_id):
+                changed = db.execute("""UPDATE tasks SET status='queued',
+                     checkpoint=? || CASE WHEN checkpoint IS NULL OR checkpoint='' THEN '' ELSE char(10) || checkpoint END,
+                     updated_at=?
+                     WHERE project_id=? AND id=? AND status IN ('blocked','reconcile')""",
+                                     (summary, now, project_id, effect['task_id']))
+                requeued = bool(changed.rowcount)
+            self._log(db, 'effect_owner_' + status, effect_id, project_id=project_id)
+            return {'requeued': requeued}
+
+    def reviewed_effects(self, project_id):
+        with self._database() as db:
+            return [dict(row) for row in db.execute("""SELECT effects.action,effects.scope,effects.state,
+                effects.updated_at,effect_reviews.owner_note
+                FROM effects JOIN effect_reviews ON effects.id=effect_reviews.effect_id
+                WHERE effects.project_id=? ORDER BY effects.updated_at DESC LIMIT 30""", (project_id,))]
+
     def reconcile_task(self, project_id, task_id, *, note):
         """Release a blocked or interrupted task after an owner reviews its state."""
         note = _text(note, 'reconciliation note')
@@ -1008,7 +1052,12 @@ class Coordinator:
             worker_leases = {row['worker_id']: row for row in leases.values()}
             tasks_by_id = self._tasks_by_id(db)
             verified = self._verified_projects(tasks_by_id)
-            uncertain = {row[0] for row in db.execute("SELECT DISTINCT project_id FROM effects WHERE state='uncertain'")}
+            uncertain = {}
+            for row in db.execute("""SELECT id,project_id,task_id,action,scope,cost_cad,created_at
+                FROM effects WHERE state='uncertain' ORDER BY created_at"""):
+                uncertain.setdefault(row['project_id'], []).append(dict(row))
+            reviewed = {row[0] for row in db.execute("""SELECT DISTINCT project_id FROM effects
+                JOIN effect_reviews ON effects.id=effect_reviews.effect_id""")}
             requests = [self._request(row) for row in db.execute("SELECT * FROM requests WHERE status IN ('pending','deferred') ORDER BY created_at")]
             waiting = {row['worker_id'] for row in requests}
             targets = dict(db.execute('SELECT worker_id, project_id FROM worker_targets').fetchall())
@@ -1029,6 +1078,8 @@ class Coordinator:
                          and pid not in uncertain and not any(row['status'] == 'reconcile' for row in rows)
                          and (not rows or self._ready_task(record, rows) is not None))
                 projects.append(self._project_view(record, rows, leases.get(pid), ready, pid in verified, pid in uncertain))
+                projects[-1]['uncertain_effects'] = uncertain.get(pid, [])
+                projects[-1]['has_effect_reviews'] = pid in reviewed
                 if control['stopped']:
                     projects[-1]['eligible'] = False
             completed = sum(p['status'] == 'completed' for p in projects)

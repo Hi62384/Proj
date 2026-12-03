@@ -60,7 +60,7 @@ class WorkerUploads:
         if not response:
             with self.coordinator._database() as db:
                 previous = db.execute("""SELECT evidence FROM effects WHERE project_id=? AND task_id=?
-                    AND action=? AND state='verified' ORDER BY updated_at DESC LIMIT 1""",
+                    AND action=? AND state IN ('verified','failed_verified') ORDER BY updated_at DESC LIMIT 1""",
                                       (claim['project_id'], claim['task_id'], ACTION)).fetchone()
             return previous['evidence'] if previous else None
         with self.coordinator._database() as db:

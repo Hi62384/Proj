@@ -231,6 +231,41 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaisesRegex(CoordinatorError, 'cannot be replayed'):
             restarted.begin_effect(worker, again['lease_token'], scope=request['scope'], **kwargs)
 
+    def test_owner_review_releases_only_the_verified_effect_and_protects_note(self):
+        self.manager.set_mode('human')
+        worker = self.worker('agency/deep')
+        claim = self.manager.claim(worker)
+        request = self.manager.request_human(worker, claim['lease_token'], action='Upload fixture',
+                                            reason='Owner review', scope='Exact fictional upload')
+        self.manager.resolve_request(request['id'], 'approve')
+        resumed = self.manager.claim(worker)
+        kwargs = {'approval_id': request['id'], 'dedup_key': 'fixture-upload', 'action': request['action'],
+                  'scope': request['scope']}
+        effect = self.manager.begin_effect(worker, resumed['lease_token'], **kwargs)
+        note = 'Private provider receipt detail'
+        with self.assertRaisesRegex(CoordinatorError, 'active worker'):
+            self.manager.review_effect(resumed['project_id'], effect['id'], status='failed_verified', note=note)
+        self.manager.finish(worker, resumed['lease_token'], outcome='blocked', summary='Interrupted')
+        restarted = Coordinator(self.repo)
+        with self.assertRaisesRegex(CoordinatorError, 'no longer awaiting'):
+            restarted.review_effect('OTHER-999', effect['id'], status='failed_verified', note=note)
+        row = next(p for p in restarted.snapshot()['projects'] if p['project_id'] == resumed['project_id'])
+        self.assertEqual(row['uncertain_effects'][0]['scope'], request['scope'])
+        self.assertEqual(restarted.review_effect(resumed['project_id'], effect['id'],
+                                                status='failed_verified', note=note), {'requeued': True})
+        with restarted._database() as db:
+            self.assertEqual(db.execute('SELECT owner_note FROM effect_reviews').fetchone()[0], note)
+            self.assertEqual(db.execute('SELECT status FROM requests WHERE id=?', (request['id'],)).fetchone()[0],
+                             'consumed')
+        next_claim = restarted.claim(worker)
+        self.assertNotIn(note, next_claim['checkpoint'])
+        self.assertIn('did not take effect', next_claim['checkpoint'])
+        self.assertIn('Interrupted', next_claim['checkpoint'])
+        self.assertEqual(restarted.reviewed_effects(resumed['project_id'])[0]['owner_note'], note)
+        self.assertEqual(restarted.reviewed_effects('OTHER-999'), [])
+        with self.assertRaisesRegex(CoordinatorError, 'cannot be replayed'):
+            restarted.begin_effect(worker, next_claim['lease_token'], **kwargs)
+
     def test_mode_revisions_invalidate_approval_and_stop_persists(self):
         self.manager.set_mode('human')
         worker = self.worker('agency/deep')

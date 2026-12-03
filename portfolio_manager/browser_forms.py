@@ -35,6 +35,7 @@ FORM = r'''e => {
    if (typeof value!=='string') return null;
    const controls=Array.from(elements).filter(c=>c.name===name && !c.matches(':disabled'));
    if (!controls.length) return null;
+   if (controls.some(c=>c.type==='hidden') && controls.some(c=>c.type!=='hidden')) return null;
    const hidden=controls.length>0 && controls.every(c=>c.type==='hidden');
    pairs.push({name,value,hidden});
  }
@@ -91,7 +92,12 @@ class StagedForm:
     def send(self, coordinator, account, permissions, cookies):
         url = self.target['url']
         body = urlencode([(p['name'], p['value']) for p in self.target['pairs']]).encode('ascii')
-        digest, endpoint = sha256(body).hexdigest(), display_url(url)
+        raw_digest = sha256(body).hexdigest()
+        # Verification tokens can rotate between attempts. They are excluded
+        # from the replay identity so unchanged owner-visible content is not
+        # silently sent twice after an uncertain outcome.
+        visible = urlencode([(p['name'], p['value']) for p in self.target['pairs'] if not p['hidden']]).encode('ascii')
+        digest, endpoint = sha256(visible).hexdigest(), display_url(url)
         address = urlsplit(url)
         started = False
 
@@ -102,10 +108,15 @@ class StagedForm:
                     account TEXT NOT NULL, endpoint TEXT NOT NULL, sha256 TEXT NOT NULL,
                     status TEXT NOT NULL, http_status INTEGER, timestamp TEXT NOT NULL,
                     PRIMARY KEY(account,endpoint,sha256))''')
+                # Prior versions stored a hash of the complete request body.
+                # It can still identify an exact replay with the same token.
+                if db.execute('''SELECT 1 FROM account_form_attempts WHERE account=? AND endpoint=?
+                                 AND sha256 IN (?,?)''', (account, endpoint, digest, raw_digest)).fetchone():
+                    raise Denied('This form content was already attempted. Check the site before taking further action.')
                 cursor = db.execute('''INSERT OR IGNORE INTO account_form_attempts
                     VALUES (?,?,?,'pending',NULL,CURRENT_TIMESTAMP)''', (account, endpoint, digest))
                 if not cursor.rowcount:
-                    raise Denied('This exact form was already attempted. Check the site before taking further action.')
+                    raise Denied('This form content was already attempted. Check the site before taking further action.')
             started = True
 
         def outcome(status, code):

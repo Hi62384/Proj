@@ -249,7 +249,7 @@ class AccountBrowserPanel(QWidget):
                   'acknowledged': 'HTTP acknowledgement'}
         dialog.setDetailedText('\n\n'.join(
             f"{item['timestamp']} UTC · {labels.get(item['status'], item['status'])} · HTTP {item['http_status'] or 'unknown'}\n"
-            f"POST {item['endpoint']}\nSHA-256 {item['sha256']}" for item in items) or 'No form attempts recorded.')
+            f"POST {item['endpoint']}\nAttempt fingerprint {item['sha256']}" for item in items) or 'No form attempts recorded.')
         dialog.exec()
 
     def _stage_upload(self):

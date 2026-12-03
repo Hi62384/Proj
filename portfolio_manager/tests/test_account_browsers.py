@@ -100,6 +100,7 @@ class BrowserSite(BaseHTTPRequestHandler):
             </form>
             <form action="/submit-uncertain" method="post">
               <label>Message <input name="message"></label>
+              <input type="hidden" name="csrf_token" value="first-token">
               <button type="submit">Uncertain submission</button>
             </form>
             <script>
@@ -281,6 +282,8 @@ class RealAccountBrowserTests(unittest.TestCase):
                         browsers.send_form(first, review['form_review']).result(timeout=20)
                     self.assertEqual(len(site.uploads), 1)
                     self.assertEqual(site.uploads[0][2], b'subject=Reviewed+draft&csrf_token=fixture-csrf&action=send')
+                    browsers._sessions[first].executor.submit(lambda: browsers._sessions[first].browser.page.evaluate(
+                        "document.querySelector('form[action=\"/submit-fixture\"] [name=csrf_token]').value='rotated-token'" )).result(timeout=10)
                     page = browsers.read(first, 'inspect').result(timeout=20)
                     field = next(row for row in page['controls'] if row['label'].strip() == 'Subject')
                     page = browsers.prepare(first, page['observation'], field['element'],
@@ -299,6 +302,8 @@ class RealAccountBrowserTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'HTTP 503'):
                         browsers.send_form(first, review['form_review']).result(timeout=20)
                     self.assertEqual(len(site.uploads), 2)
+                    browsers._sessions[first].executor.submit(lambda: browsers._sessions[first].browser.page.evaluate(
+                        "document.querySelector('form[action=\"/submit-uncertain\"] [name=csrf_token]').value='rotated-token'" )).result(timeout=10)
                     page = browsers.read(first, 'inspect').result(timeout=20)
                     target = next(row for row in page['submit_targets'] if row['label'] == 'Uncertain submission')
                     review = browsers.stage_form(first, page['observation'], target['element']).result(timeout=20)

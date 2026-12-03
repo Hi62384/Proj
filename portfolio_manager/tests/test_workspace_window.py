@@ -827,15 +827,21 @@ class WorkspaceWindowTests(unittest.TestCase):
             niche = 'business_portfolio/niches/demo'
             parent = create_project(repo, niche, 'Parent')
             child = create_project(repo, niche, 'Child', parent_project=parent['id'])
-            with (repo / child['path']).open('a', encoding='utf-8') as stream:
-                stream.write('\n## Deadline planning rationale\n\nFixture schedule depends on available capacity.\n')
+            from business_portfolio.tools.build_browser import parse_project
+            child_path = repo / child['path']
+            meta, body = parse_project(child_path.read_text(encoding='utf-8'))
+            meta['original_discovery_due_date'] = '2026-01-15'
+            meta['due_date'] = '2030-01-01'
+            child_path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body +
+                                  '\n## Deadline planning rationale\n\nFixture schedule depends on available capacity.\n', encoding='utf-8')
             window = self._open_window(repo, root / 'state')
             self.assertTrue(window.select(child['path']))
             item = window.tree.currentItem()
             self.assertEqual(item.data(0, ROLE), child['path'])
             self.assertEqual(item.parent().data(0, ROLE), parent['path'])
             self.assertTrue(item.parent().isExpanded())
-            self.assertIn('(UTC)', window.deadline_label.text())
+            self.assertIn('2030-01-01', window.deadline_label.text())
+            self.assertIn('2026-01-15 UTC', window.deadline_rationale.text())
             self.assertIn('Fixture schedule depends', window.deadline_rationale.text())
             self.assertIn('unverified', window.deadline_rationale.text())
             self.assertTrue(window.select(parent['path']))

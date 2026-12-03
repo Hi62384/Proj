@@ -157,6 +157,31 @@ if not result.wasSuccessful() or result.testsRun != 1:
                                 Mock(run=Mock(return_value=1)), self.cancelled)
         self.assertEqual(result['tests_run'], 1)
 
+    @unittest.skipUnless(os.environ.get('PORTFOLIO_TEST_SANDBOX'), 'requires the provisioned Linux sandbox')
+    def test_first_build_runs_real_sandbox_before_and_after_application(self):
+        folder = 'business_portfolio/niches/example/project-1/work'
+        work = self.repo / folder
+        work.mkdir(parents=True)
+        (work.parent / 'project.md').write_text('Project record\n', encoding='utf-8')
+        (work / '.gitkeep').write_text('', encoding='utf-8')
+        self.git('add', 'business_portfolio')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'new project')
+        workspace = DevelopmentWorkspace(self.repo, self.private, DevelopmentScope.discover(self.repo, folder),
+                                         self.cancelled, allow_new_files=True)
+        self.call(workspace, 'write', folder + '/app.py', 'value = 41\n', 'new')
+        self.call(workspace, 'write', folder + '/test_app.py',
+                  'from unittest import TestCase\nfrom app import value\n'
+                  'class Tests(TestCase):\n    def test_value(self): self.assertEqual(value, 42)\n', 'new')
+        verifier = BubblewrapVerifier(os.environ['PORTFOLIO_TEST_SANDBOX'] if os.name == 'nt' else None)
+        with self.assertRaisesRegex(DevelopmentError, 'failed'):
+            workspace.verify(verifier)
+        self.change(workspace, folder + '/app.py', 'value = 42\n')
+        evidence = workspace.verify(verifier)
+        self.assertEqual(candidate_review(self.repo, self.private, evidence['path'], evidence['sha256'])['test_provenance'], 'candidate')
+        apply_reviewed_candidate(self.repo, self.private, evidence['path'], evidence['sha256'])
+        self.assertEqual(verify_applied(self.repo, self.private, evidence['path'], evidence['sha256'],
+                                        verifier, self.cancelled)['tests_run'], 1)
+
     def test_owner_review_applies_only_unchanged_verified_candidate(self):
         workspace = self.workspace()
         self.implement(workspace)

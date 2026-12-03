@@ -245,3 +245,23 @@ class ContentHistory:
                               WHERE o.publication_id=? AND c.account_id=? ORDER BY o.observed_on DESC""",
                               (publication, account))
             return [dict(row, metrics=json.loads(row['metrics'])) for row in rows]
+
+    def progression(self, account):
+        """Count publications with comparable observations and any recorded counter growth."""
+        self._require()
+        comparable = growing = 0
+        with self.coordinator._database() as db:
+            pairs = db.execute("""WITH ranked AS (
+                    SELECT o.publication_id,o.metrics,ROW_NUMBER() OVER (
+                        PARTITION BY o.publication_id ORDER BY o.observed_on DESC) AS position
+                    FROM channel_observations o JOIN channel_publications p ON p.id=o.publication_id
+                    JOIN channel_content c ON c.id=p.content_id WHERE c.account_id=?
+                ) SELECT newer.metrics,older.metrics FROM ranked newer JOIN ranked older
+                    ON newer.publication_id=older.publication_id
+                    WHERE newer.position=1 AND older.position=2""", (account,))
+            for current, prior in pairs:
+                new, old = json.loads(current), json.loads(prior)
+                shared = new.keys() & old.keys() & METRICS.keys()
+                comparable += bool(shared)
+                growing += any(new[name] > old[name] for name in shared)
+        return comparable, growing

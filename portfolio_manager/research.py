@@ -116,8 +116,9 @@ class ResearchJobs:
         return self._start(selection, request)
 
     def start_account(self, selection, niche_selection, *, instructions='', budget='100', days=21,
-                      review_only=False, run_id=None):
+                      review_only=False, run_id=None, reviewed_evidence=None):
         from .accounts import Accounts
+        from .management_evidence import checked_evidence
         self._validate_request(instructions, budget, days)
         ident = account_selection_id(selection)
         account = Accounts(self.coordinator).get(ident) if ident else None
@@ -128,6 +129,8 @@ class ResearchJobs:
                        niche=niche['path'], model=income_model({'niche_path': niche['path']}))
         if review_only:
             request['review_only'] = True
+        if reviewed_evidence is not None:
+            request['reviewed_evidence'] = checked_evidence(reviewed_evidence)
         return self._start(selection, request, run_id=run_id)
 
     def _validate_request(self, instructions, budget, days):
@@ -292,7 +295,8 @@ class ResearchJobs:
                               'Use its public projects and owner instructions to identify gaps and existing work. '
                               'Recommend waiting when evidence is insufficient. Propose only kind=project in the exact '
                               'selected niche. Every new project will be owned by the existing account. '
-                              'Private account facts and communications are unavailable, so do not speculate about them.')
+                              'Use only the approved account evidence present in the supplied context. '
+                              'Individual financial records and communications are unavailable.')
             if request.get('review_only'):
                 directive = ('Review this ongoing account using public information and its public projects. '
                              'Apply any owner instructions in the supplied context. '
@@ -311,6 +315,18 @@ class ResearchJobs:
                     'platforms (string list), checks (phase_1, phase_2 and phase_3 all approved after verification). '
                     'These create local planning records only. Never claim registration, external permissions, or execution. '
                     'Stay within the selected niche or one of its descendants and the combined cost ceiling.'
+                )
+            if request.get('reviewed_evidence'):
+                from .management_evidence import checked_evidence
+                context['reviewed_account_evidence'] = checked_evidence(request['reviewed_evidence'])
+                directive += (
+                    ' The owner-approved account evidence describes recorded observations only. '
+                    'Use it to prioritize practical follow-up and compare against the account’s visible projects. '
+                    'Missing observations describe measurement gaps. Counter growth describes recorded change '
+                    'between two observations. Account for unequal observation intervals and limited coverage. '
+                    'Identify assumptions, use separate public '
+                    'sources to verify project proposals, and keep these local signals out of candidate titles, '
+                    'project bodies, and source lists. Keep the private review report and public project plans separate.'
                 )
             return text + '\n\n' + directive + '\n\n' + json.dumps(context, ensure_ascii=False)
         context = dict(BASE_SHA256=request['hash'], BUDGET_CEILING_CAD=request['budget'],

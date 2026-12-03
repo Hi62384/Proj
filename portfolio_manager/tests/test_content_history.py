@@ -8,6 +8,7 @@ import unittest
 from business_portfolio.tools.build_browser import parse_project
 from portfolio_manager.content_history import CONTENT_PATH
 from portfolio_manager.integration import ManagerHost
+from portfolio_manager.management_evidence import build_evidence
 from portfolio_manager.project_lifecycle import set_phase
 from portfolio_manager.project_management import create_project
 from portfolio_manager.tests.test_runner import _record
@@ -83,6 +84,19 @@ class ContentHistoryTests(unittest.TestCase):
                 self.assertEqual(history.summary(owner)[0]['monetization']['status'], 'eligible')
                 self.assertEqual(history.summary(other), [])
                 self.assertEqual(host.finances.report('.')['amounts'], {})
+                host.finances.record(owner.replace('-', ':', 1), kind='revenue', reference='Private invoice fixture',
+                                     occurred='2026-01-07', amount='8765.43', note='Private business detail')
+                evidence = build_evidence(host, owner)
+                self.assertEqual(evidence['history'], {'completed_projects': 1})
+                self.assertEqual(evidence['content']['publications_with_comparable_metrics'], 1)
+                self.assertEqual(evidence['content']['publications_with_metric_growth'], 1)
+                self.assertEqual(evidence['finances']['operating_contribution'], 'positive')
+                self.assertFalse(evidence['finances']['received_payment_recorded'])
+                self.assertEqual(build_evidence(host, other)['history'], {'completed_projects': 0})
+                exported = json.dumps(evidence)
+                for private in ('8765', '810', 'Private invoice fixture', 'Private business detail',
+                                'First dashboard reading', url, owner):
+                    self.assertNotIn(private, exported)
 
                 host.schedules.configure(owner, 'content', hours=168, enabled=True)
                 host.schedules.run_now(owner, 'content')

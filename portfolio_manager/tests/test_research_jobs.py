@@ -185,9 +185,14 @@ class ResearchJobTests(unittest.TestCase):
         accounts = Accounts(self.coordinator)
         account_id = accounts.create('N-demo', 'Established account', purpose='A private customer reference')
         selection = account_id.replace('-', ':', 1)
+        evidence = {'history': {'completed_projects': 2}}
+        stages = []
         def turn(ident, stage, prompt, stop, emit, save_thread):
+            stages.append(stage)
             self.assertIn('one existing ongoing account', prompt)
             self.assertNotIn('A private customer reference', prompt)
+            context = json.loads(prompt.rsplit('\n\n', 1)[-1])
+            self.assertEqual(context['reviewed_account_evidence'], evidence)
             url = 'https://example.test/' + stage
             emit('RESEARCH_SOURCE_OPENED', url)
             project = dict(title='Verified next project', body=VERIFIED_BODY + '\n' + url,
@@ -197,8 +202,12 @@ class ResearchJobTests(unittest.TestCase):
                           candidates=[dict(kind='project', niche='demo', project=project)])
             return {'kind': 'result', 'summary': json.dumps(result)}
         jobs = self.jobs(turn)
-        jobs.start_account(selection, 'business_portfolio/niches/demo')
+        with self.assertRaisesRegex(ValueError, 'unsupported data'):
+            jobs.start_account(selection, 'business_portfolio/niches/demo',
+                               reviewed_evidence={'history': {'completed_projects': 'private customer reference'}})
+        jobs.start_account(selection, 'business_portfolio/niches/demo', reviewed_evidence=evidence)
         self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        self.assertEqual(stages, ['1a', '1b'])
         rows = load_portfolio(self.repo / 'business_portfolio')['records']
         project, = [row for row in rows if row['title'] == 'Verified next project']
         self.assertEqual(project['account_id'], account_id)

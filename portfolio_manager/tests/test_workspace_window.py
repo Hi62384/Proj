@@ -284,6 +284,45 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_account_management_reviews_evidence_before_dispatch(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-104')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Fixture account')
+            other = window.host.income_accounts.create('N-demo', 'Other account')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+
+            def manage():
+                window.manage_account_research.click()
+                window._management_evidence_future[1].result(timeout=5)
+                window._finish_management_evidence()
+
+            with patch.object(window, '_review_management_evidence', return_value=None) as review, patch.object(
+                    window.host.research, 'start_account') as start:
+                manage()
+                start.assert_not_called()
+                self.assertIn('finances', review.call_args.args[0])
+                review.return_value = {'history': {'completed_projects': 0}}
+                manage()
+                self.assertEqual(start.call_args.args[0], account.replace('-', ':', 1))
+                self.assertEqual(start.call_args.kwargs['reviewed_evidence'], review.return_value)
+                start.reset_mock()
+                review.return_value = {}
+                manage()
+                self.assertNotIn('reviewed_evidence', start.call_args.kwargs)
+                start.reset_mock()
+                review.reset_mock()
+                window.manage_account_research.click()
+                pending = window._management_evidence_future[1]
+                self.assertTrue(window.select(other.replace('-', ':', 1)))
+                pending.result(timeout=5)
+                window._finish_management_evidence()
+                review.assert_not_called()
+                start.assert_not_called()
+            window._test_close()
+
     def test_job_applications_scoped_to_remote_search_and_research_saves_report_only(self):
         from portfolio_manager.applications_dialog import ApplicationsDialog
         from portfolio_manager.tests.test_applications import employment_fixture, move_fixture, verify_fixture

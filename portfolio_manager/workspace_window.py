@@ -342,6 +342,7 @@ class WorkspaceWindow(QMainWindow):
         self._signature_future = None
         self._next_signature_check = 0.0
         self._research_prompt = None
+        self._management_evidence_future = None
         self._budget_setting = self.repo / 'business_portfolio' / '.research_prompt_budget'
         self._days_setting = self.repo / 'business_portfolio' / '.research_prompt_days'
         self._entry_future = self._pool.submit(self._load_navigation_entries, self.repo)
@@ -798,7 +799,7 @@ class WorkspaceWindow(QMainWindow):
         self.start_research = QPushButton('Start integrated research')
         self.start_research.clicked.connect(self._start_integrated_research)
         self.manage_account_research = QPushButton('Manage account')
-        self.manage_account_research.clicked.connect(lambda: self._launch_integrated_research(''))
+        self.manage_account_research.clicked.connect(self._manage_account)
         self.resume_research = QPushButton('Resume research')
         self.resume_research.clicked.connect(lambda: self._research_control('resume'))
         self.stop_research = QPushButton('Stop research')
@@ -1418,6 +1419,7 @@ class WorkspaceWindow(QMainWindow):
     def sync(self):
         try:
             self._finish_worker_start()
+            self._finish_management_evidence()
             if time.monotonic() >= self._next_account_check:
                 self._next_account_check = time.monotonic() + 1
                 self._sync_account_tree()
@@ -2018,7 +2020,74 @@ class WorkspaceWindow(QMainWindow):
             return
         self._launch_integrated_research(instructions)
 
-    def _launch_integrated_research(self, instructions):
+    def _manage_account(self):
+        from .management_evidence import build_evidence
+
+        selection = self.workspace_state['selection']
+        account = account_selection_id(selection)
+        if not account or self._management_evidence_future is not None:
+            return
+        self.manage_account_research.setEnabled(False)
+        self._management_evidence_future = (selection, self._pool.submit(build_evidence, self.host, account))
+
+    def _finish_management_evidence(self):
+        if self._management_evidence_future is None:
+            return
+        selection, future = self._management_evidence_future
+        if not future.done():
+            return
+        self._management_evidence_future = None
+        self.manage_account_research.setEnabled(True)
+        if self.workspace_state['selection'] != selection:
+            return
+        try:
+            evidence = future.result()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+            return
+        approved = self._review_management_evidence(evidence)
+        if approved is not None and self.workspace_state['selection'] == selection:
+            self._launch_integrated_research('', reviewed_evidence=approved)
+
+    def _review_management_evidence(self, evidence):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Review account evidence')
+        dialog.resize(520, 320)
+        layout = QVBoxLayout(dialog)
+        text = QLabel('Select the account summaries to share with Codex for this review. '
+                      'Leave all boxes clear to use public research only.')
+        text.setWordWrap(True)
+        layout.addWidget(text)
+        choices = {}
+        titles = {'history': 'Completed work', 'content': 'Content performance', 'finances': 'Financial indicators'}
+        for section, values in evidence.items():
+            choice = choices[section] = QCheckBox(titles[section])
+            layout.addWidget(choice)
+            lines = []
+            for key, value in values.items():
+                if type(value) is bool:
+                    value = 'Yes' if value else 'No'
+                elif isinstance(value, list):
+                    value = ', '.join(value) or 'None recorded'
+                lines.append(f"{key.replace('_', ' ').capitalize()}  {value}")
+            details = QLabel('\n'.join(lines))
+            details.setTextFormat(Qt.TextFormat.PlainText)
+            details.setWordWrap(True)
+            layout.addWidget(details)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Start management research')
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                return {section: evidence[section] for section, choice in choices.items() if choice.isChecked()}
+            return None
+        finally:
+            dialog.deleteLater()
+
+    def _launch_integrated_research(self, instructions, *, reviewed_evidence=None):
         try:
             selection = self.workspace_state['selection']
             settings = dict(instructions=instructions, budget=self.research_budget.text().strip(),
@@ -2029,6 +2098,8 @@ class WorkspaceWindow(QMainWindow):
                 niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), None)
                 if not niche:
                     raise ValueError('The selected account has no active niche.')
+                if reviewed_evidence:
+                    settings['reviewed_evidence'] = reviewed_evidence
                 self.host.research.start_account(selection, niche, **settings)
             elif project_record_leaf(selection):
                 self.host.research.start_project(selection, **settings)

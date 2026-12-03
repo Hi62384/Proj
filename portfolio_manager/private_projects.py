@@ -154,11 +154,11 @@ class PrivateProjects:
                        state, parent_id, progress_percent, platform_tags
                 FROM private_account_projects ORDER BY title COLLATE NOCASE,id""")]
 
-    def create_child(self, parent_id, title, *, due, notes=''):
+    def create_child(self, parent_id, title, *, due=None, notes=''):
         self._require_private_storage()
         title, due = _title(title), _due(due)
-        if not due or not isinstance(notes, str) or len(notes) > 20_000:
-            raise ValueError('Provide a deadline and up to 20,000 characters of initial instructions.')
+        if not isinstance(notes, str) or len(notes) > 20_000:
+            raise ValueError('Provide up to 20,000 characters of initial instructions.')
         with self.coordinator._database(write=True) as db:
             parent = db.execute("SELECT account_id FROM private_account_projects WHERE id=? AND state!='complete'",
                                 (parent_id,)).fetchone()

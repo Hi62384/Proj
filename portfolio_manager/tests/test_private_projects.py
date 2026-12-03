@@ -36,6 +36,9 @@ class PrivateProjectTests(unittest.TestCase):
             self.assertEqual(current['deadline_source'], 'planning')
             self.assertEqual(current['deadline_timezone'], 'UTC')
             self.assertIsNone(current['latest_due'])
+            child = host.private_projects.create_child(ident, 'Planned follow-up')
+            self.assertEqual(host.private_projects.get(child)['due_date'], expected)
+            self.assertEqual(host.private_projects.get(child)['deadline_source'], 'planning')
             with self.assertRaisesRegex(ValueError, 'cannot be cleared'):
                 host.private_projects.save(ident, revision=0, title=current['title'], due='',
                                            state='planned', notes='Still waiting for external date')

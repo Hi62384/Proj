@@ -178,6 +178,13 @@ class Accounts:
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
 
+    def history_revision(self, ident):
+        """Cheap change marker for append-only retained history across windows."""
+        with self.coordinator._database() as db:
+            row = db.execute('''SELECT COUNT(*) AS count, MAX(rowid) AS latest
+                                FROM income_account_history WHERE account_id=?''', (ident,)).fetchone()
+            return row['count'], row['latest']
+
     def project_child_outcomes(self, parent_id):
         with self.coordinator._database() as db:
             return [json.loads(row['payload']) for row in db.execute("""

@@ -620,8 +620,13 @@ if (Number(process.versions.node.split('.')[0]) < 22) {
 }
 const stream = run({ files: process.argv.slice(1), concurrency: 1, isolation: 'none' });
 stream.on('test:pass', event => {
+  // Node also emits a passing file wrapper when a file registers no tests.
+  // Recent Node versions attach a synthetic source position to that wrapper,
+  // so the presence of a filename and line alone is not evidence of a test.
+  const fileWrapper = event.nesting === 0 && event.name === event.file &&
+    event.line === 1 && event.column === 1;
   if (event.details.type === 'test' && typeof event.file === 'string' &&
-      Number.isInteger(event.line) && !event.skip && !event.todo) passed++;
+      Number.isInteger(event.line) && !fileWrapper && !event.skip && !event.todo) passed++;
 });
 stream.on('test:fail', event => { failed = true; process.stderr.write(String(event.details?.error?.message || 'Test failed').slice(0, 2000) + '\n'); });
 stream.on('error', () => { failed = true; });

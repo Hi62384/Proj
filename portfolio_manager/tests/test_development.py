@@ -500,6 +500,9 @@ if not result.wasSuccessful() or result.testsRun != 1:
             ("require('node:test').skip('skip', () => {});\n", False),
             ("require('node:test')('fails', () => { throw Error('failed'); });\n", False),
             ("module.exports = 1;\n", False),
+            ("require('node:assert').strictEqual(1, 1);\n", False),
+            ("require('node:test').describe('empty suite', () => {});\n", False),
+            ("require('node:test').describe('suite', () => { require('node:test').it('works', () => {}); });\n", True),
         ):
             with self.subTest(contents=contents):
                 fixture.write_text(contents, encoding='utf-8')

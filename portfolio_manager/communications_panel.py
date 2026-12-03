@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
@@ -46,16 +46,16 @@ class CommunicationsPanel(QWidget):
         self.body.setMaximumHeight(185)
         self.body.setAccessibleName('Selected message')
         content.addWidget(self.body)
-        review = QHBoxLayout()
+        review = QGridLayout()
         self.mark_reviewed = QPushButton('Mark reviewed')
         self.mark_reviewed.clicked.connect(self._mark_reviewed)
         self.save_assignment = QPushButton('Save or update private assignment')
         self.save_assignment.clicked.connect(self._assignment)
         self.analyze = QPushButton('Analyze excerpt with Codex')
         self.analyze.clicked.connect(self._analyze)
-        review.addWidget(self.mark_reviewed)
-        review.addWidget(self.save_assignment)
-        review.addWidget(self.analyze)
+        review.addWidget(self.mark_reviewed, 0, 0)
+        review.addWidget(self.save_assignment, 0, 1)
+        review.addWidget(self.analyze, 1, 0, 1, 2)
         content.addLayout(review)
         self.project = QPushButton('Open or create private project…')
         self.project.clicked.connect(self._private_project)

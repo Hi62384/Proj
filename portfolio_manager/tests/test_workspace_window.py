@@ -41,6 +41,147 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            project = _record(repo, 'DEMO-001').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Science channel',
+                                                       purpose='Original science videos', platforms=['YouTube'])
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            window.show()
+            for width, height in ((1280, 800), (900, 650)):
+                window.resize(width, height)
+                self.app.processEvents()
+                self.assertLessEqual(window.minimumSizeHint().height(), height)
+                for button in (window.quick_project, window.quick_franchise, window.quick_research,
+                               window.quick_manage, window.quick_inbox):
+                    self.assertTrue(button.isVisible())
+                    self.assertGreaterEqual(button.height(), 26)
+                    self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
+                self.assertIn('Original science videos', window.franchise_overview.toPlainText())
+            window._open_detail_tab('chat')
+            window.sync()
+            self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['chat'])
+            self.assertTrue(window.select(project))
+            self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['overview'])
+            self.assertTrue(window.quick_workers.isVisible())
+            self.assertTrue(window.quick_manage.isHidden())
+            window._test_close()
+
+    def test_research_my_idea_receives_reviewed_franchise_context(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-001')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Science channel',
+                                                       purpose='Original science videos', platforms=['YouTube'])
+            selection = account.replace('-', ':', 1)
+            self.assertTrue(window.select(selection))
+            reviewed = {'profile': {'title': 'Science channel', 'purpose': 'Original science videos',
+                                    'status': 'planning', 'platforms': ['YouTube']}}
+            with patch.object(window, '_ask_idea', return_value=('Explain black holes', True)), \
+                    patch.object(window, '_review_management_evidence', return_value=reviewed) as review, \
+                    patch.object(window.host.research, 'start_account') as start:
+                window._start_integrated_research()
+                start.assert_not_called()
+                window._management_evidence_future[1].result(timeout=5)
+                window._finish_management_evidence()
+                self.assertEqual(review.call_args.args[0]['profile'], reviewed['profile'])
+                start.assert_called_once()
+                self.assertEqual(start.call_args.args[0], selection)
+                self.assertEqual(start.call_args.kwargs['instructions'], 'Explain black holes')
+                self.assertEqual(start.call_args.kwargs['reviewed_evidence'], reviewed)
+            window._test_close()
+
+    def test_franchise_overview_refreshes_status_and_newest_retained_outcomes(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-001')
+            window = self._open_window(repo, root / 'state')
+            accounts = window.host.income_accounts
+            account = accounts.create('N-demo', 'Science channel')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertIn('Planning', window.franchise_overview.toPlainText())
+            accounts.update_status(account, 'paused', expected='planning')
+            window._sync_account_tree()
+            self.assertIn('Paused', window.franchise_overview.toPlainText())
+            for day in range(1, 22):
+                accounts.record_event(account, f'finished:{day}', 'project_completed',
+                    dict(id=f'DEMO-{day:03d}', title=f'Episode {day:02d}', completed_at=f'2026-11-{day:02d}',
+                         description='Saved outcome'))
+            window._sync_account_tree()
+            overview = window.franchise_overview.toPlainText()
+            self.assertLess(overview.index('Episode 21'), overview.index('Episode 20'))
+            self.assertIn('Episode 07', overview)
+            self.assertNotIn('Episode 06', overview)
+            self.assertIn('Episode 01', window.account_history.toPlainText())
+            # An unchanged refresh does not reset the reader's scroll position.
+            with patch.object(window, '_show_income_account') as render:
+                window._sync_account_tree()
+                render.assert_not_called()
+            window._test_close()
+
+    def test_tree_progress_and_deadline_refresh_after_record_changes(self):
+        from business_portfolio.tools.build_browser import parse_project
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            path = _record(repo, 'DEMO-001')
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(path.relative_to(repo).as_posix()))
+            item = window.tree.currentItem()
+            meta, body = parse_project(path.read_text(encoding='utf-8'))
+            meta.update(workflow_version=3, project_phase='working_phase_4', due_date='2030-07-01')
+            path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+            window._refresh_project_phase_rows()
+            self.assertEqual(item.text(1), '75%')
+            self.assertEqual(item.text(2), '2030-07-01')
+            window._test_close()
+
+    def test_finished_receipts_keep_niche_scope_filters_and_full_detail(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            parent = _record(repo, 'DEMO-001').relative_to(repo).as_posix()
+            other = repo / 'business_portfolio/niches/other'
+            other.mkdir()
+            (other / 'NICHE.json').write_text(json.dumps({'id': 'N-other', 'path': 'other', 'title': 'Other',
+                'parent': None, 'priority': 1, 'working': False}), encoding='utf-8')
+            base = repo / 'business_portfolio/completed_projects'
+            base.mkdir()
+            for ident, niche, parent_id in (('DEMO-090', 'demo', None), ('DEMO-091', 'demo', 'DEMO-001'),
+                                             ('OTHER-090', 'other', None)):
+                receipt = dict(id=ident, title='Retained ' + ident, project_phase='complete',
+                               completed_at='2026-11-01', niche_id='N-' + niche, niche_path=niche,
+                               parent_id=parent_id, priority='P1', due_date='2030-01-01',
+                               platform_tags=['YouTube'], description='Finished fixture',
+                               completed_record='Full research and verified phase evidence ' + ident,
+                               source_project=f'business_portfolio/niches/{niche}/{ident.lower()}/project.md',
+                               artifact_directory=f'.local/completed/{ident}/work')
+                (base / (ident + '.json')).write_text(json.dumps(receipt), encoding='utf-8')
+            window = self._open_window(repo, root / 'state')
+            window.work_type_filter.setCurrentIndex(window.work_type_filter.findData('finished'))
+            self.assertTrue(window.select('business_portfolio/niches/demo'))
+            self.assertEqual({row[1] for row in window._working_rows(set())}, {'DEMO-090', 'DEMO-091'})
+            self.assertTrue(window.select(parent))
+            self.assertEqual([row[1] for row in window._working_rows(set())], ['DEMO-091'])
+            self.assertTrue(window.select('business_portfolio/niches/other'))
+            self.assertEqual([row[1] for row in window._working_rows(set())], ['OTHER-090'])
+            window.work_platform_filter.setText('GitHub')
+            self.assertEqual(window._working_rows(set()), [])
+            window.work_platform_filter.setText('YouTube')
+            window.work_priority.setCurrentText('P2')
+            self.assertEqual(window._working_rows(set()), [])
+            window.work_priority.setCurrentText('P1')
+            self.assertEqual(len(window._working_rows(set())), 1)
+            selection = 'business_portfolio/completed_projects/DEMO-090.json'
+            self.assertTrue(window.select(selection))
+            self.assertIn('Full research and verified phase evidence DEMO-090', window.completed_detail.toPlainText())
+            self.assertIn('.local/completed/DEMO-090/work', window.completed_detail.toPlainText())
+            item = window.tree.currentItem()
+            self.assertEqual(item.text(1), '100%')
+            self.assertEqual(item.parent().data(0, ROLE), 'business_portfolio/niches/demo')
+            window._test_close()
+
     def test_worker_manager_uses_selected_project_and_displays_all_workers(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1481,13 +1622,14 @@ class WorkspaceWindowTests(unittest.TestCase):
             window.project_working.setChecked(True)
             self.assertIs(window.tree.topLevelItem(0), tree_root)
             self.assertEqual(window.working_projects_list.count(), 1)
-            self.assertIn('Fictional DEMO-090', window.working_projects_list.item(0).text())
+            self.assertEqual(window.working_projects_list.item(0).text(), '')
+            self.assertIn('Fictional DEMO-090', window.working_projects_list.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
             row = window.working_projects_list.itemWidget(window.working_projects_list.item(0))
             self.assertIsNotNone(row.findChild(QProgressBar))
             self.assertTrue(window.select(two))
             self.assertFalse(window.project_working.isChecked())
             self.assertEqual(window.working_projects_list.count(), 1)
-            self.assertIn('Fictional DEMO-091', window.working_projects_list.item(0).text())
+            self.assertIn('Fictional DEMO-091', window.working_projects_list.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
             self.assertTrue(window.select('business_portfolio/niches'))
             window.working_projects_list.itemClicked.emit(window.working_projects_list.item(0))
             self.assertEqual(window.workspace_state['selection'], one)
@@ -1546,7 +1688,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             rows = window._working_rows({'DEMO-090', 'DEMO-091', 'DEMO-092'})
             self.assertEqual([row[1] for row in rows], ['DEMO-091', 'DEMO-090', 'DEMO-092', account])
             self.assertIn('Overdue', rows[0][5])
-            self.assertIn('Active account', rows[-1][5])
+            self.assertIn('Active franchise', rows[-1][5])
             window.work_status.setCurrentText('Active')
             self.assertEqual([row[1] for row in window._working_rows({'DEMO-090'})], [account])
             window.work_status.setCurrentText('Paused')
@@ -2649,7 +2791,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertEqual(window.phase_selector.currentData(), 'working_phase_2')
                 self.assertEqual([window.view_mode.itemText(i)
                                   for i in range(window.view_mode.count())],
-                                 ['Projects', 'Completed Projects', 'Files'])
+                                 ['Projects', 'Finished Projects', 'Files'])
                 window.phase_selector.setCurrentIndex(window.phase_selector.findData('working_phase_3'))
                 from PySide6.QtWidgets import QMessageBox
                 with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
@@ -2704,7 +2846,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertNotIn('architecture.html', [name for name, _ in project_entries(repo)])
                 # Browse ordinary files through a separate view.
                 self.assertEqual([window.view_mode.itemText(i) for i in range(window.view_mode.count())],
-                                 ['Projects', 'Completed Projects', 'Files'])
+                                 ['Projects', 'Finished Projects', 'Files'])
                 window.view_mode.setCurrentIndex(window.view_mode.findData('files'))
                 window._change_view()
                 deadline = perf_counter() + 3

@@ -730,8 +730,14 @@ class WorkspaceWindowTests(unittest.TestCase):
             facts = {key: 'Fixture ' + label for key, label in EVIDENCE.items()}
             window.host.contracts.review(account, ident, revision=0, evidence=facts)
             dialog = ContractsDialog(window, window.host.contracts, account)
-            with patch('portfolio_manager.contracts_dialog.review_excerpt', return_value='Approved') as review:
+            sent = []
+            dialog.proposal_requested.connect(sent.append)
+            with patch('portfolio_manager.contracts_dialog.review_excerpt', return_value='Approved excerpt only') as review:
                 dialog._draft()
+            self.assertEqual(sent, ['Approved excerpt only'])
+            with patch('portfolio_manager.contracts_dialog.review_excerpt', return_value=None):
+                dialog._draft()
+            self.assertEqual(sent, ['Approved excerpt only'])
             preview = review.call_args.args[1]
             self.assertIn('https://example.invalid/listing', preview)
             self.assertIn('Customer legitimacy', preview)

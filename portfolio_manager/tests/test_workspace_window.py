@@ -1363,6 +1363,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             niche = 'business_portfolio/niches/demo'
             parent = create_project(repo, niche, 'Tool', accounts=accounts, account_id=ident)
             child = create_project(repo, niche, 'Plugin', accounts=accounts, parent_project=parent['id'])
+            subsidiary = accounts.create('N-demo', 'Plugin franchise', parent_id=child['id'])
+            subsidiary_selection = subsidiary.replace('-', ':', 1)
+            accounts.update_status(subsidiary, 'active', expected='planning')
             path = repo / child['path']
             meta, body = parse_project(path.read_text(encoding='utf-8'))
             meta.update(platforms_proposed=['Godot', 'GitHub'], due_date='2000-01-01')
@@ -1377,6 +1380,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(window.select(child['path']))
             child_item = window.tree.currentItem()
             self.assertEqual(child_item.parent().parent().data(0, ROLE), selection)
+            self.assertEqual(child_item.child(0).data(0, ROLE), subsidiary_selection)
+            scoped = window._working_rows({child['id']})
+            self.assertIn(subsidiary_selection, {row[2] for row in scoped})
             self.assertIn('Overdue', child_item.text(0))
             window.tree_type_filter.setCurrentIndex(window.tree_type_filter.findData('finite'))
             window.tree_platform_filter.setText('Godot, GitHub')

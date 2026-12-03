@@ -23,6 +23,7 @@ from .content_history import CONTENT_PATH
 from .private_projects import STATES as PRIVATE_PROJECT_STATES, private_project_id
 from .workspace import account_selection_id, context_path
 from business_portfolio.tools.project_ownership import account_owner
+from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
 from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
 
 
@@ -1148,6 +1149,19 @@ class WorkspaceWindow(QMainWindow):
                     elif account_id in account_items:
                         item.parent().removeChild(item)
                         account_items[account_id].addChild(item)
+                for account in self._account_rows:
+                    item = account_items.get(account['id'])
+                    parent_id = account.get('parent_id')
+                    parent_record = records.get(parent_id)
+                    parent = parent_record[0] if parent_record else account_items.get(parent_id)
+                    if item is None or parent is None:
+                        continue
+                    ancestor = parent
+                    while ancestor is not None and ancestor is not item:
+                        ancestor = ancestor.parent()
+                    if ancestor is None:
+                        item.parent().removeChild(item)
+                        parent.addChild(item)
                 finished_root = None
                 for name, directory in self._completed_entries:
                     if directory or PurePosixPath(name).stem in records:
@@ -1163,8 +1177,8 @@ class WorkspaceWindow(QMainWindow):
         row = QHBoxLayout()
         kind = QComboBox()
         kind.setAccessibleName(accessible_name + ' record type')
-        for label, value in (('All records', ''), ('Accounts', 'account'),
-                             ('Finite projects', 'finite'), ('Finished projects', 'finished')):
+        for label, value in (('All records', ''), ('Franchises', 'account'),
+                             ('Projects', 'finite'), ('Finished projects', 'finished')):
             kind.addItem(label, value)
         platform = QLineEdit()
         platform.setPlaceholderText('Platforms, comma-separated')
@@ -1186,21 +1200,17 @@ class WorkspaceWindow(QMainWindow):
         tags = self.tree_platform_filter.text()
         match_all = self.tree_match_all.isChecked()
 
-        def visit(item):
-            matched_child = False
-            for index in range(item.childCount()):
-                matched_child |= visit(item.child(index))
-            record = item.data(0, RECORD_FILTER_ROLE)
-            matches = record and (not kind or kind == record[0]) and _matches_platforms(record[1], tags, match_all)
-            visible = not (kind or tags.strip()) or bool(matches or matched_child)
-            item.setHidden(not visible)
-            return visible
-
         with QSignalBlocker(self.tree):
             root = self.tree.topLevelItem(0)
             if root is not None:
-                for index in range(root.childCount()):
-                    visit(root.child(index))
+                items = [root.child(index) for index in range(root.childCount())]
+                for item in items:
+                    items.extend(item.child(index) for index in range(item.childCount()))
+                for item in reversed(items):
+                    record = item.data(0, RECORD_FILTER_ROLE)
+                    matches = record and (not kind or kind == record[0]) and _matches_platforms(record[1], tags, match_all)
+                    matched_child = any(not item.child(index).isHidden() for index in range(item.childCount()))
+                    item.setHidden(bool(kind or tags.strip()) and not (matches or matched_child))
 
     def _refresh_work_filter(self):
         self._working_list_dirty = True
@@ -1932,6 +1942,20 @@ class WorkspaceWindow(QMainWindow):
         niche_scope = selection if selection.startswith('business_portfolio/niches/') and not selected_project else None
         selected_receipt = selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json')
         accounts = {account['id']: account for account in self._account_rows}
+        try:
+            hierarchy = FranchiseHierarchy(projects.values(), accounts.values())
+        except ValueError:
+            hierarchy = None
+        scope_id = selected_account or selected_project
+        scoped = None
+        if hierarchy is not None and scope_id:
+            children = {}
+            for ident, parent in hierarchy.parents.items():
+                children.setdefault(parent, []).append(ident)
+            descendants = [scope_id]
+            for ident in descendants:
+                descendants.extend(children.get(ident, ()))
+            scoped = set(descendants)
         from .project_lifecycle import read_completions
         completed = read_completions(self.repo)
         completed.extend(self.host.income_accounts.all_completed_projects())
@@ -1959,14 +1983,16 @@ class WorkspaceWindow(QMainWindow):
             name, body = paths[ident]
             try:
                 phase = phase_of(meta)
-                owner = account_owner(meta, projects)
+                owner = hierarchy.owning_franchise(ident) if hierarchy else account_owner(meta, projects)
             except ValueError:
                 continue
-            if selected_receipt or selected_private or (selected_account and owner != selected_account):
+            if selected_receipt or selected_private or (scoped is not None and ident not in scoped):
+                continue
+            if scoped is None and selected_account and owner != selected_account:
                 continue
             if niche_scope and not name.startswith(niche_scope + '/'):
                 continue
-            if selected_project:
+            if selected_project and scoped is None:
                 ancestor = meta
                 while ancestor and ancestor['id'] != selected_project:
                     ancestor = projects.get(ancestor.get('parent_project'))
@@ -2009,14 +2035,15 @@ class WorkspaceWindow(QMainWindow):
                        meta.get('next_action', '') if status == 'blocked' else '']
             add_row((meta['title'], ident, name, progress, measured, ' · '.join(filter(None, details))),
                     status, due, priority)
-        if not selected_project and not selected_receipt:
+        if not selected_receipt and (not selected_project or scoped is not None):
             niche_paths = {row[4]: row[0] for row in self._niche_entries}
             for project in self._private_projects:
                 if project['state'] == 'complete':
                     continue
                 ident, owner = project['id'], project['account_id']
                 account = accounts.get(owner)
-                if account is None or (selected_account and selected_account != owner) or (
+                if account is None or (scoped is not None and owner not in scoped) or (
+                        scoped is None and selected_account and selected_account != owner) or (
                         selected_private and selected_private != ident):
                     continue
                 niche_path = niche_paths.get(account['niche_id'], '')
@@ -2045,7 +2072,9 @@ class WorkspaceWindow(QMainWindow):
             for ident, account in accounts.items():
                 if selected_private:
                     continue
-                if selected_account and ident != selected_account:
+                if scoped is not None and ident not in scoped:
+                    continue
+                if scoped is None and selected_account and ident != selected_account:
                     continue
                 niche_path = niche_paths.get(account['niche_id'], '')
                 if not niche_path or (niche_scope and niche_path != niche_scope and not niche_path.startswith(niche_scope + '/')):

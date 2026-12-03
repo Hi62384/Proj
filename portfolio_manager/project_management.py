@@ -297,6 +297,9 @@ Completed: empty planning record created. Remaining: all research and execution.
                                             research_run_id=discovery.run_id,
                                             evidence='Independent discovery passed the Phase 1 structural checks.')])
             body = discovery.body
+            if discovery.estimated_effort_hours is not None:
+                meta['estimated_effort_hours'] = discovery.estimated_effort_hours
+                meta['effort_estimate_source'] = 'research'
             if discovery.deadline_rationale:
                 meta['original_discovery_due_date'] = due.isoformat()
                 body += '\n\n## Deadline planning rationale\n\n' + discovery.deadline_rationale + '\n'
@@ -336,6 +339,17 @@ def set_project_priority(repo, selection, priority, *, expected_sha256):
     _update_project_fields(repo, selection, expected_sha256, {'priority': priority})
 
 
+def set_project_effort(repo, selection, hours, *, expected_sha256):
+    """Store an owner estimate, or clear it when effort is unknown."""
+    if not isinstance(hours, str) or (hours and not re.fullmatch(r'\d{1,6}(?:\.\d{1,2})?', hours)):
+        raise ValueError('Enter positive estimated hours with at most two decimal places, or leave blank.')
+    value = float(hours) if hours else None
+    if value is not None and not 0 < value <= 100000:
+        raise ValueError('Estimated hours must be greater than zero and at most 100,000.')
+    _update_project_fields(repo, selection, expected_sha256,
+                           {'estimated_effort_hours': value, 'effort_estimate_source': 'owner' if value is not None else None})
+
+
 def _update_project_fields(repo, selection, expected_sha256, fields):
     from .project_lifecycle import record_path
     repo = Path(repo).resolve(strict=True)
@@ -354,6 +368,13 @@ def _update_project_fields(repo, selection, expected_sha256, fields):
                 raise ValueError('The project deadline history is invalid; review the record first.')
             history.append({'previous_due_date': meta.get('due_date'), 'due_date': fields['due_date'],
                             'timezone': 'UTC', 'actor': 'owner',
+                            'changed_at': datetime.now(timezone.utc).isoformat(timespec='seconds')})
+        if 'estimated_effort_hours' in fields and fields['estimated_effort_hours'] != meta.get('estimated_effort_hours'):
+            history = meta.setdefault('effort_estimate_history', [])
+            if not isinstance(history, list):
+                raise ValueError('The project effort history is invalid; review the record first.')
+            history.append({'previous_hours': meta.get('estimated_effort_hours'),
+                            'estimated_hours': fields['estimated_effort_hours'], 'actor': 'owner',
                             'changed_at': datetime.now(timezone.utc).isoformat(timespec='seconds')})
         meta.update(fields)
         lines = original.splitlines(keepends=True)

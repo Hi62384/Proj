@@ -96,7 +96,29 @@ class ProjectManagementTests(unittest.TestCase):
                 set_project_deadline(self.repo, path, '2030-03-05', expected_sha256=hashlib.sha256(saved).hexdigest())
         self.assertEqual(path.read_bytes(), saved)
 
-    def test_delete_rejects_a_record_changed_since_confirmation(self):
+    def test_effort_estimate_is_revisable_and_stale_edits_do_not_overwrite(self):
+        from portfolio_manager.project_management import set_project_effort
+        project = create_project(self.repo, self.selection)
+        path = self.repo / project['path']
+        original = path.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        for value in ('-1', '0', 'nan', '100001', '1.999'):
+            with self.assertRaises(ValueError):
+                set_project_effort(self.repo, path, value, expected_sha256=digest)
+        self.assertEqual(path.read_bytes(), original)
+        set_project_effort(self.repo, path, '12.5', expected_sha256=digest)
+        saved = path.read_bytes()
+        meta, _ = build_browser.parse_project(saved.decode('utf-8'))
+        self.assertEqual((meta['estimated_effort_hours'], meta['effort_estimate_source']), (12.5, 'owner'))
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            set_project_effort(self.repo, path, '20', expected_sha256=digest)
+        self.assertEqual(path.read_bytes(), saved)
+        set_project_effort(self.repo, path, '', expected_sha256=hashlib.sha256(saved).hexdigest())
+        updated, _ = build_browser.parse_project(path.read_text(encoding='utf-8'))
+        self.assertIsNone(updated['estimated_effort_hours'])
+        self.assertEqual([item['estimated_hours'] for item in updated['effort_estimate_history']], [12.5, None])
+
+    def test_delete_rejects_record_changed_since_confirmation(self):
         project = create_project(self.repo, self.selection)
         record = self.repo / project['path']
         digest = hashlib.sha256(record.read_bytes()).hexdigest()

@@ -744,9 +744,12 @@ class WorkspaceWindow(QMainWindow):
         self.edit_project_platforms.clicked.connect(self._edit_project_tags)
         self.edit_project_priority = QPushButton('Edit priority…')
         self.edit_project_priority.clicked.connect(self._edit_priority)
+        self.edit_project_effort = QPushButton('Edit effort…')
+        self.edit_project_effort.clicked.connect(self._edit_effort)
         project_classification = QHBoxLayout()
         project_classification.addWidget(self.edit_project_platforms, 1)
         project_classification.addWidget(self.edit_project_priority)
+        project_classification.addWidget(self.edit_project_effort)
         details.addLayout(project_classification)
         self.niche_tools = QWidget()
         niche_layout = QHBoxLayout(self.niche_tools)
@@ -1480,6 +1483,7 @@ class WorkspaceWindow(QMainWindow):
                 self.edit_deadline.setEnabled(True)
                 self.edit_project_platforms.setEnabled(True)
                 self.edit_project_priority.setEnabled(True)
+                self.edit_project_effort.setEnabled(True)
                 future.result()
             self._finish_project_creation()
             self._finish_project_deletion()
@@ -1944,11 +1948,13 @@ class WorkspaceWindow(QMainWindow):
             progress, measured = hierarchy_project_progress(ident, projects, paths, completed)
             parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
             milestone = self._milestone_values.get(ident)
+            effort = meta.get('estimated_effort_hours')
             details = [priority, status.title(),
                        'Task: ' + managed['current_task']['title'] if managed.get('current_task') else '',
                        'Worker: ' + managed['worker_id'] if managed.get('worker_id') else '',
                        'Checkpoint: ' + managed['checkpoint'] if managed.get('checkpoint') else '',
                        f'{milestone:g}% of milestone weight verified' if milestone is not None else '',
+                       f'~{effort:g} hours estimated' if type(effort) in (int, float) and 0 < effort <= 100000 else '',
                        'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
                        (('Deadline ' if finished else 'Overdue ' if due < today else 'Due ') + due)
                        if due else ('No deadline' if not finished else ''),
@@ -2052,11 +2058,15 @@ class WorkspaceWindow(QMainWindow):
         self.project_planning.setVisible(active)
         self.edit_project_platforms.setVisible(active)
         self.edit_project_priority.setVisible(active)
+        self.edit_project_effort.setVisible(active)
         if active:
             priority = current[2].get('priority')
             self.edit_project_priority.setText(f'Priority {priority}…' if priority else 'Edit priority…')
             due = current[2].get('due_date')
-            self.deadline_label.setText('Due ' + due + ' (UTC)' if due else 'No deadline set')
+            effort = current[2].get('estimated_effort_hours')
+            effort_text = (f' · ~{effort:g} hours estimated' if type(effort) in (int, float)
+                           and 0 < effort <= 100000 else '')
+            self.deadline_label.setText(('Due ' + due + ' (UTC)' if due else 'No deadline set') + effort_text)
             history = current[2].get('deadline_history')
             changes = []
             if isinstance(history, list):
@@ -2398,6 +2408,25 @@ class WorkspaceWindow(QMainWindow):
                 self._project_field_edit = self._creation_pool.submit(set_project_platform_tags, self.repo, path, tags,
                                                                   expected_sha256=expected)
                 self.edit_project_platforms.setEnabled(False)
+        except OSError as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _edit_effort(self):
+        current = self._current_project()
+        if not current or self._project_field_edit is not None:
+            return
+        path, _, meta, _ = current
+        try:
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            previous = meta.get('estimated_effort_hours')
+            value, accepted = QInputDialog.getText(self, 'Estimated project effort',
+                'Estimated total hours (leave blank if unknown):', text=str(previous) if previous is not None else '')
+            if accepted:
+                from .project_management import set_project_effort
+                self._project_field_edit = self._creation_pool.submit(set_project_effort, self.repo, path, value.strip(),
+                                                                       expected_sha256=expected)
+                self.edit_project_effort.setEnabled(False)
         except OSError as error:
             self.notice.setText(str(error)[:400])
             self.notice.show()

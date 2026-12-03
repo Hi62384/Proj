@@ -972,6 +972,27 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(len(host.private_projects.list()), 1)
             window._test_close()
 
+    def test_project_effort_edit_updates_record_and_working_list(self):
+        from PySide6.QtWidgets import QInputDialog
+        from business_portfolio.tools.build_browser import parse_project
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            path = _record(repo, 'FAKE-001').relative_to(repo).as_posix()
+            self._copy_templates(repo)
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(path))
+            with patch.object(QInputDialog, 'getText', return_value=('14.5', True)):
+                window.edit_project_effort.click()
+            window._project_field_edit.result(timeout=10)
+            window.sync()
+            meta, _ = parse_project((repo / path).read_text(encoding='utf-8'))
+            self.assertEqual(meta['estimated_effort_hours'], 14.5)
+            self.assertEqual(meta['effort_estimate_source'], 'owner')
+            window._working_records = None
+            row = next(item for item in window._working_rows({'FAKE-001'}) if item[1] == 'FAKE-001')
+            self.assertIn('~14.5 hours estimated', row[5])
+            window._test_close()
+
     def test_project_priority_edit_is_used_for_the_next_claim(self):
         from PySide6.QtWidgets import QInputDialog
         with TemporaryDirectory() as temp:

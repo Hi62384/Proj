@@ -140,6 +140,14 @@ class ResearchJobTests(unittest.TestCase):
         self.assertNotIn('Secret private fixture', prompt)
         self.assertIn('private commitments', context['workload_context_note'])
 
+    def test_discovery_rejects_invalid_effort_estimates(self):
+        from portfolio_manager.discovery import _validate_project
+        base = dict(title='Fixture', body='x' * 100, deadline_days=7, cost_cad='0',
+                    priority='P2', platforms=[], checks={})
+        for value in (True, -1, 0, 100001, float('nan'), float('inf'), '12'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Estimated effort'):
+                _validate_project({**base, 'estimated_effort_hours': value}, 'demo', 'fixture', '', set(), {'days': 21})
+
     def test_discovery_rejects_sensitive_deadline_rationale(self):
         def turn(ident, stage, prompt, stop, emit, save_thread):
             url = 'https://example.test/' + stage
@@ -199,7 +207,8 @@ class ResearchJobTests(unittest.TestCase):
             url = 'https://example.test/' + stage
             emit('RESEARCH_SOURCE_OPENED', url)
             project = dict(title='Test Utility', body=VERIFIED_BODY + '\n' + url,
-                           deadline_days=7, deadline_rationale='Seven days accounts for the known workload; capacity is uncertain.', cost_cad='20.00', priority='P2', platforms=['GitHub'],
+                           deadline_days=7, deadline_rationale='Seven days accounts for the known workload; capacity is uncertain.',
+                           estimated_effort_hours=12.5, cost_cad='20.00', priority='P2', platforms=['GitHub'],
                            checks=verified_fields()['research_verification'])
             result = dict(verdict='GO', report='Verified proposal ' + url, candidates=[
                 dict(kind='project', niche='demo', project=project),
@@ -226,6 +235,8 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual({row['title'] for row in created}, {'Test Utility', 'Prepare first release'})
         self.assertTrue(all('Seven days accounts for the known workload' in (self.repo / 'business_portfolio' / row['path']).read_text(encoding='utf-8') for row in created))
         self.assertTrue(all(row['original_discovery_due_date'] == row['due_date'] for row in created))
+        self.assertTrue(all(row['estimated_effort_hours'] == 12.5 and row['effort_estimate_source'] == 'research'
+                            for row in created))
         from portfolio_manager.project_management import set_project_deadline
         selected = created[0]
         selected_path = self.repo / 'business_portfolio' / selected['path']

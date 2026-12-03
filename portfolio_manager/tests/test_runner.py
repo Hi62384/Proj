@@ -452,6 +452,26 @@ class DispatchTests(unittest.TestCase):
         self.assertIn('Unverified draft files were retained in private worker storage', checkpoint)
         self.assertEqual(self._state()['FAKE-002']['milestones'][0]['status'], 'completed')
 
+    def test_timeout_requeues_local_task_after_new_draft_and_resumes_it(self):
+        class Progressing(FictionalTurns):
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                self.claimed.append((claim['project_id'], claim['task_id']))
+                if claim['project_id'] == 'FAKE-001' and 'interrupted-result.md' not in workspace.paths:
+                    _call(workspace, 'write', 'result.md', 'Partial progress\n', 'new')
+                    cancelled.wait(4)
+                    raise InterruptedError('Timed out')
+                if claim['project_id'] == 'FAKE-001':
+                    assert _call(workspace, 'read', 'interrupted-result.md')['content'] == 'Partial progress\n'
+                _call(workspace, 'write', 'result.md', 'Finished local draft\n', 'new')
+                return {'kind': 'result', 'summary': 'Prepared', 'question': '', 'tests': []}
+        worker = self.coordinator.register('demo', kind='background')
+        executor = Progressing({})
+        supervisor = self._supervisor(executor, turn_timeout=.3)
+        supervisor.start(worker['id'])
+        _wait(lambda: self._state()['FAKE-001']['milestones'] and
+              self._state()['FAKE-001']['milestones'][0]['status'] == 'completed')
+        self.assertGreaterEqual(sum(project == 'FAKE-001' for project, _ in executor.claimed), 2)
+
     def test_runtime_failure_pauses_worker_without_claiming_remaining_projects(self):
         class UnavailableRuntime:
             def run(self, *_):

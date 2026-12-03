@@ -654,7 +654,25 @@ class Supervisor:
             if workspace is not None:
                 reason += ' Unverified draft files were retained in private worker storage for review.'
             if timed_out.is_set():
-                outcome = 'blocked'
+                # A local-only draft can continue when this attempt made observable
+                # progress. Never retry an upload proposal or a development candidate.
+                progressed = False
+                if isinstance(workspace, IsolatedWorkspace) and not workspace.upload_proposal:
+                    for name in DRAFTS:
+                        current = workspace.root / name
+                        prior = workspace.root / ('interrupted-' + name)
+                        try:
+                            if current.is_file() and current.stat().st_size <= MAX_FILE_BYTES:
+                                raw = current.read_bytes()
+                                _text(raw)
+                                if raw and (not prior.is_file() or raw != prior.read_bytes()):
+                                    progressed = True
+                                    break
+                        except (OSError, ValueError, UnicodeError):
+                            continue
+                outcome = 'retry' if progressed else 'blocked'
+                if progressed:
+                    reason += ' The local task was returned to the queue with its unverified draft.'
             else:
                 # A normal app shutdown can return unfinished local drafts to the
                 # queue. Stop controls separately revoke the claim before reuse.

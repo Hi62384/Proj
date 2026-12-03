@@ -4,7 +4,7 @@ import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy,
                                QVBoxLayout, QWidget)
 
@@ -22,6 +22,7 @@ class AccountBrowserPanel(QWidget):
         self.observation = None
         self.download_links = []
         self.upload_targets = []
+        self.submit_targets = []
         self.pending_upload = None
         self.last_status = None
         self._seen_agent_prepared = False
@@ -65,6 +66,8 @@ class AccountBrowserPanel(QWidget):
         self.attach_file = menu.addAction('Choose file for upload…', self._stage_upload)
         self.approve_upload = menu.addAction('Review and upload…', self._approve_upload)
         self.show_uploads = menu.addAction('Upload history…', self._upload_history)
+        self.review_form = menu.addAction('Review prepared form…', self._review_form)
+        self.show_forms = menu.addAction('Form submission history…', self._form_history)
         self.navigation.setMenu(menu)
         actions.addWidget(self.navigation)
         self.agent_share = QCheckBox('Share this site with its project workers')
@@ -72,7 +75,7 @@ class AccountBrowserPanel(QWidget):
                                     'Screenshot form controls are masked, but other private page content may be visible. '
                                     'Workers can inspect, follow GET links, and save attachments to this account’s private downloads; known action URLs are blocked, '
                                     'but a site can still attach side effects to a GET. Workers can prepare form fields locally; '
-                                    'traffic pauses and the owner must review. Submissions remain blocked. '
+                                    'traffic pauses and the owner must explicitly review any supported form submission. '
                                     'Share before starting a worker or its next turn.')
         self.agent_share.toggled.connect(self._share_agent)
         content.addWidget(self.agent_share)
@@ -124,6 +127,7 @@ class AccountBrowserPanel(QWidget):
         self.observation = None
         self.download_links = []
         self.upload_targets = []
+        self.submit_targets = []
         self.pending_upload = None
         self.fields.clear()
         self.page_text.clear()
@@ -190,6 +194,63 @@ class AccountBrowserPanel(QWidget):
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
             self.status.setText('Could not open the account downloads folder.')
+
+    def _review_form(self):
+        account, observation = self.account, self.observation
+        targets = list(self.submit_targets)
+        if not account or not observation or not targets:
+            return
+        labels = [f"{index}. {item['label'][:60]} · {item['destination'][:100]}"
+                  for index, item in enumerate(targets, 1)]
+        choice, accepted = QInputDialog.getItem(self, 'Choose form', 'Choose a prepared form to review:', labels, 0, False)
+        if accepted and self.account == account and self.observation == observation:
+            self._start(self.browsers.stage_form, observation, targets[labels.index(choice)]['element'])
+
+    def _confirm_form(self, review):
+        account = self.account
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Review form submission')
+        dialog.resize(620, 480)
+        layout = QVBoxLayout(dialog)
+        warning = QLabel('Review the destination and all values. Sending may communicate externally. '
+                         'A successful HTTP response does not establish the business outcome.')
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        preview = QPlainTextEdit()
+        preview.setReadOnly(True)
+        preview.setAccessibleName('Exact prepared form for owner review')
+        preview.setPlainText('POST ' + review['destination'] + '\nControl: ' + review['label'] + '\n\n' +
+                             '\n\n'.join(field['name'] + ':\n' + field['value'] for field in review['fields']))
+        layout.addWidget(preview, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Send once')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if accepted and self.account == account:
+            self._start(self.browsers.send_form, review['form_review'])
+        else:
+            self.status.setText('Form submission cancelled.')
+
+    def _form_history(self):
+        try:
+            items = self.browsers.form_history(self.account)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('Form submission history')
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText('Recent form attempts. An acknowledgement does not prove the intended outcome.')
+        labels = {'pending': 'pending or interrupted; outcome unknown', 'uncertain': 'outcome uncertain',
+                  'acknowledged': 'HTTP acknowledgement'}
+        dialog.setDetailedText('\n\n'.join(
+            f"{item['timestamp']} UTC · {labels.get(item['status'], item['status'])} · HTTP {item['http_status'] or 'unknown'}\n"
+            f"POST {item['endpoint']}\nSHA-256 {item['sha256']}" for item in items) or 'No form attempts recorded.')
+        dialog.exec()
 
     def _stage_upload(self):
         account, observation = self.account, self.observation
@@ -316,6 +377,9 @@ class AccountBrowserPanel(QWidget):
             self.pending_upload = result
             self.status.setText(f"{result['file']} is ready. Open the menu and choose Review and upload…")
             return
+        if 'form_review' in result:
+            self._confirm_form(result)
+            return
         self._clear_page()
         if 'download' in result:
             self.status.setText(f"Saved {result['download']} ({result['bytes']:,} bytes).")
@@ -323,9 +387,13 @@ class AccountBrowserPanel(QWidget):
         if 'upload_acknowledged' in result:
             self.status.setText(f"The site acknowledged {result['upload_acknowledged']} (HTTP {result['http_status']}).")
             return
+        if result.get('form_acknowledged'):
+            self.status.setText(f"The site acknowledged the form (HTTP {result['http_status']}). Verify the outcome on the site.")
+            return
         self.observation = result.get('observation')
         self.download_links = result.get('download_links') or []
         self.upload_targets = result.get('upload_targets') or []
+        self.submit_targets = result.get('submit_targets') or []
         self.page_text.setPlainText(result.get('text') or '')
         self.status.setText(f'{result.get("title") or "Page"} · {result.get("url") or ""}')
         for field in result.get('controls') or ():
@@ -373,6 +441,7 @@ class AccountBrowserPanel(QWidget):
         self.download_link.setEnabled(status == 'open' and bool(self.download_links))
         self.attach_file.setEnabled(status == 'open' and bool(self.upload_targets))
         self.approve_upload.setEnabled(status == 'open' and self.pending_upload is not None)
+        self.review_form.setEnabled(status == 'open' and bool(self.submit_targets))
         self.navigation.setEnabled(status in {'open', 'closed'})
         self.close_browser.setEnabled(status in {'busy', 'open', 'idle', 'manual'})
         self.prepare.setEnabled(status == 'open' and self.fields.count() > 0)

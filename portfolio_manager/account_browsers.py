@@ -14,6 +14,7 @@ from apps.codex_desktop_assistant.assistant.web_policy import safe_text
 from .coordinator import _safe_path
 from .browser_downloads import account_download_folder, agent_read_link, download_link, save_attachment
 from .browser_uploads import StagedUpload, upload_history, upload_target
+from .browser_forms import StagedForm, form_history, form_target
 
 
 class ReadOnlyNetworkBrowser(Browser):
@@ -21,6 +22,7 @@ class ReadOnlyNetworkBrowser(Browser):
 
     preparing = False
     staged_upload = None
+    staged_form = None
 
     def agent_screenshot(self, _command):
         if self.preparing:
@@ -37,6 +39,7 @@ class ReadOnlyNetworkBrowser(Browser):
         self.upload_targets = {}
         links = []
         uploads = []
+        submissions = []
         if not self.preparing and result.get('observation'):
             allowed = origin(self.page.url)
             frame = self.page.main_frame
@@ -60,9 +63,44 @@ class ReadOnlyNetworkBrowser(Browser):
                         uploads.append({'element': index, 'label': field['label'].strip(),
                                         'field': target['field'],
                                         'destination': safe_text(display_url(target['url']))[:350]})
+        if self.preparing and result.get('observation'):
+            allowed = origin(self.page.url)
+            for field in result['controls']:
+                index = field['element']
+                if (self.element_frames[index] == self.page.main_frame and field['type'] == 'submit'
+                        and not field['disabled']):
+                    try:
+                        target = form_target(self.elements[index], allowed)
+                    except Exception:
+                        target = None  # An unstable or nonstandard form is not reviewable.
+                    if target:
+                        submissions.append({'element': index, 'label': target['label'],
+                                            'destination': display_url(target['url'])})
         result['download_links'] = links
         result['upload_targets'] = uploads
+        result['submit_targets'] = submissions
         return result
+
+    def stage_form(self, command):
+        if not self.preparing or not self.observation:
+            raise Denied('Prepare and inspect a form before reviewing submission.')
+        element = self.target(command)
+        target = form_target(element, origin(self.page.url))
+        if not target or self.element_frames[command['element']] != self.page.main_frame:
+            raise Denied('This form cannot be safely reviewed. Use the separate manual browser if appropriate.')
+        self.staged_form = StagedForm.create(self.observation, command['element'], target)
+        return self.staged_form.review()
+
+    def send_form(self, command):
+        staged, self.staged_form = self.staged_form, None
+        if not staged or staged.ident != command['review'] or monotonic() >= staged.until:
+            raise Denied('The form review expired. Inspect and review the form again.')
+        element = self.target({'observation': staged.observation, 'element': staged.element})
+        if not self.preparing or form_target(element, origin(self.page.url)) != staged.target:
+            raise Denied('The form changed. Inspect and review it again.')
+        self.observation = None
+        return staged.send(command['coordinator'], command['account'], self.permissions,
+                           self.context.cookies([staged.target['url']]))
 
     def save_link(self, command):
         if self.preparing or not self.page or not self.observation:
@@ -290,6 +328,8 @@ class AccountBrowsers:
                 AccountBrowsers._take_profile(session)
             if action not in {'send_upload', 'worker_stage_upload'}:
                 browser.staged_upload = None
+            if action not in {'stage_form', 'send_form'}:
+                browser.staged_form = None
             if action in {'fill', 'check', 'select'}:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
@@ -300,7 +340,8 @@ class AccountBrowsers:
                 command = {**command, 'agent_guard': True}
             direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link,
                       'agent_screenshot': browser.agent_screenshot, 'stage_upload': browser.stage_attachment,
-                      'send_upload': browser.send_attachment, 'worker_stage_upload': browser.prepare_worker_upload}
+                      'send_upload': browser.send_attachment, 'worker_stage_upload': browser.prepare_worker_upload,
+                      'stage_form': browser.stage_form, 'send_form': browser.send_form}
             if action in {'navigate', 'inspect', 'reload', 'back', 'forward', 'fill', 'check', 'select',
                           'download_link', 'follow_link', 'agent_screenshot', 'send_upload'}:
                 session.upload_targets = ()
@@ -320,7 +361,7 @@ class AccountBrowsers:
         if isinstance(result, bytes) or action in direct:
             return result
         return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation',
-                                                  'diagnostics', 'download_links', 'upload_targets')}
+                                                  'diagnostics', 'download_links', 'upload_targets', 'submit_targets')}
 
     @staticmethod
     def _url(url):
@@ -436,6 +477,17 @@ class AccountBrowsers:
         return self._submit(account, {'operation': 'stage_upload', 'observation': observation,
                                       'element': element, 'path': path})
 
+    def stage_form(self, account, observation, element):
+        if not isinstance(observation, str) or type(element) is not int:
+            raise ValueError('Choose a submit control from the inspected form.')
+        return self._submit(account, {'operation': 'stage_form', 'observation': observation, 'element': element})
+
+    def send_form(self, account, review):
+        if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
+            raise ValueError('Review the form before submitting it.')
+        return self._submit(account, {'operation': 'send_form', 'review': review, 'account': account,
+                                      'coordinator': self.coordinator})
+
     def send_upload(self, account, review, *, authorize=None, retry_of=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the attachment before sending it.')
@@ -458,6 +510,14 @@ class AccountBrowsers:
         if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
             raise ValueError('Account upload history requires private controller state.')
         return upload_history(self.coordinator, account)
+
+    def form_history(self, account):
+        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
+                or self.accounts.get(account) is None):
+            raise ValueError('Select an ongoing account to see its form history.')
+        if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
+            raise ValueError('Account form history requires private controller state.')
+        return form_history(self.coordinator, account)
 
     def prepare(self, account, observation, element, *, operation, value):
         if operation not in {'fill', 'check', 'select'} or type(element) is not int:
@@ -488,7 +548,7 @@ class AccountBrowsers:
                     raise ValueError('Close the manual sign-in window before using this account browser.')
                 if manual:
                     raise ValueError('Close the background browser before opening manual sign-in.')
-                if agent_token is None and command and command['operation'] in {'navigate', 'fill', 'check', 'select'}:
+                if agent_token is None and command and command['operation'] in {'navigate', 'fill', 'check', 'select', 'stage_form'}:
                     session.agent_origin = session.agent_token = None
             if session is None:
                 if url is None:

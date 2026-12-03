@@ -89,6 +89,19 @@ class BrowserSite(BaseHTTPRequestHandler):
               <label>Publish fixture <input type="file" name="document"></label>
               <button type="submit">Publish</button>
             </form>
+            <form action="/submit-fixture" method="post">
+              <label>Subject <input name="subject"></label>
+              <input type="hidden" name="csrf_token" value="fixture-csrf">
+              <button type="submit" name="action" value="send">Send fixture</button>
+            </form>
+            <form action="/submit-fixture" method="post">
+              <label>Secret password <input type="password" name="secret"></label>
+              <button type="submit">Sensitive fixture</button>
+            </form>
+            <form action="/submit-uncertain" method="post">
+              <label>Message <input name="message"></label>
+              <button type="submit">Uncertain submission</button>
+            </form>
             <script>
               document.querySelector('#account').textContent =
                 document.cookie.includes('fixture=first') ? 'first' : 'empty';
@@ -107,10 +120,10 @@ class BrowserSite(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.requests.append((self.path, 'POST'))
-        if self.path in {'/receive-file', '/receive-uncertain'}:
+        if self.path in {'/receive-file', '/receive-uncertain', '/submit-fixture', '/submit-uncertain'}:
             self.server.uploads.append((self.path, self.headers.get('Cookie', ''),
                                         self.rfile.read(int(self.headers['Content-Length']))))
-            if self.path == '/receive-uncertain' and not getattr(self.server, 'acknowledge_retry', False):
+            if self.path == '/submit-uncertain' or (self.path == '/receive-uncertain' and not getattr(self.server, 'acknowledge_retry', False)):
                 self.send_error(503)
                 return
             self.send_response(201)
@@ -228,6 +241,77 @@ class RealAccountBrowserTests(unittest.TestCase):
                 finally:
                     browsers.stop_all()
                     self._await_closed(browsers, first); self._await_closed(browsers, second)
+                    site.shutdown(); server.join(timeout=3)
+
+    def test_prepared_form_requires_review_and_records_one_attempt(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            accounts = Accounts(coordinator)
+            first = accounts.create('N-demo', 'First account')
+            browsers = AccountBrowsers(accounts)
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests = []; site.uploads = []
+                server = Thread(target=site.serve_forever, daemon=True); server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+                try:
+                    page = browsers.navigate(first, address + '/save-session').result(timeout=45)
+                    field = next(row for row in page['controls'] if row['label'].strip() == 'Subject')
+                    page = browsers.prepare(first, page['observation'], field['element'],
+                                            operation='fill', value='Reviewed draft').result(timeout=20)
+                    target = next(row for row in page['submit_targets'] if row['label'] == 'Send fixture')
+                    self.assertNotIn('Sensitive fixture', {row['label'] for row in page['submit_targets']})
+                    self.assertNotIn(('/submit-fixture', 'POST'), site.requests)
+                    review = browsers.stage_form(first, page['observation'], target['element']).result(timeout=20)
+                    self.assertEqual(review['destination'], address + '/submit-fixture')
+                    self.assertIn({'name': 'subject', 'value': 'Reviewed draft'}, review['fields'])
+                    self.assertIn({'name': 'csrf_token', 'value': '[verification field]'}, review['fields'])
+                    self.assertNotIn('fixture-csrf', str(review))
+                    self.assertNotIn(('/submit-fixture', 'POST'), site.requests)
+                    response = browsers.send_form(first, review['form_review']).result(timeout=20)
+                    self.assertEqual(response, {'form_acknowledged': True, 'http_status': 201})
+                    self.assertEqual(len(site.uploads), 1)
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    target = next(row for row in page['submit_targets'] if row['label'] == 'Send fixture')
+                    review = browsers.stage_form(first, page['observation'], target['element']).result(timeout=20)
+                    browsers._sessions[first].executor.submit(lambda: browsers._sessions[first].browser.page.evaluate(
+                        "document.querySelector('[name=subject]').value='Changed after review'" )).result(timeout=10)
+                    with self.assertRaisesRegex(ValueError, 'changed'):
+                        browsers.send_form(first, review['form_review']).result(timeout=20)
+                    self.assertEqual(len(site.uploads), 1)
+                    self.assertEqual(site.uploads[0][2], b'subject=Reviewed+draft&csrf_token=fixture-csrf&action=send')
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    field = next(row for row in page['controls'] if row['label'].strip() == 'Subject')
+                    page = browsers.prepare(first, page['observation'], field['element'],
+                                            operation='fill', value='Reviewed draft').result(timeout=20)
+                    target = next(row for row in page['submit_targets'] if row['label'] == 'Send fixture')
+                    review = browsers.stage_form(first, page['observation'], target['element']).result(timeout=20)
+                    with self.assertRaisesRegex(ValueError, 'already attempted'):
+                        browsers.send_form(first, review['form_review']).result(timeout=20)
+                    self.assertEqual(len(site.uploads), 1)
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    message = next(row for row in page['controls'] if row['label'].strip() == 'Message')
+                    page = browsers.prepare(first, page['observation'], message['element'],
+                                            operation='fill', value='One uncertain attempt').result(timeout=20)
+                    target = next(row for row in page['submit_targets'] if row['label'] == 'Uncertain submission')
+                    review = browsers.stage_form(first, page['observation'], target['element']).result(timeout=20)
+                    with self.assertRaisesRegex(ValueError, 'HTTP 503'):
+                        browsers.send_form(first, review['form_review']).result(timeout=20)
+                    self.assertEqual(len(site.uploads), 2)
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    target = next(row for row in page['submit_targets'] if row['label'] == 'Uncertain submission')
+                    review = browsers.stage_form(first, page['observation'], target['element']).result(timeout=20)
+                    with self.assertRaisesRegex(ValueError, 'already attempted'):
+                        browsers.send_form(first, review['form_review']).result(timeout=20)
+                    self.assertEqual(len(site.uploads), 2)
+                    history = browsers.form_history(first)
+                    self.assertEqual({row['status'] for row in history}, {'acknowledged', 'uncertain'})
+                    self.assertNotIn('Reviewed draft', str(history))
+                    self.assertNotIn('One uncertain attempt', str(history))
+                finally:
+                    browsers.stop_all()
+                    self._await_closed(browsers, first)
                     site.shutdown(); server.join(timeout=3)
 
     def test_follow_inspected_link_is_account_scoped_and_rejects_stale_observation(self):

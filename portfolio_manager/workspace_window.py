@@ -159,6 +159,26 @@ def overall_project_progress(meta, body):
     return min(99, round((number - 1) * 25 + (int(estimate) / 4 if estimate is not None else 0))), estimate is not None
 
 
+def hierarchy_project_progress(project_id, projects, paths):
+    """Estimate a project and each descendant once, with equal project weights."""
+    members = []
+    for ident, meta in projects.items():
+        cursor, seen = ident, set()
+        while cursor in projects and cursor not in seen:
+            if cursor == project_id:
+                members.append(ident)
+                break
+            seen.add(cursor)
+            cursor = projects[cursor].get('parent_project')
+    values = [overall_project_progress(projects[ident], paths[ident][1]) for ident in members]
+    if not values:
+        return 0, False
+    progress = round(sum(value for value, _ in values) / len(values))
+    if any(value < 100 for value, _ in values):
+        progress = min(progress, 99)
+    return progress, all(measured for _, measured in values)
+
+
 def tree_parent(name):
     item = PurePosixPath(name)
     if item.name == 'project.md':
@@ -1856,9 +1876,11 @@ class WorkspaceWindow(QMainWindow):
             platforms = _project_platforms(meta)
             if not include('finished' if finished else 'finite', platforms, status, priority, due):
                 continue
-            progress, measured = overall_project_progress(meta, body)
+            progress, measured = hierarchy_project_progress(ident, projects, paths)
             parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
-            details = [priority, status.title(), ('Overdue ' if due < today else 'Due ') + due if due else '',
+            details = [priority, status.title(),
+                       'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in projects.values()) else '',
+                       ('Overdue ' if due < today else 'Due ') + due if due else '',
                        parent['title'] if parent else '', ', '.join(dict.fromkeys(platforms)),
                        'Updated ' + meta['last_reviewed'] if meta.get('last_reviewed') else '',
                        meta.get('next_action', '') if status == 'blocked' else '']

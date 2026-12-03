@@ -901,6 +901,17 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) + bar.height())
             window._test_close()
 
+    def test_nested_progress_counts_each_project_once(self):
+        from portfolio_manager.workspace_window import hierarchy_project_progress
+        projects = {'P': {'id': 'P', 'workflow_version': 3, 'project_phase': 'working_phase_2'},
+                    'C': {'id': 'C', 'parent_project': 'P', 'workflow_version': 3, 'project_phase': 'working_phase_3'},
+                    'G': {'id': 'G', 'parent_project': 'C', 'workflow_version': 3, 'project_phase': 'working_phase_4'}}
+        paths = {'P': ('p', 'Phase 2 completion estimate: 0%'),
+                 'C': ('c', 'Phase 3 completion estimate: 0%'),
+                 'G': ('g', 'Phase 4 completion estimate: 0%')}
+        self.assertEqual(hierarchy_project_progress('P', projects, paths), (50, True))
+        self.assertEqual(hierarchy_project_progress('C', projects, paths), (62, True))
+
     def test_working_project_progress_weights_phases_and_handles_missing_estimates(self):
         from portfolio_manager.workspace_window import overall_project_progress
         for phase, estimate, expected in ((1, 40, 10), (2, 50, 38), (3, 80, 70), (4, 100, 99)):

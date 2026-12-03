@@ -202,6 +202,12 @@ if not result.wasSuccessful() or result.testsRun != 1:
         self.assertEqual(self.call(resumed, 'read', folder + '/app.py')['content'].replace('\r\n', '\n'), 'value = 42\n')
         with self.assertRaises(DevelopmentError):
             self.change(resumed, folder + '/test_app.py', 'changed\n')
+        self.change(resumed, folder + '/app.py', 'value = 43\n')
+        followup = resumed.verify(Mock(run=Mock(return_value=1)))
+        apply_reviewed_candidate(self.repo, self.private, followup['path'], followup['sha256'])
+        self.assertEqual((work / 'app.py').read_text(encoding='utf-8'), 'value = 43\n')
+        self.assertEqual(verify_applied(self.repo, self.private, followup['path'], followup['sha256'],
+                                        Mock(run=Mock(return_value=1)), self.cancelled)['tests_run'], 1)
 
     def test_owner_review_applies_only_unchanged_verified_candidate(self):
         workspace = self.workspace()

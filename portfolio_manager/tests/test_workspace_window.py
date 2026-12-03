@@ -109,6 +109,15 @@ class WorkspaceWindowTests(unittest.TestCase):
             window = self._open_window(repo, root / 'state')
             account = window.host.income_accounts.create('N-demo', 'Fixture account')
             history = window.host.income_accounts
+            other = history.create('N-demo', 'Other account')
+            other_files = repo / 'business_portfolio/.local/account_completions/DEMO-002/original/work'
+            other_files.mkdir(parents=True)
+            history.record_event(other, 'completed:other', 'project_completed',
+                                 {'id': 'DEMO-002', 'title': 'Other project', 'completed_at': '2026-01-01',
+                                  'description': 'Other account'})
+            history.record_event(account, 'completed:missing', 'project_completed',
+                                 {'id': 'DEMO-003', 'title': 'Missing files', 'completed_at': '2026-01-01',
+                                  'description': 'Missing'})
             retained = repo / 'business_portfolio/.local/account_completions/DEMO-001/original/work'
             retained.mkdir(parents=True)
             history.record_event(account, 'completed:new', 'project_completed',
@@ -123,10 +132,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn(str(retained), text)
             self.assertIn('Old project', text)
             with patch('portfolio_manager.workspace_window.QInputDialog.getItem',
-                       return_value=('DEMO-001 · New project', True)), \
+                       return_value=('DEMO-001 · New project', True)) as selector, \
                  patch('portfolio_manager.workspace_window.QDesktopServices.openUrl', return_value=True) as opened:
                 window.open_completed_files.click()
             self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), retained)
+            self.assertEqual(selector.call_args.args[3], ['DEMO-001 · New project'])
             window._test_close()
 
     def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):

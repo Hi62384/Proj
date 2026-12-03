@@ -947,6 +947,12 @@ class WorkspaceWindowTests(unittest.TestCase):
             row = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
             self.assertIn('37.5% of milestone weight verified', row[5])
             self.assertEqual(row[3], 62)
+            invalidated = Future()
+            invalidated.set_result({'projects': [{'project_id': parent['id'], 'progress_pct': 0}]})
+            window._milestone_future = invalidated
+            window._refresh_milestone_progress()
+            self.assertIn('0% of milestone weight verified',
+                          next(row for row in window._working_rows(set()) if row[1] == parent['id'])[5])
             failed = Future()
             failed.set_exception(OSError('Fixture coordinator unavailable'))
             window._milestone_future = failed

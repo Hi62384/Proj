@@ -71,6 +71,10 @@ class ReadOnlyNetworkBrowser(Browser):
         url = self.download_links.get(command['element'])
         if not url or target.evaluate('e => e.href') != url or not download_link(url, origin(self.page.url)):
             raise Denied('The selected download link changed. Inspect the account page again.')
+        if command.get('agent_guard'):
+            label = target.evaluate("e => e.getAttribute('aria-label') || e.innerText || e.name || ''")
+            if not agent_read_link(url, label, origin(self.page.url)):
+                raise Denied('This link may perform an action and cannot be opened by the project worker.')
         self.observation = None
         return save_attachment(url, self.directory, self.permissions, self.context.cookies([url]))
 
@@ -287,7 +291,7 @@ class AccountBrowsers:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
-            if agent_token is not None and action == 'follow_link':
+            if agent_token is not None and action in {'follow_link', 'download_link'}:
                 command = {**command, 'agent_guard': True}
             direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link,
                       'agent_screenshot': browser.agent_screenshot, 'stage_upload': browser.stage_attachment,
@@ -388,6 +392,8 @@ class AccountBrowsers:
                 command = {'operation': 'agent_screenshot'}
             elif operation == 'follow' and isinstance(observation, str) and type(element) is int:
                 command = {'operation': 'follow_link', 'observation': observation, 'element': element}
+            elif operation == 'download' and isinstance(observation, str) and type(element) is int:
+                command = {'operation': 'download_link', 'observation': observation, 'element': element}
             else:
                 raise ValueError('Choose an inspected account link or inspect the page.')
             return self._submit(account, command, agent_token=token)

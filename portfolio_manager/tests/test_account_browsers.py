@@ -161,6 +161,15 @@ class RealAccountBrowserTests(unittest.TestCase):
                     page = worker.command('FAKE-001', first, token,
                         {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
                     self.assertNotIn('controls', page)
+                    receipt = next(row for row in page['links'] if row['label'] == 'Receipt')
+                    downloaded = worker.command('FAKE-001', first, token,
+                        {'operation': 'download', 'observation': page['observation'], 'element': receipt['element']}, Event())
+                    self.assertEqual(downloaded, {'download': 'receipt.txt', 'bytes': 18,
+                                                  'location': 'private account downloads'})
+                    self.assertEqual(next(browsers.download_folder(first).iterdir()).read_bytes(), b'fixture attachment')
+                    self.assertEqual(list(browsers.download_folder(second).iterdir()), [])
+                    page = worker.command('FAKE-001', first, token,
+                        {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
                     link = next(row for row in page['links'] if row['label'] == 'View page')
                     followed = worker.command('FAKE-001', first, token,
                         {'operation': 'follow', 'observation': page['observation'], 'element': link['element']}, Event())
@@ -172,6 +181,10 @@ class RealAccountBrowserTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'may perform an action'):
                         worker.command('FAKE-001', first, token,
                             {'operation': 'follow', 'observation': raw_page['observation'],
+                             'element': dangerous['element']}, Event())
+                    with self.assertRaisesRegex(ValueError, 'may perform an action'):
+                        worker.command('FAKE-001', first, token,
+                            {'operation': 'download', 'observation': raw_page['observation'],
                              'element': dangerous['element']}, Event())
                     self.assertFalse(any(path == '/safe-looking' for path, _ in site.requests))
                     browsers.share_with_agent(first, False)

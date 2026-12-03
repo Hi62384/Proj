@@ -65,3 +65,14 @@ class WorkerBrowserTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'revoked'):
             self.service.command('P-001', self.account, 'share-token',
                                  {'operation': 'screenshot', 'observation': '', 'element': 0}, Event())
+
+    def test_download_metadata_is_bounded_to_the_saved_attachment(self):
+        future = Future(); future.set_result({'download': 'report.txt', 'bytes': 42, 'private': 'hidden'})
+        self.browsers.agent_command.return_value = future
+        result = self.service.command('P-001', self.account, 'share-token',
+                                      {'operation': 'download', 'observation': 'obs', 'element': 2}, Event())
+        self.assertEqual(result, {'download': 'report.txt', 'bytes': 42, 'location': 'private account downloads'})
+        self.browsers.agent_share_token.return_value = None
+        with self.assertRaisesRegex(ValueError, 'revoked'):
+            self.service.command('P-001', self.account, 'share-token',
+                                 {'operation': 'download', 'observation': 'obs', 'element': 2}, Event())

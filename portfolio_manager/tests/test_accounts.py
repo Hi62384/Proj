@@ -78,6 +78,7 @@ class AccountTests(unittest.TestCase):
             set_phase(repo, parent['path'], 'complete', **evidence)
             self.assertEqual({row['id'] for row in accounts.completed_projects(first)}, {parent['id'], child['id']})
             self.assertEqual(accounts.completed_projects(second), [])
+            self.assertEqual({row['id'] for row in accounts.all_completed_projects()}, {parent['id'], child['id']})
             account_scope = first.replace('-', ':', 1)
             ledger.record(account_scope, kind='payment', reference='test-payment', occurred='2026-01-16',
                           amount='30', invoice_ref='test-invoice')

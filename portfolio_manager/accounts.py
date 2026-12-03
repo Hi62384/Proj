@@ -94,6 +94,15 @@ class Accounts:
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
 
+    def all_completed_projects(self):
+        """Load retained completions for active accounts in one database read."""
+        with self.coordinator._database() as db:
+            return [json.loads(row['payload']) for row in db.execute(
+                """SELECT history.payload FROM income_account_history AS history
+                   JOIN income_accounts AS account ON account.id = history.account_id
+                   WHERE history.kind='project_completed'
+                   ORDER BY history.created_at DESC, history.event_id""")]
+
     def record_event(self, account_id, event_id, kind, data):
         """Replaying an identical event is safe; conflicting content is rejected."""
         payload = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)

@@ -1849,8 +1849,7 @@ class WorkspaceWindow(QMainWindow):
         accounts = {account['id']: account for account in self._account_rows}
         from .project_lifecycle import read_completions
         completed = read_completions(self.repo)
-        for account_id in accounts:
-            completed.extend(self.host.income_accounts.completed_projects(account_id))
+        completed.extend(self.host.income_accounts.all_completed_projects())
 
         def include(record_kind, platforms, status, priority='', due=''):
             deadline = 1 if due and due < today else 2 if due else 3

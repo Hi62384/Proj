@@ -6,7 +6,8 @@ def review_excerpt(parent, text, *, accessible_name):
     dialog = QDialog(parent)
     dialog.setWindowTitle('Review excerpt before sending to Codex')
     layout = QVBoxLayout(dialog)
-    label = QLabel('Remove any personal or confidential information before sending.')
+    label = QLabel('Only the text shown below will be sent (up to 9,000 characters). '
+                   'Remove any information you are not authorized to share.')
     label.setWordWrap(True)
     layout.addWidget(label)
     editor = QPlainTextEdit(text[:9000])

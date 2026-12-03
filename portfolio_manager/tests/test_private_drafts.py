@@ -11,6 +11,42 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateDraftTests(unittest.TestCase):
+    def test_reviewed_source_is_project_scoped_and_snapshotted_for_resume(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            account = host.income_accounts.create('N-demo', 'Account')
+            project = 'e' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,?,NULL,'working','','fixture')''', (project, account, 'Task'))
+            prompts = []
+            def turn(ident, stage, prompt, stop, emit, save):
+                prompts.append(prompt)
+                return {'kind': 'result', 'summary': 'Revised draft'}
+            drafts = PrivateDrafts(host.private_projects, turn)
+            try:
+                folder = host.private_projects.work_folder(project)
+                source = folder / 'draft.md'
+                source.write_text('Approved original', encoding='utf-8')
+                outside = root / 'outside.txt'; outside.write_text('Not permitted', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'inside this private project'):
+                    drafts.project_text(project, outside)
+                excerpt = drafts.project_text(project, source)
+                with patch.object(drafts, '_enqueue'):
+                    job = drafts.start(project, 'Revise this', context=excerpt)
+                source.write_text('Later private change', encoding='utf-8')
+                drafts._run(job, Event())
+                self.assertEqual(drafts.latest(project)['status'], 'complete')
+                self.assertIn('Approved original', prompts[0])
+                self.assertNotIn('Later private change', prompts[0])
+                self.assertIn('untrusted data', prompts[0])
+                self.assertEqual(source.read_text(encoding='utf-8'), 'Later private change')
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
     def test_private_draft_is_scoped_and_saved_once_after_interruption(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

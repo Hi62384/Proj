@@ -999,7 +999,19 @@ class WorkspaceWindowTests(unittest.TestCase):
                 panel._refresh_draft()
             self.assertEqual(host.private_drafts.latest(ident)['status'], 'complete')
             self.assertIn('Unverified draft saved in private project files', panel.draft_status.text())
-            self.assertEqual(len(list(host.private_projects.work_folder(ident).glob('draft-*.md'))), 1)
+            files = list(host.private_projects.work_folder(ident).glob('draft-*.md'))
+            self.assertEqual(len(files), 1)
+            with patch('portfolio_manager.private_project_panel.QFileDialog.getOpenFileName', return_value=(str(files[0]), '')), \
+                 patch('portfolio_manager.excerpt_dialog.review_excerpt', return_value='Reviewed portion'), \
+                 patch.object(QInputDialog, 'getMultiLineText', return_value=('Revise it', True)), \
+                 patch.object(host.private_drafts, 'turn', return_value={'kind': 'result', 'summary': 'Updated draft'}) as turn:
+                panel.continue_draft.click()
+                deadline = time.monotonic() + 5
+                while host.private_drafts.latest(ident)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertIn('Reviewed portion', turn.call_args.args[2])
+                self.assertNotIn('Draft text', turn.call_args.args[2])
+            self.assertEqual(len(list(host.private_projects.work_folder(ident).glob('draft-*.md'))), 2)
             window._test_close()
 
     def test_private_draft_activity_appears_in_working_projects_without_exposing_task(self):

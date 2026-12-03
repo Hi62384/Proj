@@ -3,7 +3,7 @@ import sqlite3
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
@@ -68,11 +68,13 @@ class PrivateProjectPanel(QWidget):
         draft_actions = QHBoxLayout()
         self.start_draft = QPushButton('Prepare private draft with Codex…')
         self.start_draft.clicked.connect(self._start_draft)
+        self.continue_draft = QPushButton('Draft from a private file…')
+        self.continue_draft.clicked.connect(self._start_from_file)
         self.resume_draft = QPushButton('Resume draft')
         self.resume_draft.clicked.connect(self._resume_draft)
         self.stop_draft = QPushButton('Stop draft')
         self.stop_draft.clicked.connect(self._stop_draft)
-        for button in (self.start_draft, self.resume_draft, self.stop_draft):
+        for button in (self.start_draft, self.continue_draft, self.resume_draft, self.stop_draft):
             draft_actions.addWidget(button)
         layout.addLayout(draft_actions)
         self.draft_status = QLabel()
@@ -138,28 +140,49 @@ class PrivateProjectPanel(QWidget):
 
     def _refresh_draft(self):
         if not self.drafts or not self.ident:
-            for button in (self.start_draft, self.resume_draft, self.stop_draft):
+            for button in (self.start_draft, self.continue_draft, self.resume_draft, self.stop_draft):
                 button.hide()
             return
         row = self.drafts.latest(self.ident)
         state = row['status'] if row else ''
         live = state in {'queued', 'running'}
         self.start_draft.setVisible(not live)
+        self.continue_draft.setVisible(not live)
         self.resume_draft.setVisible(state in {'failed', 'interrupted'})
         self.stop_draft.setVisible(live)
         self.draft_status.setText((state.title() + ' · ' + row['detail']) if row else '')
 
-    def _start_draft(self):
+    def _start_draft(self, context=''):
+        if not isinstance(context, str):
+            context = ''
         ident = self.ident
         task, accepted = QInputDialog.getMultiLineText(self, 'Prepare a private project draft',
             'Describe the task and include only information you are authorized to send to hosted Codex. '
-            'Project notes, messages, and files are not shared automatically:')
+            'Only this task and any separately reviewed excerpt will be shared:')
         if accepted and self.ident == ident and ident:
             try:
-                self.drafts.start(ident, task)
+                self.drafts.start(ident, task, context=context)
             except (OSError, ValueError, sqlite3.Error) as error:
                 self.status.setText(str(error)[:400])
             self._refresh_draft()
+
+    def _start_from_file(self):
+        from .excerpt_dialog import review_excerpt
+        ident = self.ident
+        if not ident:
+            return
+        try:
+            folder = self.store.work_folder(ident)
+            path, _ = QFileDialog.getOpenFileName(self, 'Choose a private project text file', str(folder),
+                                                  'Text files (*.md *.txt *.json *.csv *.py)')
+            if not path or self.ident != ident:
+                return
+            text = self.drafts.project_text(ident, path)
+            excerpt = review_excerpt(self, text, accessible_name='Reviewed private project excerpt')
+            if excerpt and self.ident == ident:
+                self._start_draft(excerpt)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
 
     def _resume_draft(self):
         try:

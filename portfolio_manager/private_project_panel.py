@@ -20,6 +20,7 @@ class PrivateProjectPanel(QWidget):
         self.drafts = drafts
         self.ident = None
         self.record = None
+        self.check_futures = {}
         layout = QVBoxLayout(self)
         self.source = QLabel()
         self.source.setTextFormat(Qt.TextFormat.PlainText)
@@ -74,6 +75,9 @@ class PrivateProjectPanel(QWidget):
         self.start_files.clicked.connect(lambda: self._start_draft(mode='files'))
         self.start_files_from_file = QPushButton('Prepare files from a private file…')
         self.start_files_from_file.clicked.connect(lambda: self._start_from_file(mode='files'))
+        self.check_files = QPushButton('Run isolated draft tests')
+        self.check_files.setToolTip('Runs the draft’s own tests in a networkless snapshot. These tests are not independent assurance.')
+        self.check_files.clicked.connect(self._check_files)
         self.resume_draft = QPushButton('Resume draft')
         self.resume_draft.clicked.connect(self._resume_draft)
         self.stop_draft = QPushButton('Stop draft')
@@ -85,6 +89,7 @@ class PrivateProjectPanel(QWidget):
         files_actions.addWidget(self.start_files)
         files_actions.addWidget(self.start_files_from_file)
         layout.addLayout(files_actions)
+        layout.addWidget(self.check_files)
         self.draft_status = QLabel()
         self.draft_status.setTextFormat(Qt.TextFormat.PlainText)
         self.draft_status.setWordWrap(True)
@@ -148,20 +153,45 @@ class PrivateProjectPanel(QWidget):
 
     def _refresh_draft(self):
         if not self.drafts or not self.ident:
-            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file, self.resume_draft, self.stop_draft):
+            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file, self.check_files, self.resume_draft, self.stop_draft):
                 button.hide()
             return
         row = self.drafts.latest(self.ident)
         state = row['status'] if row else ''
         live = state in {'queued', 'running'}
+        future = self.check_futures.get(self.ident)
+        if future and future.done():
+            self.check_futures.pop(self.ident, None)
+            try:
+                future.result()
+            except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+                self.status.setText(str(error)[:400])
+            future = None
+        checking = bool(future)
         can_start = not live and bool(self.record) and self.record['state'] != 'complete'
         self.start_draft.setVisible(can_start)
         self.continue_draft.setVisible(can_start)
         self.start_files.setVisible(can_start)
         self.start_files_from_file.setVisible(can_start)
         self.resume_draft.setVisible(can_start and state in {'failed', 'interrupted'})
-        self.stop_draft.setVisible(live)
-        self.draft_status.setText((state.title() + ' · ' + row['detail']) if row else '')
+        self.stop_draft.setVisible(live or checking)
+        self.check_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and not live))
+        self.check_files.setEnabled(not checking)
+        detail = (state.title() + ' · ' + row['detail']) if row else ''
+        if checking:
+            detail += '\nChecking an isolated snapshot…'
+        elif row:
+            check = self.drafts.latest_check(self.ident)
+            if check and check['job_id'] == row['id']:
+                detail += '\n' + check['detail']
+        self.draft_status.setText(detail)
+
+    def _check_files(self):
+        try:
+            self.check_futures[self.ident] = self.drafts.check_files(self.ident)
+        except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+            self.status.setText(str(error)[:400])
+        self._refresh_draft()
 
     def _start_draft(self, context='', *, mode='text'):
         if not isinstance(context, str):

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 import re
 import tempfile
 import threading
@@ -32,6 +33,7 @@ class PrivateDrafts:
         self.resources, self.finances = resources, finances
         self.lock = threading.Lock()
         self.active = {}
+        self.checks = {}
         self.closed = False
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='private-draft')
         with self.coordinator._database(write=True) as db:
@@ -47,6 +49,10 @@ class PrivateDrafts:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_active_private_draft
                           ON private_draft_jobs(project_id) WHERE status IN ('queued','running')""")
             db.execute('CREATE INDEX IF NOT EXISTS private_draft_project_history ON private_draft_jobs(project_id)')
+            db.execute('''CREATE TABLE IF NOT EXISTS private_draft_checks (
+                id TEXT PRIMARY KEY, project_id TEXT NOT NULL, job_id TEXT NOT NULL,
+                status TEXT NOT NULL, detail TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
+                tests_run INTEGER NOT NULL, created_at TEXT NOT NULL)''')
             db.execute("""UPDATE private_draft_jobs SET status='interrupted', detail=?
                           WHERE status IN ('queued','running')""",
                        ('The controller stopped before the draft was saved. Resume to continue.',))
@@ -125,10 +131,14 @@ class PrivateDrafts:
         with self.lock:
             if row and row['id'] in self.active:
                 self.active[row['id']].set()
+            if project_id in self.checks:
+                self.checks[project_id].set()
 
     def stop_all(self):
         with self.lock:
             for stop in self.active.values():
+                stop.set()
+            for stop in self.checks.values():
                 stop.set()
 
     def close(self):
@@ -181,35 +191,7 @@ class PrivateDrafts:
     def _save_files(self, row, content):
         from portfolio_autopilot.codex_relay.config import safe_path
         from .runner import _ensure_private_dir
-        try:
-            value = json.loads(content)
-        except (TypeError, ValueError):
-            raise ValueError('The file draft must be the requested JSON object.') from None
-        if (not isinstance(value, dict) or set(value) != {'files', 'notes'} or
-                not isinstance(value['notes'], str) or len(value['notes']) > 10000 or '\x00' in value['notes'] or SENSITIVE_TEXT.search(value['notes']) or
-                not isinstance(value['files'], list) or not 1 <= len(value['files']) <= 20):
-            raise ValueError('The file draft needs one to 20 files and a bounded notes field.')
-        extensions = {'.py', '.js', '.mjs', '.cjs', '.html', '.css', '.md', '.txt', '.csv', '.json', '.toml', '.yaml', '.yml', '.xml', '.sql'}
-        plan, seen, total = [('DRAFT_NOTES.md', value['notes'].encode('utf-8'))], {'draft_notes.md'}, len(value['notes'].encode('utf-8'))
-        for item in value['files']:
-            if not isinstance(item, dict) or set(item) != {'path', 'content'} or not isinstance(item['path'], str):
-                raise ValueError('Every draft file needs a relative path and text content.')
-            name, content_text = item['path'], item['content']
-            path = PurePosixPath(name)
-            if (not name or '\\' in name or path.is_absolute() or str(path) != name or len(path.parts) > 6
-                    or any(part.startswith('.') for part in path.parts) or path.suffix.lower() not in extensions
-                    or path.name.casefold() == 'agents.md' or not isinstance(content_text, str) or '\x00' in content_text
-                    or SENSITIVE_TEXT.search(content_text)):
-                raise ValueError('A draft file name or its contents are outside the permitted scope.')
-            raw = content_text.encode('utf-8')
-            total += len(raw)
-            key = unicodedata.normalize('NFKC', name).casefold()
-            if key in seen or len(raw) > 250000 or total > 500000:
-                raise ValueError('Draft files must have unique paths and fit the size limit.')
-            seen.add(key)
-            plan.append((name, raw))
-        if any(any(other.startswith(name + '/') for other in seen) for name in seen):
-            raise ValueError('A draft file cannot also be a parent directory.')
+        plan = self._file_plan(content)
         if not re.fullmatch('[a-f0-9]{32}', row['id']):
             raise ValueError('Invalid private draft identity.')
         project_folder = self.projects.work_folder(row['project_id'])
@@ -239,6 +221,137 @@ class PrivateDrafts:
                     temporary.unlink(missing_ok=True)
                     del temporary
         return folder.name, hashlib.sha256(content.encode('utf-8')).hexdigest()
+
+    @staticmethod
+    def _file_plan(content):
+        try:
+            value = json.loads(content)
+        except (TypeError, ValueError):
+            raise ValueError('The file draft must be the requested JSON object.') from None
+        if (not isinstance(value, dict) or set(value) != {'files', 'notes'} or
+                not isinstance(value['notes'], str) or len(value['notes']) > 10000 or '\x00' in value['notes'] or SENSITIVE_TEXT.search(value['notes']) or
+                not isinstance(value['files'], list) or not 1 <= len(value['files']) <= 20):
+            raise ValueError('The file draft needs one to 20 files and a bounded notes field.')
+        extensions = {'.py', '.js', '.mjs', '.cjs', '.html', '.css', '.md', '.txt', '.csv', '.json', '.toml', '.yaml', '.yml', '.xml', '.sql'}
+        plan, seen, total = [('DRAFT_NOTES.md', value['notes'].encode('utf-8'))], {'draft_notes.md'}, len(value['notes'].encode('utf-8'))
+        for item in value['files']:
+            if not isinstance(item, dict) or set(item) != {'path', 'content'} or not isinstance(item['path'], str):
+                raise ValueError('Every draft file needs a relative path and text content.')
+            name, content_text = item['path'], item['content']
+            path = PurePosixPath(name)
+            if (not name or '\\' in name or path.is_absolute() or str(path) != name or len(path.parts) > 6
+                    or any(part.startswith('.') for part in path.parts) or path.suffix.lower() not in extensions
+                    or path.name.casefold() == 'agents.md' or not isinstance(content_text, str) or '\x00' in content_text
+                    or SENSITIVE_TEXT.search(content_text)):
+                raise ValueError('A draft file name or its contents are outside the permitted scope.')
+            raw = content_text.encode('utf-8')
+            total += len(raw)
+            key = unicodedata.normalize('NFKC', name).casefold()
+            if key in seen or len(raw) > 250000 or total > 500000:
+                raise ValueError('Draft files must have unique paths and fit the size limit.')
+            seen.add(key)
+            plan.append((name, raw))
+        if any(any(other.startswith(name + '/') for other in seen) for name in seen):
+            raise ValueError('A draft file cannot also be a parent directory.')
+        return plan
+
+    def check_files(self, project_id):
+        """Run candidate-authored tests on an isolated, read-only draft snapshot."""
+        if _stopped(self.coordinator):
+            raise ValueError('Resume Portfolio Manager before checking a draft.')
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT * FROM private_draft_jobs WHERE project_id=? ORDER BY rowid DESC LIMIT 1',
+                             (project_id,)).fetchone()
+        if not row or row['mode'] != 'files' or row['status'] != 'complete':
+            raise ValueError('Prepare a private file draft before running its tests.')
+        self.projects.get(project_id)
+        stop = threading.Event()
+        with self.lock:
+            if self.closed or project_id in self.checks:
+                raise ValueError('A private draft check is already running or the manager is closed.')
+            self.checks[project_id] = stop
+            try:
+                return self.executor.submit(self._check_files, dict(row), stop)
+            except BaseException:
+                self.checks.pop(project_id, None)
+                raise
+
+    def latest_check(self, project_id):
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT * FROM private_draft_checks WHERE project_id=? ORDER BY rowid DESC LIMIT 1',
+                             (project_id,)).fetchone()
+        return dict(row) if row else None
+
+    def _check_files(self, row, stop, *, verifier=None):
+        from portfolio_autopilot.codex_relay.config import safe_path
+        from .development import BubblewrapVerifier, DevelopmentError, _test_kind
+        from .runner import _ensure_private_dir
+        from .runner_wsl import _owner_config
+        project_id, job_id = row['project_id'], row['id']
+        check_id, snapshot_hash, count, status = uuid4().hex, '', 0, 'failed'
+        detail = 'Draft tests did not complete.'
+        try:
+            plan = self._file_plan(row['result'])
+            names = [name for name, _ in plan]
+            tests = ['bundle/' + name for name in names if _test_kind(name)]
+            if not tests:
+                raise ValueError('This draft contains no supported Python unittest or Node test files.')
+            project_folder = self.projects.work_folder(project_id)
+            source = safe_path(project_folder, 'draft-files-' + job_id + '/DRAFT_NOTES.md').parent
+            root = self.coordinator.db_path.parent
+            snapshots = _ensure_private_dir(root / 'private-draft-checks', root)
+            with tempfile.TemporaryDirectory(prefix='check-', dir=snapshots) as temporary:
+                workspace = Path(temporary)
+                bundle = _ensure_private_dir(workspace / 'bundle', workspace)
+                recorded, total = [], 0
+                for name in names:
+                    if stop.is_set() or _stopped(self.coordinator):
+                        raise InterruptedError('The draft check was stopped.')
+                    file = safe_path(source, name)
+                    if not file.is_file() or file.stat().st_size > 250000:
+                        raise ValueError('A draft file is missing or exceeds the size limit.')
+                    raw = file.read_bytes()
+                    total += len(raw)
+                    if total > 500000:
+                        raise ValueError('The draft snapshot exceeds the size limit.')
+                    try:
+                        text = raw.decode('utf-8')
+                    except UnicodeError:
+                        raise ValueError('Draft tests require UTF-8 text files.') from None
+                    if b'\x00' in raw or SENSITIVE_TEXT.search(text):
+                        raise ValueError('A draft file contains protected or unsupported data.')
+                    target = safe_path(bundle, name)
+                    _ensure_private_dir(target.parent, bundle)
+                    target.write_bytes(raw)
+                    recorded.append((name, hashlib.sha256(raw).hexdigest()))
+                snapshot_hash = hashlib.sha256(json.dumps(recorded, ensure_ascii=False).encode('utf-8')).hexdigest()
+                config = _owner_config() if os.name == 'nt' else None
+                distro = (config[0] if config else os.environ.get('PORTFOLIO_GRAPHICAL_WSL_DISTRO', 'Ubuntu')) if os.name == 'nt' else None
+                verifier = verifier or BubblewrapVerifier(distro)
+                count = verifier.run(SimpleNamespace(root=workspace,
+                    scope=SimpleNamespace(folder='bundle', test_paths=tests)), stop)
+                if type(count) is not int or count < 1:
+                    count = 0
+                    raise ValueError('The isolated verifier did not report any passing tests.')
+                for name, expected in recorded:
+                    file = safe_path(source, name)
+                    if not file.is_file() or file.stat().st_size > 250000 or hashlib.sha256(file.read_bytes()).hexdigest() != expected:
+                        raise ValueError('A draft file changed during testing; the result cannot verify the current draft.')
+                if stop.is_set() or _stopped(self.coordinator):
+                    raise InterruptedError('The draft check was stopped.')
+                status = 'passed'
+                detail = f'{count} draft-supplied tests passed in the isolated snapshot; these are not independent assurance.'
+        except (OSError, ValueError, DevelopmentError, InterruptedError) as error:
+            detail = sanitize(error)[:500] or detail
+        finally:
+            try:
+                with self.coordinator._database(write=True) as db:
+                    db.execute('INSERT INTO private_draft_checks VALUES (?,?,?,?,?,?,?,?)',
+                               (check_id, project_id, job_id, status, detail, snapshot_hash, count, _now()))
+            finally:
+                with self.lock:
+                    self.checks.pop(project_id, None)
+        return {'status': status, 'detail': detail, 'snapshot_sha256': snapshot_hash, 'tests_run': count}
 
     def _run(self, ident, stop):
         finished = threading.Event()
@@ -291,6 +404,19 @@ class PrivateDrafts:
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Draft preparation stopped before saving.')
             filename, digest = self._save_files(row, content) if row['mode'] == 'files' else self._save(row, content)
+            if row['mode'] == 'files':
+                from .development import _test_kind
+                if any(_test_kind(name) for name, _ in self._file_plan(content)):
+                    self._update(ident, status='running', detail='Checking draft-supplied tests in an isolated snapshot.')
+                    with self.lock:
+                        self.checks[row['project_id']] = stop
+                    try:
+                        self._check_files({**row, 'result': content}, stop)
+                    finally:
+                        with self.lock:
+                            self.checks.pop(row['project_id'], None)
+                    if stop.is_set() or _stopped(self.coordinator):
+                        raise InterruptedError('The draft was saved but its isolated check was stopped.')
             self._update(ident, status='complete', detail='Unverified draft saved in private project files: ' + filename, sha256=digest)
         except InterruptedError as error:
             self._update(ident, status='interrupted', detail=sanitize(error)[:500])

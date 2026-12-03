@@ -2265,7 +2265,8 @@ class WorkspaceWindow(QMainWindow):
         choices = {}
         titles = {'history': 'Completed work', 'commitments': 'Private workload counts',
                   'content': 'Content performance', 'finances': 'Financial indicators',
-                  'notes': 'Private account notes (text will be sent to Codex)'}
+                  'notes': 'Private account notes (text will be sent to Codex)',
+                  'completed_work': 'Completed project descriptions (text will be sent to Codex)'}
         for section, values in evidence.items():
             choice = choices[section] = QCheckBox(titles[section])
             section_layout.addWidget(choice)
@@ -2274,8 +2275,13 @@ class WorkspaceWindow(QMainWindow):
                 if type(value) is bool:
                     value = 'Yes' if value else 'No'
                 elif isinstance(value, list):
-                    value = ('\n'.join(f"{item['category']}: {item['text']}" for item in value)
-                             if section == 'notes' else ', '.join(value)) or 'None recorded'
+                    if section == 'notes':
+                        value = '\n'.join(f"{item['category']}: {item['text']}" for item in value)
+                    elif section == 'completed_work':
+                        value = '\n'.join(f"{item['id']} · {item['title']}: {item['description']}" for item in value)
+                    else:
+                        value = ', '.join(value)
+                    value = value or 'None recorded'
                 lines.append(f"{key.replace('_', ' ').capitalize()}  {value}")
             details = QLabel('\n'.join(lines))
             details.setTextFormat(Qt.TextFormat.PlainText)

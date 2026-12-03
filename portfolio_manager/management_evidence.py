@@ -6,6 +6,7 @@ from .content_history import METRICS
 
 FIELDS = {
     'notes': {'items': list},
+    'completed_work': {'items': list},
     'history': {'completed_projects': int},
     'commitments': {'unreviewed_messages': int, 'open_private_projects': int,
                     'overdue_private_projects': int, 'assignments_without_project': int},
@@ -41,6 +42,14 @@ def checked_evidence(value):
                     and note['category'] in CATEGORIES and isinstance(note['text'], str)
                     and 0 < len(note['text']) <= 600 and not SENSITIVE_TEXT.search(note['text'])
                     for note in item))
+            elif section == 'completed_work' and key == 'items':
+                from .runner import SENSITIVE_TEXT
+                valid = (isinstance(item, list) and len(item) <= 5 and all(
+                    isinstance(project, dict) and set(project) == {'id', 'title', 'description'}
+                    and all(isinstance(project[field], str) and 0 < len(project[field]) <= limit
+                            and not SENSITIVE_TEXT.search(project[field])
+                            for field, limit in (('id', 80), ('title', 180), ('description', 600)))
+                    for project in item))
             elif key == 'measured_metrics':
                 valid = (isinstance(item, list) and len(item) <= len(rule)
                          and all(isinstance(metric, str) and metric in rule for metric in item))
@@ -81,6 +90,20 @@ def build_evidence(host, account):
         notes = [note for note in notes if not SENSITIVE_TEXT.search(note['text'])]
         if notes:
             evidence['notes'] = {'items': notes}
+    from .runner import SENSITIVE_TEXT
+    completed_work = []
+    for row in host.income_accounts.completed_projects(account):
+        if not isinstance(row, dict):
+            continue
+        project = {key: row.get(key) for key in ('id', 'title', 'description')}
+        limits = {'id': 80, 'title': 180, 'description': 600}
+        if all(isinstance(value, str) and value.strip() and not SENSITIVE_TEXT.search(value)
+               for value in project.values()):
+            completed_work.append({key: value[:limits[key]] for key, value in project.items()})
+        if len(completed_work) == 5:
+            break
+    if completed_work:
+        evidence['completed_work'] = {'items': completed_work}
     if host.content_history.supports(account):
         platforms = host.content_history.summary(account)
         comparable, growing = host.content_history.progression(account)

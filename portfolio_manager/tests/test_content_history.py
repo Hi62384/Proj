@@ -104,6 +104,8 @@ class ContentHistoryTests(unittest.TestCase):
                                 'working', 'Private notes', 'fixture'))
                 evidence = build_evidence(host, owner)
                 self.assertEqual(evidence['history'], {'completed_projects': 1})
+                self.assertEqual(evidence['completed_work'], {'items': [{'id': 'MEDIA-001',
+                    'title': 'Fixture publication', 'description': 'Fixture completion'}]})
                 self.assertEqual(evidence['commitments'], {'unreviewed_messages': 1, 'open_private_projects': 1,
                     'overdue_private_projects': 1, 'assignments_without_project': 1})
                 self.assertEqual(evidence['content']['publications_with_comparable_metrics'], 1)
@@ -111,6 +113,7 @@ class ContentHistoryTests(unittest.TestCase):
                 self.assertEqual(evidence['finances']['operating_contribution'], 'positive')
                 self.assertFalse(evidence['finances']['received_payment_recorded'])
                 self.assertEqual(build_evidence(host, other)['history'], {'completed_projects': 0})
+                self.assertNotIn('completed_work', build_evidence(host, other))
                 self.assertEqual(build_evidence(host, other)['commitments']['open_private_projects'], 0)
                 exported = json.dumps(evidence)
                 for private in ('8765', '810', 'Private invoice fixture', 'Private business detail',

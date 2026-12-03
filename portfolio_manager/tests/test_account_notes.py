@@ -63,6 +63,9 @@ class AccountNotesTests(unittest.TestCase):
                     checked_evidence({'notes': {'items': [{'category': 'Strategy', 'text': 'A' * 601}]}})
                 with self.assertRaises(ValueError):
                     checked_evidence({'notes': {'items': [{'category': 'Strategy', 'text': 'sk-' + 'a' * 30}]}})
+                with self.assertRaises(ValueError):
+                    checked_evidence({'completed_work': {'items': [{'id': 'DEMO-001', 'title': 'Work',
+                        'description': 'sk-' + 'a' * 30}]}})
             finally:
                 host.close()
 

@@ -26,6 +26,7 @@ class GraphicalSession:
         self.messages = Queue(maxsize=2)
         self.active = False
         self.accepts_input = True
+        self.agent_shared = False
 
     def start(self, application, source, *, cpu_seconds=GRAPHICAL_LIMITS['graphical_cpu_seconds'][2],
               address_mib=GRAPHICAL_LIMITS['graphical_address_mib'][2], reduced=False):
@@ -234,6 +235,41 @@ class GraphicalWorkers:
         with self.lock:
             item = self.sessions.get(project)
             return bool(item and item.active and item.accepts_input and item.closing is None)
+
+    def share_with_agent(self, project, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('Choose whether to share this display with its project worker.')
+        with self.lock:
+            item = self.sessions.get(project)
+            if not item or not item.active or item.closing is not None:
+                raise ValueError('Start the graphical worker before sharing its display.')
+            item.agent_shared = enabled
+
+    def shared_with_agent(self, project):
+        with self.lock:
+            item = self.sessions.get(project)
+            return bool(item and item.active and item.closing is None and item.agent_shared)
+
+    def agent_command(self, project, operation, **arguments):
+        with self.lock:
+            if not self.shared_with_agent(project):
+                raise ValueError('The owner has not shared this project display with its worker.')
+            if operation == 'screenshot':
+                valid = not arguments
+            elif operation == 'click':
+                valid = (set(arguments) == {'x', 'y'} and type(arguments['x']) is int and
+                         type(arguments['y']) is int and 0 <= arguments['x'] < 800 and 0 <= arguments['y'] < 600)
+            elif operation == 'key':
+                valid = set(arguments) == {'key'} and arguments['key'] in {'Return', 'Escape', 'Tab', 'Left', 'Right', 'Up', 'Down'}
+            elif operation == 'type':
+                value = arguments.get('text')
+                valid = (set(arguments) == {'text'} and isinstance(value, str) and 0 < len(value) <= 1000
+                         and value.isascii() and value.isprintable())
+            else:
+                valid = False
+            if not valid:
+                raise ValueError('Invalid isolated graphical worker command.')
+            return self.command(project, operation, **arguments)
 
     def cleanup_error(self, project):
         with self.lock:

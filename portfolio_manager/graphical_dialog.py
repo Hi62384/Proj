@@ -1,7 +1,7 @@
 """Preview and operate a project's private virtual display."""
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QVBoxLayout)
 
 
@@ -38,6 +38,12 @@ class GraphicalDialog(QDialog):
         self.stop = QPushButton('Stop worker')
         self.stop.clicked.connect(self.stop_worker)
         actions.addWidget(self.stop)
+        self.agent_share = QCheckBox('Share this display with the project worker')
+        self.agent_share.setToolTip('The worker can see screenshots and operate this isolated display. '
+                                    'Share before starting the worker or its next turn. The source file is read-only, '
+                                    'and no personal desktop input is used.')
+        self.agent_share.toggled.connect(self._share_with_agent)
+        layout.addWidget(self.agent_share)
         self.keys = QHBoxLayout()
         layout.addLayout(self.keys)
         self.key_buttons = []
@@ -89,6 +95,14 @@ class GraphicalDialog(QDialog):
         self.service.stop(self.project)
         self.status.setText('Stopping the graphical worker…')
 
+    def _share_with_agent(self, enabled):
+        try:
+            self.service.share_with_agent(self.project, enabled)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status.setText(str(error)[:350])
+            with QSignalBlocker(self.agent_share):
+                self.agent_share.setChecked(self.service.shared_with_agent(self.project))
+
     def click_preview(self, x, y):
         if self.service.accepts_input(self.project):
             self.command('click', x=x, y=y)
@@ -127,6 +141,9 @@ class GraphicalDialog(QDialog):
             except (OSError, RuntimeError, ValueError) as error:
                 self.status.setText(str(error)[:350])
         active = self.service.active(self.project)
+        self.agent_share.setEnabled(active)
+        with QSignalBlocker(self.agent_share):
+            self.agent_share.setChecked(self.service.shared_with_agent(self.project))
         busy = self.service.busy(self.project)
         cleanup_error = self.service.cleanup_error(self.project)
         if cleanup_error:

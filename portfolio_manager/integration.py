@@ -56,7 +56,7 @@ class ManagerHost:
         self.finances = Finances(self.income_accounts)
         self.account_browsers = AccountBrowsers(self.income_accounts, resources=self.resources)
         self.supervisor = Supervisor(self.coordinator, resources=self.resources, finances=self.finances,
-                                     account_browsers=self.account_browsers)
+                                     account_browsers=self.account_browsers, graphical=self.graphical)
         self.research = ResearchJobs(self.coordinator, resources=self.resources, finances=self.finances)
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources,
                                            native_turn=self.research._conversation_turn, finances=self.finances)

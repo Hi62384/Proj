@@ -27,6 +27,35 @@ def project_fixture(repo, project, content):
 
 
 class GraphicalRulesTests(unittest.TestCase):
+    def test_agent_sharing_is_opt_in_project_scoped_and_revocable(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with TemporaryDirectory() as temp:
+            root, repo = Path(temp), Path(temp) / 'repo'
+            project_fixture(repo, 'FAKE-001', 'First')
+            project_fixture(repo, 'FAKE-002', 'Second')
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            service = GraphicalWorkers(coordinator, ResourceLimits(coordinator))
+            done = Future(); done.set_result({'ready': True})
+            executor = ThreadPoolExecutor(max_workers=1)
+            session = SimpleNamespace(closing=None, action=done, active=True, accepts_input=True,
+                                      agent_shared=False, executor=executor, run=lambda command: command)
+            service.sessions['FAKE-001'] = session
+            try:
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    service.agent_command('FAKE-001', 'screenshot')
+                service.share_with_agent('FAKE-001', True)
+                self.assertEqual(service.agent_command('FAKE-001', 'click', x=10, y=20).result(timeout=5),
+                                 {'operation': 'click', 'x': 10, 'y': 20})
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    service.agent_command('FAKE-002', 'screenshot')
+                with self.assertRaisesRegex(ValueError, 'Invalid'):
+                    service.agent_command('FAKE-001', 'type', text='\n')
+                service.share_with_agent('FAKE-001', False)
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    service.agent_command('FAKE-001', 'screenshot')
+            finally:
+                service.sessions.clear(); executor.shutdown(wait=True); service.close()
+
     def test_failed_cleanup_keeps_worker_slot_reserved(self):
         with TemporaryDirectory() as temp:
             root, repo = Path(temp), Path(temp) / 'repo'
@@ -89,6 +118,17 @@ class GraphicalDisplayTests(unittest.TestCase):
                 frame2 = service.command(second, 'screenshot').result(timeout=8)
                 self.assertTrue(frame1.startswith(b'\x89PNG\r\n\x1a\n'))
                 self.assertNotEqual(frame1, frame2)
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    service.agent_command(first, 'screenshot')
+                service.share_with_agent(first, True)
+                self.assertTrue(service.agent_command(first, 'screenshot').result(timeout=8).startswith(b'\x89PNG'))
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    service.agent_command(second, 'screenshot')
+                with self.assertRaisesRegex(ValueError, 'Invalid'):
+                    service.agent_command(first, 'click', x=9999, y=0)
+                service.share_with_agent(first, False)
+                with self.assertRaisesRegex(ValueError, 'not shared'):
+                    service.agent_command(first, 'screenshot')
                 self.assertTrue(service.command(first, 'key', key='Return').result(timeout=8)['input'])
                 deadline = monotonic() + 8
                 while service.busy(first) and monotonic() < deadline:

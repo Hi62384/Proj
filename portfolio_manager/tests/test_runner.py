@@ -358,6 +358,35 @@ class DispatchTests(unittest.TestCase):
         self.addCleanup(supervisor.close)
         return supervisor
 
+    def test_worker_receives_only_its_owner_shared_graphical_display(self):
+        from concurrent.futures import Future
+        from portfolio_manager.worker_graphical import TOOL_NAME
+        class Display:
+            def shared_with_agent(self, project):
+                return project == 'FAKE-001'
+            def agent_command(self, project, operation, **args):
+                self.calls.append((project, operation, args))
+                future = Future(); future.set_result(b'\x89PNG\r\n\x1a\nfixture')
+                return future
+            calls = []
+        class Executor(FictionalTurns):
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                if claim['project_id'] == 'FAKE-001':
+                    assert TOOL_NAME in workspace.extra_tools
+                    image = workspace.call_extra(TOOL_NAME, {'operation': 'screenshot', 'x': 0, 'y': 0, 'key': '', 'text': ''})
+                    assert image.url.startswith('data:image/png;base64,')
+                else:
+                    assert TOOL_NAME not in workspace.extra_tools
+                _call(workspace, 'write', 'result.md', 'Prepared fixture', 'new')
+                return {'kind': 'result', 'summary': 'Prepared', 'question': '', 'tests': []}
+        display = Display()
+        worker = self.coordinator.register('demo', kind='background')
+        supervisor = self._supervisor(Executor({}), graphical=display)
+        for project in ('FAKE-001', 'FAKE-002'):
+            claim = self.coordinator.claim(worker['id'], project_id=project)
+            self.assertTrue(supervisor._run_turn(worker['id'], claim, threading.Event()))
+        self.assertEqual(display.calls, [('FAKE-001', 'screenshot', {})])
+
     def test_worker_exits_after_coordinator_pauses_it_and_can_restart(self):
         worker = self.coordinator.register('demo', kind='background')
         supervisor = self._supervisor(FictionalTurns({}))

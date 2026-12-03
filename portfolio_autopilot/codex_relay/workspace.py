@@ -1,5 +1,6 @@
 """Capability-based file tools. No shell, subprocess, deletion or network tools."""
 import ast
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +16,14 @@ TOOL = {"type": "function", "name": "relay_workspace",
             "path": {"type": "string"}, "content": {"type": "string"},
             "sha256": {"type": "string"}},
             "required": ["operation", "path", "content", "sha256"], "additionalProperties": False}}
+
+
+class ToolImage:
+    """A bounded host-generated PNG returned as an App Server image item."""
+    def __init__(self, data):
+        if not isinstance(data, bytes) or not data.startswith(b'\x89PNG\r\n\x1a\n') or len(data) > 4 * 1024 * 1024:
+            raise ValueError('The graphical worker did not return a bounded PNG.')
+        self.url = 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
 
 
 class Workspace:

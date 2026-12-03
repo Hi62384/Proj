@@ -534,6 +534,28 @@ class CodexTests(unittest.TestCase):
         self.assertIn('error', responses[71])
         self.assertIn('error', responses[72])
 
+    def test_extra_tool_can_return_a_bounded_png_image(self):
+        from portfolio_autopilot.codex_relay.workspace import ToolImage
+        class ImageRpc(MockRpc):
+            def request(self, method, params, **kwargs):
+                if method == 'turn/start':
+                    self.events.put({'id': 73, 'method': 'item/tool/call', 'params': {
+                        'threadId': 'thread-001', 'tool': 'fixture_image', 'arguments': {}}})
+                return super().request(method, params, **kwargs)
+        class Files:
+            extra_tools = {'fixture_image': {'type': 'function', 'name': 'fixture_image', 'inputSchema': {'type': 'object'}}}
+            def call_extra(self, name, args):
+                return ToolImage(b'\x89PNG\r\n\x1a\nfixture')
+        rpc = ImageRpc(self.config)
+        Codex(self.config, lambda config, **kwargs: rpc).run(
+            {}, 'Fixture', Files(), threading.Event(), lambda *_: None, lambda _: None)
+        response = next(item for item in rpc.sent if item['id'] == 73)
+        image, = response['result']['contentItems']
+        self.assertEqual(image['type'], 'inputImage')
+        self.assertTrue(image['imageUrl'].startswith('data:image/png;base64,'))
+        with self.assertRaises(ValueError):
+            ToolImage(b'not a PNG')
+
     def test_resumed_turn_usage_excludes_prior_turns_and_duplicate_snapshots(self):
         class UsageRpc(MockRpc):
             def request(self, method, params, **kwargs):

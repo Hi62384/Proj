@@ -21,6 +21,7 @@ from portfolio_autopilot.codex_relay.permissions import selected_mode
 from portfolio_autopilot.codex_relay.workspace import Workspace
 from .development import BubblewrapVerifier, DevelopmentScope, DevelopmentWorkspace
 from .worker_uploads import ACTION as UPLOAD_ACTION, TOOL as UPLOAD_TOOL, TOOL_NAME as UPLOAD_TOOL_NAME, WorkerUploads
+from .worker_graphical import TOOL as GRAPHICAL_TOOL, TOOL_NAME as GRAPHICAL_TOOL_NAME, command as graphical_command
 
 
 DRAFTS = frozenset({'result.md', 'draft.py', 'draft.json', 'draft.txt', 'draft.csv'})
@@ -329,6 +330,8 @@ class OfficialExecutor:
                      'Read any listed interrupted drafts as unverified context before continuing. Save result.md and any permitted draft. Independently check the result of a reported manual step using '
                      'the evidence available in this workspace. Report an unmet criterion or owner dependency truthfully.',
         }, ensure_ascii=False)
+        if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
+            prompt += '\nAn owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         # Candidate paths do not need filesystem grants or model-visible command access.
         restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
@@ -354,6 +357,8 @@ class OfficialExecutor:
                                  'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest or Node built-in tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
         existing = {name for name in workspace.paths if (workspace.root / name).is_file()}
         prompt_data = json.loads(prompt)
+        if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
+            prompt_data['scope'] += ' An owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         restored = sorted(name for name in workspace.scope.edit_paths
                           if (workspace.root / name).is_file()
                           and (workspace.original.get(name) == 'new' or
@@ -364,7 +369,9 @@ class OfficialExecutor:
             prompt_data['restored_unverified_files'] = restored
             prompt_data['scope'] += ' Restored edits are unverified; inspect them and continue before host testing.'
         prompt = json.dumps(prompt_data, ensure_ascii=False)
-        restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call)
+        restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call,
+                                     extra_tools=getattr(workspace, 'extra_tools', {}),
+                                     call_extra=getattr(workspace, 'call_extra', None))
         with self.session(workspace, cancelled) as config:
             if verifier is None:
                 verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None)
@@ -403,7 +410,7 @@ class Supervisor:
     """Continuously claim eligible work while a registered background worker runs."""
 
     def __init__(self, coordinator, executor=None, *, poll_seconds=1.0, turn_timeout=1800,
-                 resources=None, finances=None, account_browsers=None):
+                 resources=None, finances=None, account_browsers=None, graphical=None):
         self.coordinator = coordinator
         self.executor = executor if executor is not None else OfficialExecutor()
         self.poll_seconds = poll_seconds
@@ -411,6 +418,7 @@ class Supervisor:
         self.resources = resources
         self.finances = finances
         self.uploads = WorkerUploads(coordinator, account_browsers, DRAFTS) if account_browsers else None
+        self.graphical = graphical
         self._lock = threading.RLock()
         self._running = {}
         self._status = {}
@@ -563,6 +571,7 @@ class Supervisor:
             if not development and (not isinstance(verification, dict) or verification.get('kind') != 'artifact' or
                                     verification.get('name') not in DRAFTS):
                 raise VerificationRequired('This milestone needs a verification method the worker does not support.')
+            handlers = {}
             if development:
                 def project_record(item):
                     record_path = safe_path(self.coordinator.repo, item['record_path'])
@@ -600,8 +609,14 @@ class Supervisor:
                             workspace.upload_proposal = (scope, binding, sanitize(args['reason'])[:500])
                             return {'status': 'prepared for owner approval'}
 
-                        workspace.extra_tools = {UPLOAD_TOOL_NAME: UPLOAD_TOOL}
-                        workspace.call_extra = propose
+                        handlers[UPLOAD_TOOL_NAME] = (UPLOAD_TOOL, lambda args: propose(UPLOAD_TOOL_NAME, args))
+
+            if self.graphical and self.graphical.shared_with_agent(claim['project_id']):
+                handlers[GRAPHICAL_TOOL_NAME] = (GRAPHICAL_TOOL, lambda args: graphical_command(
+                    self.graphical, claim['project_id'], args, cancelled))
+            if handlers:
+                workspace.extra_tools = {name: spec for name, (spec, _) in handlers.items()}
+                workspace.call_extra = lambda name, args: handlers[name][1](args)
 
             def save_session(value):
                 nonlocal session_ref

@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from .workspace import TOOL
+from .workspace import TOOL, ToolImage
 from .compatibility import inspect_binary
 from .diagnostics import RelayError, protocol_error, record, sanitize
 from .permissions import PROFILE, overrides, preflight, render, selected_mode
@@ -348,6 +348,11 @@ class Codex:
             if extra_tools and not self.research:
                 policy += ("\nThe host may expose a task-specific proposal tool. Use it within its schema only "
                            "to prepare an exact owner review. A proposal grants no external permissions.\n")
+            if 'portfolio_graphical_display' in extra_tools and not self.research:
+                policy = policy.replace('No shell execution, tools outside relay_workspace,',
+                                        'No shell execution, tools outside relay_workspace and portfolio_graphical_display,')
+                policy += ('\nThe host also authorizes portfolio_graphical_display for the owner-shared isolated '
+                           'project display only. Its source is read-only; it does not access the personal desktop.\n')
             if self.research:
                 configuration['web_search'] = 'live'
                 policy = ("Research only. Use the built-in hosted web search to search and open public sources. "
@@ -420,7 +425,9 @@ class Codex:
                             emit('WORKSPACE_REQUEST', json.dumps({'operation': args.get('operation'), 'path': args.get('path')}))
                             value = (workspace.call(args) if tool_name == 'relay_workspace'
                                      else workspace.call_extra(tool_name, args))
-                            answer = {"success": True, "contentItems": [{"type": "inputText", "text": json.dumps(value)}]}
+                            content = ({'type': 'inputImage', 'imageUrl': value.url} if isinstance(value, ToolImage)
+                                       else {'type': 'inputText', 'text': json.dumps(value)})
+                            answer = {"success": True, "contentItems": [content]}
                         except Exception as exc:
                             emit('WORKSPACE_DENIED', sanitize(exc))
                             answer = {"success": False, "contentItems": [{"type": "inputText", "text": str(exc)[:1000]}]}

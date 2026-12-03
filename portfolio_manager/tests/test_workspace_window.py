@@ -355,6 +355,10 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertFalse(dialog.preview.pixmap().isNull())
                 dialog.refresh()
                 command.assert_called_once()
+                with patch.object(window.host.graphical, 'share_with_agent') as share:
+                    self.assertFalse(dialog.agent_share.isChecked())
+                    dialog.agent_share.setChecked(True)
+                    share.assert_called_once_with('FAKE-001', True)
             with patch.object(window.host.graphical, 'active', return_value=False), patch.object(
                     window.host.graphical, 'busy', return_value=True), patch.object(
                     window.host.graphical, 'cleanup_error', return_value='Worker shutdown could not be confirmed.'):

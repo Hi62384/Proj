@@ -86,6 +86,15 @@ class ProjectManagementTests(unittest.TestCase):
                          ('2030-03-04', 'owner', 'UTC'))
         self.assertEqual(changed_body, body)
         self.assertTrue((path.parent / 'work/.gitkeep').is_file())
+        saved = path.read_bytes()
+        set_project_deadline(self.repo, path, '2030-03-04', expected_sha256=hashlib.sha256(saved).hexdigest())
+        repeated, _ = build_browser.parse_project(path.read_text(encoding='utf-8'))
+        self.assertEqual(repeated['deadline_history'], history)
+        saved = path.read_bytes()
+        with patch('portfolio_manager.project_management.build_browser.build', side_effect=RuntimeError('fixture failure')):
+            with self.assertRaisesRegex(RuntimeError, 'fixture failure'):
+                set_project_deadline(self.repo, path, '2030-03-05', expected_sha256=hashlib.sha256(saved).hexdigest())
+        self.assertEqual(path.read_bytes(), saved)
 
     def test_delete_rejects_a_record_changed_since_confirmation(self):
         project = create_project(self.repo, self.selection)

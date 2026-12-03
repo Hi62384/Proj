@@ -269,6 +269,7 @@ class DevelopmentWorkspace(Workspace):
                     'record_sha256': claim['record_sha256'], 'base': self.base, 'scope': self.scope.folder,
                     'original': dict(self.original)}
         parent = self.run_dir.parent
+        total = sum((self.root / name).stat().st_size for name in self.paths if (self.root / name).is_file())
         for previous in sorted(parent.glob('development-*'), key=lambda p: p.stat().st_mtime, reverse=True):
             if previous == self.run_dir or not _ordinary(previous):
                 continue
@@ -299,8 +300,12 @@ class DevelopmentWorkspace(Workspace):
                             value = _text(raw)
                             existing = self.call({'operation': 'read', 'path': name, 'content': '', 'sha256': ''})
                             if existing['content'] != value:
+                                updated_total = total - len(existing['content'].encode('utf-8')) + len(raw)
+                                if updated_total > _MAX_TOTAL:
+                                    continue
                                 self.call({'operation': 'write', 'path': name, 'content': value,
                                            'sha256': existing['sha256']})
+                                total = updated_total
                                 restored += 1
                         except (OSError, ValueError, DevelopmentError):
                             continue

@@ -827,6 +827,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             niche = 'business_portfolio/niches/demo'
             parent = create_project(repo, niche, 'Parent')
             child = create_project(repo, niche, 'Child', parent_project=parent['id'])
+            with (repo / child['path']).open('a', encoding='utf-8') as stream:
+                stream.write('\n## Deadline planning rationale\n\nFixture schedule depends on available capacity.\n')
             window = self._open_window(repo, root / 'state')
             self.assertTrue(window.select(child['path']))
             item = window.tree.currentItem()
@@ -834,6 +836,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(item.parent().data(0, ROLE), parent['path'])
             self.assertTrue(item.parent().isExpanded())
             self.assertIn('(UTC)', window.deadline_label.text())
+            self.assertIn('Fixture schedule depends', window.deadline_rationale.text())
+            self.assertIn('unverified', window.deadline_rationale.text())
             window._test_close()
 
     def test_working_projects_persist_and_open_in_tree(self):

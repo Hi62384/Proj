@@ -106,6 +106,20 @@ def _looks_like_test(name):
     ))
 
 
+def project_work_owner(repo, folder):
+    """Find the project owning a work folder or its descendant, if any."""
+    root = Path(repo).resolve(strict=True)
+    parts = PurePosixPath(folder).parts
+    if len(parts) < 5 or parts[:2] != ('business_portfolio', 'niches'):
+        return None
+    for index in range(3, len(parts)):
+        if parts[index] == 'work':
+            project = root.joinpath(*parts[:index])
+            if (project / 'project.md').is_file():
+                return project
+    return None
+
+
 @dataclass(frozen=True)
 class DevelopmentScope:
     """Host-approved inputs. File content or model output cannot grant this scope."""

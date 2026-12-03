@@ -462,6 +462,8 @@ if not result.wasSuccessful() or result.testsRun != 1:
         other = self.repo / 'business_portfolio/niches/example/other/work'
         other.mkdir(parents=True)
         (other.parent / 'project.md').write_text('Other project\n', encoding='utf-8')
+        other = other / 'nested'
+        other.mkdir()
         manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
         worker = manager.register('demo', kind='background')
         claim = manager.claim(worker['id'])

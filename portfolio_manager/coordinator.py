@@ -611,7 +611,7 @@ class Coordinator:
 
     def set_development_scope(self, worker_id, lease_token, *, expected_sha256, folder):
         """Bind a claimed manual task to a tracked source folder for later dispatch."""
-        from .development import DevelopmentError, DevelopmentScope
+        from .development import DevelopmentError, DevelopmentScope, project_work_owner
         try:
             scope = DevelopmentScope.discover(self.repo, folder)
         except DevelopmentError as error:
@@ -626,8 +626,8 @@ class Coordinator:
             if expected_sha256 != lease['record_sha256']:
                 raise CoordinatorError('The project record hash changed. Refresh the task before configuring it')
             record = self._record_path(lease)
-            if (scope.folder.startswith('business_portfolio/niches/') and scope.folder.endswith('/work')
-                    and (self.repo / scope.folder).resolve() != (record.parent / 'work').resolve()):
+            owner = project_work_owner(self.repo, scope.folder)
+            if owner is not None and owner.resolve() != record.parent.resolve():
                 raise CoordinatorError('A first build must use the selected project’s own work folder')
             verification = {'kind': 'development', 'folder': scope.folder}
             db.execute('UPDATE tasks SET verification=?,updated_at=? WHERE project_id=? AND id=?',

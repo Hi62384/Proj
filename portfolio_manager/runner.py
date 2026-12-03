@@ -703,6 +703,25 @@ class Supervisor:
                                     break
                         except (OSError, ValueError, UnicodeError):
                             continue
+                if isinstance(workspace, DevelopmentWorkspace):
+                    try:
+                        fingerprint = workspace.draft_fingerprint()
+                        marker = workspace.run_dir / 'draft-context.json'
+                        context = json.loads(marker.read_text(encoding='utf-8'))
+                        prior_fingerprints = set()
+                        for previous in workspace.run_dir.parent.glob('development-*'):
+                            if previous == workspace.run_dir or not _ordinary_directory(previous):
+                                continue
+                            old_context, old_progress = previous / 'draft-context.json', previous / 'draft-progress.json'
+                            if (old_context.is_file() and old_progress.is_file() and not old_context.is_symlink() and not old_progress.is_symlink() and
+                                    old_context.stat().st_size <= 32768 and old_progress.stat().st_size <= 1024 and
+                                    json.loads(old_context.read_text(encoding='utf-8')) == context):
+                                prior_fingerprints.add(json.loads(old_progress.read_text(encoding='utf-8'))['fingerprint'])
+                        progressed = fingerprint != workspace.resume_baseline and fingerprint not in prior_fingerprints
+                        (workspace.run_dir / 'draft-progress.json').write_text(
+                            json.dumps({'fingerprint': fingerprint}), encoding='utf-8')
+                    except (OSError, ValueError, RuntimeError, KeyError, TypeError, json.JSONDecodeError):
+                        progressed = False
                 outcome = 'retry' if progressed else 'blocked'
                 if progressed:
                     reason += ' The local task was returned to the queue with its unverified draft.'

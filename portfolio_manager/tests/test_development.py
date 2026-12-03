@@ -529,6 +529,30 @@ if not result.wasSuccessful() or result.testsRun != 1:
         executor.run_development.assert_not_called()
         self.assertIn('selected project', manager.snapshot('demo')['projects'][0]['checkpoint'])
 
+    def test_timed_out_development_requeues_and_restores_staged_progress(self):
+        _record(self.repo, 'FAKE-001')
+        manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
+        manual = manager.register('demo', kind='manual')
+        claim = manager.claim(manual['id'])
+        manager.set_development_scope(manual['id'], claim['lease_token'],
+                                      expected_sha256=claim['record_sha256'], folder='demo')
+        manager.finish(manual['id'], claim['lease_token'], outcome='retry', summary='Ready')
+        worker = manager.register('demo', kind='background')
+        class Executor:
+            def run_development(self, claim, workspace, verifier, cancelled, emit, save_session):
+                original = workspace.call({'operation': 'read', 'path': 'demo/app.py', 'content': '', 'sha256': ''})
+                workspace.call({'operation': 'write', 'path': 'demo/app.py',
+                                'content': 'def answer():\n    return 42\n', 'sha256': original['sha256']})
+                cancelled.wait(4)
+                raise InterruptedError('Timed out')
+        supervisor = Supervisor(manager, executor=Executor(), turn_timeout=.7)
+        task = manager.claim(worker['id'])
+        supervisor._run_turn(worker['id'], task, threading.Event())
+        retried = manager.claim(worker['id'])
+        self.assertIsNotNone(retried)
+        supervisor._run_turn(worker['id'], retried, threading.Event())
+        self.assertEqual(manager.snapshot('demo')['projects'][0]['milestones'][0]['status'], 'blocked')
+
     def test_coordinator_dispatches_candidate_for_review_without_completing(self):
         _record(self.repo, 'FAKE-001')
         manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')

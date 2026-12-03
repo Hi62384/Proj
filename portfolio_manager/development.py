@@ -308,6 +308,20 @@ class DevelopmentWorkspace(Workspace):
             except (OSError, ValueError, TypeError, json.JSONDecodeError):
                 continue
         (self.run_dir / 'draft-context.json').write_text(json.dumps(identity), encoding='utf-8')
+        self.resume_baseline = self.draft_fingerprint()
+
+    def draft_fingerprint(self):
+        """Hash current staged edits for local retry progress, not verification."""
+        edits = {}
+        for name in self.scope.edit_paths:
+            path = safe_path(self.root, name)
+            if path.is_file():
+                raw = path.read_bytes()
+                _text(raw)
+                digest = _digest(raw)
+                if digest != self.original[name]:
+                    edits[name] = digest
+        return _digest(json.dumps(edits, sort_keys=True).encode('utf-8'))
 
     def call(self, args):
         with self.lock:

@@ -185,6 +185,7 @@ class ConversationPanel(QWidget):
 
     def _analyze_account_excerpt(self, account, excerpt, title, instructions, *, new=False):
         if self.scope != 'account:' + account:
+            self.status.setText('Account selection changed; reopen the original account to continue.')
             return
         try:
             rows = [] if new else self.conversations.list(self.scope)

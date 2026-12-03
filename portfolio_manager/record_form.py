@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout
                                QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 
-def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False):
+def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False, multiline_height=80):
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
     dialog.resize(550, 470 if scroll else 270)
@@ -24,7 +24,7 @@ def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False)
     for label, initial, multiline in fields:
         field = QPlainTextEdit(initial) if multiline else QLineEdit(initial)
         if multiline:
-            field.setMaximumHeight(80)
+            field.setMaximumHeight(multiline_height)
         form.addRow(label, field)
         editors.append(field)
     confirmed = QCheckBox(confirmation) if confirmation else None

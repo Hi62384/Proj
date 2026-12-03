@@ -488,7 +488,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             window._test_close()
 
     def test_contract_tracker_displays_selected_accounts_saved_research(self):
-        from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit
+        from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit, QPushButton
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import contract_fixture
         with TemporaryDirectory() as temp:
@@ -509,6 +509,11 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertIn('complete', report_dialog.findChild(QLabel).text())
                 self.assertEqual(report_dialog.windowModality(), Qt.WindowModality.NonModal)
                 self.assertTrue(dialog.isEnabled())
+                button = next(item for item in report_dialog.findChildren(QPushButton)
+                              if item.text() == 'Review findings for import…')
+                with patch.object(dialog, '_import_findings') as review:
+                    button.click()
+                review.assert_called_once_with('Saved fixture findings')
                 report_dialog.reject()
                 self.assertIsNone(dialog._report_dialog)
             latest.assert_called_once_with(account.replace('-', ':', 1))

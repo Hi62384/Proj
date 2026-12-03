@@ -174,6 +174,9 @@ class ContractsDialog(QDialog):
         text.setAccessibleName('Saved account research report')
         text.setPlainText(row['report'])
         layout.addWidget(text)
+        review = QPushButton('Review findings for import…')
+        review.clicked.connect(lambda: self._import_findings(row['report']))
+        layout.addWidget(review)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -182,11 +185,13 @@ class ContractsDialog(QDialog):
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
 
-    def _import_findings(self):
+    def _import_findings(self, initial=''):
+        if not isinstance(initial, str):
+            initial = ''
         def save(values, _):
             return self.service.import_findings(self.account, parse_findings(values[0]))
-        fields = [('Research report or JSON array of findings', '', True)]
-        saved, results = edit_record(self, 'Import unverified findings', fields, save, scroll=True)
+        fields = [('Research report or JSON array of findings', initial, True)]
+        saved, results = edit_record(self, 'Import unverified findings', fields, save, scroll=True, multiline_height=300)
         if saved:
             self._reload(results[0]['id'] if results else None)
             created = sum(result['created'] for result in results)

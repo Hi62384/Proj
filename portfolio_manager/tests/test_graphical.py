@@ -5,6 +5,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 import unittest
+from concurrent.futures import Future
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.graphical import GraphicalWorkers
@@ -24,6 +27,24 @@ def project_fixture(repo, project, content):
 
 
 class GraphicalRulesTests(unittest.TestCase):
+    def test_failed_cleanup_keeps_worker_slot_reserved(self):
+        with TemporaryDirectory() as temp:
+            root, repo = Path(temp), Path(temp) / 'repo'
+            project_fixture(repo, 'FAKE-001', 'Fixture')
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            service = GraphicalWorkers(coordinator, ResourceLimits(coordinator))
+            failed = Future()
+            failed.set_exception(RuntimeError('Shutdown could not be confirmed'))
+            executor = Mock()
+            service.sessions['FAKE-001'] = SimpleNamespace(closing=failed, action=None, active=False,
+                                                           executor=executor)
+            self.assertTrue(service.busy('FAKE-001'))
+            executor.shutdown.assert_not_called()
+            with self.assertRaisesRegex(ValueError, 'already has a graphical worker'):
+                service.start('FAKE-001', 'text', repo / 'business_portfolio/niches/demo/fake-001/work/fixture.txt')
+            service.sessions.clear()
+            service.close()
+
     def test_project_scope_rejects_other_project_file_without_launching(self):
         with TemporaryDirectory() as temp:
             root, repo = Path(temp), Path(temp) / 'repo'

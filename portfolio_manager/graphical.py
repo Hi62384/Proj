@@ -170,6 +170,8 @@ class GraphicalWorkers:
             if item.closing is None and item.action is not None and item.action.done() and not item.active:
                 item.closing = item.executor.submit(item.close)
             if item.closing is not None and item.closing.done():
+                if item.closing.exception() is not None:
+                    continue
                 item.executor.shutdown(wait=False)
                 del self.sessions[project]
 

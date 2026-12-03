@@ -356,11 +356,15 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
         report = json.loads(raw)
         folder = PurePosixPath(report['scope'])
         original, candidate, changed = report['original'], report['candidate'], report['changed']
+        tests = report.get('test_paths')
         if (report['integration'] != 'pending_review' or type(report['tests_run']) is not int or
                 report['tests_run'] < 1 or not isinstance(original, dict) or
                 not isinstance(candidate, dict) or not isinstance(changed, dict) or
                 set(original) != set(candidate) or not changed or len(candidate) > _MAX_FILES + 1 or
-                changed != {name: value for name, value in candidate.items() if value != original[name]}):
+                changed != {name: value for name, value in candidate.items() if value != original[name]} or
+                not isinstance(tests, list) or not tests or
+                any(not isinstance(name, str) or name not in original or not _test_kind(name)
+                    or candidate[name] != original[name] or original[name] == 'new' for name in tests)):
             raise ValueError('Invalid manifest')
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise DevelopmentError('The development checkpoint is invalid.') from exc
@@ -409,7 +413,7 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
         raise DevelopmentError('The candidate contains an invalid change.')
     return {'checkpoint': str(checkpoint), 'sha256': expected_sha256, 'base': head,
             'record_sha256': original.get('PROJECT.md'), 'files': files, 'patch': ''.join(patch),
-            'test_paths': report.get('test_paths', []), 'tests_run': report['tests_run']}
+            'test_paths': tests, 'tests_run': report['tests_run']}
 
 
 def apply_reviewed_candidate(repo, private_root, checkpoint_path, expected_sha256):

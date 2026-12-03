@@ -148,6 +148,10 @@ class AccountTests(unittest.TestCase):
             set_phase(repo, parent['path'], 'complete', **evidence)
             self.assertEqual(accounts.get(franchise)['parent_id'], first)
             self.assertEqual({row['id'] for row in accounts.completed_projects(first)}, {parent['id'], child['id']})
+            parent_receipt, = [row for row in accounts.completed_projects(first) if row['id'] == parent['id']]
+            self.assertEqual(parent_receipt['completed_children'][0]['id'], child['id'])
+            self.assertEqual(parent_receipt['franchise_relocations'],
+                             [{'id': franchise, 'from': parent['id'], 'to': first}])
             self.assertEqual(accounts.completed_projects(second), [])
             self.assertEqual({row['id'] for row in accounts.all_completed_projects()}, {parent['id'], child['id']})
             account_scope = first.replace('-', ':', 1)

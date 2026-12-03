@@ -83,6 +83,14 @@ class AccountNotesTests(unittest.TestCase):
                 self.assertEqual(open_work['items'][0], {'title': 'Project 00', 'state': 'working', 'due': '2027-01-01'})
                 self.assertNotIn('private details', str(open_work))
                 self.assertEqual(checked_evidence({'open_work': open_work}), {'open_work': open_work})
+                child = host.income_accounts.create('N-demo', 'Child franchise',
+                                                    purpose='Private operating plan', parent_id=account)
+                host.income_accounts.create('N-demo', 'Grandchild franchise', parent_id=child)
+                host.income_accounts.create('N-demo', 'Unrelated franchise')
+                summary = build_evidence(host, account)['subfranchises']
+                self.assertEqual(summary, {'items': [{'title': 'Child franchise', 'status': 'planning'},
+                                                     {'title': 'Grandchild franchise', 'status': 'planning'}],
+                                           'omitted': 0})
                 with self.assertRaisesRegex(ValueError, 'matches an active private project'):
                     _check_private_duplicates(host.income_accounts, account,
                                               [SimpleNamespace(title='  PROJECT   00 ')])

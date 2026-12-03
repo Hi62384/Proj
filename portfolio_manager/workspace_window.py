@@ -2325,7 +2325,7 @@ class WorkspaceWindow(QMainWindow):
         dialog.setWindowTitle('Review account evidence')
         dialog.resize(520, 320)
         layout = QVBoxLayout(dialog)
-        text = QLabel('Select the account summaries to share with Codex for this review. '
+        text = QLabel('Select the franchise summaries to share with Codex for this review. '
                       'Leave all boxes clear to use public research only.')
         text.setWordWrap(True)
         layout.addWidget(text)
@@ -2340,7 +2340,8 @@ class WorkspaceWindow(QMainWindow):
                   'content': 'Content performance', 'finances': 'Financial indicators',
                   'notes': 'Private account notes (text will be sent to Codex)',
                   'completed_work': 'Completed project descriptions (text will be sent to Codex)',
-                  'open_work': 'Private project titles and due dates (text will be sent to Codex)'}
+                  'open_work': 'Private project titles and due dates (text will be sent to Codex)',
+                  'subfranchises': 'Subfranchise names and statuses (text will be sent to Codex)'}
         for section, values in evidence.items():
             choice = choices[section] = QCheckBox(titles[section])
             section_layout.addWidget(choice)
@@ -2356,6 +2357,8 @@ class WorkspaceWindow(QMainWindow):
                     elif section == 'open_work':
                         value = '\n'.join(f"{item['title']} · {item['state']} · due {item['due'] or 'not recorded'}"
                                           for item in value)
+                    elif section == 'subfranchises':
+                        value = '\n'.join(f"{item['title']} · {item['status']}" for item in value)
                     else:
                         value = ', '.join(value)
                     value = value or 'None recorded'

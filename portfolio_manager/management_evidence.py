@@ -8,6 +8,7 @@ FIELDS = {
     'notes': {'items': list},
     'completed_work': {'items': list},
     'open_work': {'items': list, 'omitted': int},
+    'subfranchises': {'items': list, 'omitted': int},
     'history': {'completed_projects': int},
     'commitments': {'unreviewed_messages': int, 'open_private_projects': int,
                     'overdue_private_projects': int, 'assignments_without_project': int},
@@ -67,6 +68,14 @@ def checked_evidence(value):
                     and not SENSITIVE_TEXT.search(project['title'])
                     and isinstance(project['state'], str) and project['state'] in STATES and project['state'] != 'complete'
                     and valid_due(project['due']) for project in item))
+            elif section == 'subfranchises' and key == 'items':
+                from .accounts import ACCOUNT_STATUSES
+                from .runner import SENSITIVE_TEXT
+                valid = (isinstance(item, list) and len(item) <= 20 and all(
+                    isinstance(entry, dict) and set(entry) == {'title', 'status'}
+                    and isinstance(entry['title'], str) and 0 < len(entry['title']) <= 180
+                    and not SENSITIVE_TEXT.search(entry['title']) and entry['status'] in ACCOUNT_STATUSES
+                    for entry in item))
             elif key == 'measured_metrics':
                 valid = (isinstance(item, list) and len(item) <= len(rule)
                          and all(isinstance(metric, str) and metric in rule for metric in item))
@@ -128,6 +137,23 @@ def build_evidence(host, account):
             break
     if completed_work:
         evidence['completed_work'] = {'items': completed_work}
+    from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+    franchises = host.income_accounts.list()
+    if any(row.get('parent_id') for row in franchises):
+        records, _ = host.coordinator._catalog()
+        graph = FranchiseHierarchy(records.values(), franchises)
+        children = {}
+        for ident, parent in graph.parents.items():
+            children.setdefault(parent, []).append(ident)
+        descendants = [account]
+        for ident in descendants:
+            descendants.extend(children.get(ident, ()))
+        scoped = set(descendants[1:])
+        visible = [{'title': row['title'], 'status': row['status']} for row in franchises
+                   if row['id'] in scoped and not SENSITIVE_TEXT.search(row['title'])]
+        if visible:
+            evidence['subfranchises'] = {'items': visible[:20],
+                                        'omitted': len(scoped & graph.franchises) - len(visible[:20])}
     if host.content_history.supports(account):
         platforms = host.content_history.summary(account)
         comparable, growing = host.content_history.progression(account)

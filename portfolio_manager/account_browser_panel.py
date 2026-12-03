@@ -1,8 +1,8 @@
 """Owner controls for one account's background browser."""
 from concurrent.futures import CancelledError
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -18,6 +18,7 @@ class AccountBrowserPanel(QWidget):
         self.account = None
         self.future = None
         self.observation = None
+        self.download_links = []
         self.last_status = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -52,6 +53,9 @@ class AccountBrowserPanel(QWidget):
         menu.addSeparator()
         self.manual_sign_in = menu.addAction('Sign in manually…', self._sign_in)
         self.review_page = menu.addAction('Analyze page excerpt with Codex…', self._review_page)
+        menu.addSeparator()
+        self.download_link = menu.addAction('Download attachment…', self._download)
+        self.show_downloads = menu.addAction('Open account downloads folder', self._open_downloads)
         self.navigation.setMenu(menu)
         actions.addWidget(self.navigation)
         self.status = QLabel()
@@ -99,6 +103,7 @@ class AccountBrowserPanel(QWidget):
 
     def _clear_page(self):
         self.observation = None
+        self.download_links = []
         self.fields.clear()
         self.page_text.clear()
         self.image.clear()
@@ -121,6 +126,28 @@ class AccountBrowserPanel(QWidget):
 
     def _read(self, operation):
         self._start(self.browsers.read, operation)
+
+    def _download(self):
+        account, observation = self.account, self.observation
+        links = list(self.download_links)
+        if not links or not account or not observation:
+            return
+        labels = [f"{index}. {link['label'][:45] or 'Link'} · {link['url'][:105]}"
+                  for index, link in enumerate(links, 1)]
+        choice, accepted = QInputDialog.getItem(
+            self, 'Download account attachment', 'Choose one link to save in this account’s private downloads folder.',
+            labels, editable=False)
+        if accepted and self.account == account and self.observation == observation:
+            self._start(self.browsers.download, observation, links[labels.index(choice)]['element'])
+
+    def _open_downloads(self):
+        try:
+            folder = self.browsers.download_folder(self.account)
+        except (ValueError, OSError) as error:
+            self.status.setText(str(error)[:400])
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.status.setText('Could not open the account downloads folder.')
 
     def _review_page(self):
         account, observation = self.account, self.observation
@@ -180,7 +207,11 @@ class AccountBrowserPanel(QWidget):
                                 'The sign-in page did not load. Enter its address in the separate account browser.')
             return
         self._clear_page()
+        if 'download' in result:
+            self.status.setText(f"Saved {result['download']} ({result['bytes']:,} bytes).")
+            return
         self.observation = result.get('observation')
+        self.download_links = result.get('download_links') or []
         self.page_text.setPlainText(result.get('text') or '')
         self.status.setText(f'{result.get("title") or "Page"} · {result.get("url") or ""}')
         for field in result.get('controls') or ():
@@ -217,6 +248,7 @@ class AccountBrowserPanel(QWidget):
             action.setEnabled(status == 'open')
         self.manual_sign_in.setEnabled(status == 'closed')
         self.review_page.setEnabled(status == 'open' and self.page_text.document().characterCount() > 1)
+        self.download_link.setEnabled(status == 'open' and bool(self.download_links))
         self.navigation.setEnabled(status in {'open', 'closed'})
         self.close_browser.setEnabled(status in {'busy', 'open', 'idle', 'manual'})
         self.prepare.setEnabled(status == 'open' and self.fields.count() > 0)

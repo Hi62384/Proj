@@ -5,17 +5,49 @@ import re
 import sqlite3
 from threading import RLock
 
-from apps.codex_desktop_assistant.assistant.browser import Browser
+from apps.codex_desktop_assistant.assistant.browser import Browser, display_url
 from apps.codex_desktop_assistant.assistant.permissions import Denied, Permissions, origin
 from apps.codex_desktop_assistant.assistant.web_policy import safe_text
 
 from .coordinator import _safe_path
+from .browser_downloads import account_download_folder, download_link, save_attachment
 
 
 class ReadOnlyNetworkBrowser(Browser):
     """Allow local form preparation while withholding network writes and files."""
 
     preparing = False
+
+    def inspect(self):
+        result = super().inspect()
+        self.download_links = {}
+        links = []
+        if not self.preparing and result.get('observation'):
+            allowed = origin(self.page.url)
+            frame = self.page.main_frame
+            candidates = [field for field in result['controls']
+                          if field['tag'] == 'A' and self.element_frames[field['element']] == frame]
+            if candidates:
+                urls = frame.evaluate('(links) => links.map(e => e.isConnected ? e.href : null)',
+                                      [self.elements[field['element']] for field in candidates])
+                for field, url in zip(candidates, urls):
+                    if download_link(url, allowed):
+                        index = field['element']
+                        self.download_links[index] = url
+                        links.append({'element': index, 'label': field['label'],
+                                      'url': safe_text(display_url(url))[:350]})
+        result['download_links'] = links
+        return result
+
+    def save_link(self, command):
+        if self.preparing or not self.page or not self.observation:
+            raise Denied('Open an account page and inspect it before downloading an attachment.')
+        target = self.target(command)
+        url = self.download_links.get(command['element'])
+        if not url or target.evaluate('e => e.href') != url or not download_link(url, origin(self.page.url)):
+            raise Denied('The selected download link changed. Inspect the account page again.')
+        self.observation = None
+        return save_attachment(url, self.directory, self.permissions, self.context.cookies([url]))
 
     def route(self, route):
         if self.preparing or route.request.method not in {'GET', 'HEAD', 'OPTIONS'}:
@@ -171,7 +203,7 @@ class AccountBrowsers:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
-            result = browser.call(command)
+            result = browser.save_link(command) if action == 'download_link' else browser.call(command)
             if permissions.halted.is_set():
                 raise Denied('The account browser was stopped.')
         except Exception as error:
@@ -179,9 +211,10 @@ class AccountBrowsers:
         finally:
             if browser.context is None:
                 AccountBrowsers._release_profile(session)
-        if isinstance(result, bytes):
+        if isinstance(result, bytes) or action == 'download_link':
             return result
-        return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation', 'diagnostics')}
+        return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation',
+                                                  'diagnostics', 'download_links')}
 
     @staticmethod
     def _url(url):
@@ -217,6 +250,24 @@ class AccountBrowsers:
         if operation not in {'inspect', 'screenshot', 'reload', 'back', 'forward'}:
             raise ValueError('Choose a supported account browser command.')
         return self._submit(account, {'operation': operation})
+
+    def download(self, account, observation, element):
+        if not isinstance(observation, str) or type(element) is not int:
+            raise ValueError('Choose a link from the current account page.')
+        return self._submit(account, {'operation': 'download_link', 'observation': observation, 'element': element})
+
+    def download_folder(self, account):
+        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
+                or self.accounts.get(account) is None):
+            raise ValueError('Select an ongoing account to see its downloads.')
+        root = self.coordinator.db_path.parent
+        if root.is_relative_to(self.coordinator.repo):
+            raise ValueError('Account downloads require private controller state.')
+        try:
+            directory = _safe_path(root, root / 'account-browsers' / account)
+        except FileNotFoundError:
+            raise ValueError('This account has no downloads yet.') from None
+        return account_download_folder(directory)
 
     def prepare(self, account, observation, element, *, operation, value):
         if operation not in {'fill', 'check', 'select'} or type(element) is not int:

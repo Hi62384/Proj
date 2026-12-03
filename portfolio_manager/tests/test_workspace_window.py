@@ -463,6 +463,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             window._test_close()
 
     def test_account_browser_preview_follows_only_the_selected_account(self):
+        from PySide6.QtWidgets import QInputDialog
+
         with TemporaryDirectory() as temp:
             root = Path(temp)
             repo = root / 'repo'
@@ -480,7 +482,9 @@ class WorkspaceWindowTests(unittest.TestCase):
                 panel.url.setText('https://example.invalid/first')
                 panel.open_page.click()
                 navigate.assert_called_once_with(first, 'https://example.invalid/first')
-                future.set_result({'text': 'First account preview', 'title': 'First page'})
+                future.set_result({'text': 'First account preview', 'title': 'First page',
+                                   'observation': 'fixture-observation', 'download_links': [
+                                       {'element': 4, 'label': 'Receipt', 'url': 'https://example.invalid/receipt'}]})
                 status.return_value = 'open'
                 panel.refresh()
                 self.assertEqual(panel.page_text.toPlainText(), 'First account preview')
@@ -497,6 +501,19 @@ class WorkspaceWindowTests(unittest.TestCase):
                     self.assertIn('untrusted website data', prompt)
                     self.assertIn('Approved page excerpt', prompt)
                     self.assertNotIn('First account preview', prompt)
+                with patch.object(QInputDialog, 'getItem') as choose, patch.object(
+                        window.host.account_browsers, 'download') as download:
+                    choose.side_effect = lambda *args, **kw: (args[3][0], False)
+                    panel.download_link.trigger()
+                    download.assert_not_called()
+                    choose.side_effect = lambda *args, **kw: (args[3][0], True)
+                    transfer = Future()
+                    download.return_value = transfer
+                    panel.download_link.trigger()
+                    download.assert_called_once_with(first, 'fixture-observation', 4)
+                    transfer.set_result({'download': 'receipt.txt', 'bytes': 18})
+                    panel.refresh()
+                    self.assertIn('Saved receipt.txt', panel.status.text())
             self.assertTrue(window.select(second.replace('-', ':', 1)))
             self.assertEqual(panel.account, second)
             self.assertEqual(panel.page_text.toPlainText(), '')

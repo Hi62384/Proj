@@ -4,13 +4,14 @@ from importlib.util import find_spec
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
 from portfolio_manager.account_browsers import AccountBrowsers, ManualAccountBrowser
 from portfolio_manager.accounts import Accounts
+from portfolio_manager.browser_downloads import MAX_BYTES
 from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.tests.test_runner import _record
 
@@ -21,14 +22,56 @@ class BrowserSite(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requests.append((self.path, self.headers.get('Cookie', '')))
-        if self.path == '/redirect-out':
+        if self.path in {'/redirect-out', '/attachment-redirect'}:
             self.send_response(302)
             self.send_header('Location', f'http://localhost:{self.server.server_port}/unexpected')
             self.end_headers()
             return
+        if self.path.startswith('/attachment'):
+            if self.path == '/attachment-stalled':
+                self.server.stalled.set()
+                self.server.release.wait(10)
+                return
+            if self.path == '/attachment-unbounded':
+                self.send_response(200)
+                self.send_header('Content-Disposition', 'attachment; filename="stream.txt"')
+                self.end_headers()
+                self.wfile.write(b'file contents exceed a small limit')
+                return
+            if self.path == '/attachment-truncated':
+                self.send_response(200)
+                self.send_header('Content-Disposition', 'attachment; filename="partial.txt"')
+                self.send_header('Content-Length', '50')
+                self.end_headers()
+                self.wfile.write(b'partial')
+                return
+            if self.path == '/attachment-oversized':
+                self.send_response(200)
+                self.send_header('Content-Disposition', 'attachment; filename="large.txt"')
+                self.send_header('Content-Length', str(MAX_BYTES + 1))
+                self.end_headers()
+                return
+            if 'fixture=first' not in self.headers.get('Cookie', ''):
+                self.send_error(403)
+                return
+            body = b'fixture attachment'
+            self.send_response(200)
+            self.send_header('Content-Disposition', 'attachment; filename="../../receipt.txt"')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         body = b'''<!doctype html><title>Account fixture</title>
             <p>Session: <span id="account"></span></p>
             <label>Draft <input name="draft"></label>
+            <a href="/attachment?signature=fixture-private">Receipt</a>
+            <a href="/attachment-redirect">Redirected file</a>
+            <a href="/attachment-truncated">Partial file</a>
+            <a href="/attachment-oversized">Oversized file</a>
+            <a href="/attachment-unbounded">Unbounded file</a>
+            <a href="/attachment-stalled">Stalled file</a>
+            <a href="/?action=delete">Unsafe link</a>
+            <a href="https://example.invalid/attachment">Other origin</a>
             <script>
               document.querySelector('#account').textContent =
                 document.cookie.includes('fixture=first') ? 'first' : 'empty';
@@ -53,6 +96,79 @@ class BrowserSite(BaseHTTPRequestHandler):
 @unittest.skipUnless(find_spec('playwright') and os.environ.get('PM_TEST_CHROMIUM') == '1',
                      'Explicit local Playwright fixture opt-in is required')
 class RealAccountBrowserTests(unittest.TestCase):
+    def test_attachment_downloads_are_bounded_private_and_account_scoped(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            accounts = Accounts(Coordinator(repo, root / 'state' / 'coordinator.sqlite3'))
+            first = accounts.create('N-demo', 'First account')
+            second = accounts.create('N-demo', 'Second account')
+            browsers = AccountBrowsers(accounts)
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests = []
+                site.stalled = Event()
+                site.release = Event()
+                server = Thread(target=site.serve_forever, daemon=True)
+                server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+
+                def download(account, page, label):
+                    link = next(link for link in page['download_links'] if link['label'] == label)
+                    return browsers.download(account, page['observation'], link['element']).result(timeout=20)
+
+                try:
+                    page = browsers.navigate(first, address + '/save-session').result(timeout=45)
+                    other = browsers.navigate(second, address + '/').result(timeout=45)
+                    self.assertNotIn('fixture-private', str(page['download_links']))
+                    self.assertEqual({link['label'] for link in page['download_links']},
+                                     {'Receipt', 'Redirected file', 'Partial file', 'Oversized file',
+                                      'Unbounded file', 'Stalled file'})
+                    with self.assertRaisesRegex(ValueError, 'returned HTTP 403'):
+                        download(second, other, 'Receipt')
+                    with self.assertRaisesRegex(ValueError, 'Inspect this page again'):
+                        download(first, other, 'Receipt')
+                    self.assertEqual(download(first, page, 'Receipt'), {'download': 'receipt.txt', 'bytes': 18})
+                    folder = browsers.download_folder(first)
+                    saved, = list(folder.iterdir())
+                    self.assertEqual(saved.read_bytes(), b'fixture attachment')
+                    self.assertTrue(saved.name.endswith('-receipt.txt'))
+                    self.assertFalse(folder.is_relative_to(repo))
+                    self.assertEqual(list(browsers.download_folder(second).iterdir()), [])
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    session = browsers._sessions[first]
+                    session.executor.submit(lambda: session.browser.page.eval_on_selector(
+                        'a', "e => e.href='/unexpected'")).result(timeout=20)
+                    with self.assertRaisesRegex(ValueError, 'download link changed'):
+                        download(first, page, 'Receipt')
+                    for label, error in (('Redirected file', 'HTTP 302'), ('Partial file', 'incomplete'),
+                                         ('Oversized file', '32 MiB')):
+                        page = browsers.read(first, 'inspect').result(timeout=20)
+                        with self.assertRaisesRegex(ValueError, error):
+                            download(first, page, label)
+                        self.assertEqual(list(folder.iterdir()), [saved])
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    with patch('portfolio_manager.browser_downloads.MAX_BYTES', 5):
+                        with self.assertRaisesRegex(ValueError, 'download limit'):
+                            download(first, page, 'Unbounded file')
+                    self.assertEqual(list(folder.iterdir()), [saved])
+                    self.assertNotIn('/unexpected', [path for path, cookie in site.requests])
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    link = next(link for link in page['download_links'] if link['label'] == 'Stalled file')
+                    transfer = browsers.download(first, page['observation'], link['element'])
+                    self.assertTrue(site.stalled.wait(5))
+                    browsers.stop(first)
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        transfer.result(timeout=7)
+                    self.assertEqual(list(folder.iterdir()), [saved])
+                finally:
+                    site.release.set()
+                    browsers.close()
+                    self._await_closed(browsers, first)
+                    self._await_closed(browsers, second)
+                    site.shutdown()
+                    server.join(timeout=3)
+
     def test_parallel_profiles_retain_separate_sessions_and_hold_form_traffic(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

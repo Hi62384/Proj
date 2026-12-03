@@ -510,8 +510,14 @@ class Supervisor:
                                     verification.get('name') not in DRAFTS):
                 raise VerificationRequired('This milestone needs a verification method the worker does not support.')
             if development:
-                record = self.coordinator.guard_lease(worker_id, lease, lambda item: safe_path(
-                    self.coordinator.repo, item['record_path']).read_bytes())
+                def project_record(item):
+                    record_path = safe_path(self.coordinator.repo, item['record_path'])
+                    folder = verification['folder']
+                    if (folder.startswith('business_portfolio/niches/') and folder.endswith('/work')
+                            and safe_path(self.coordinator.repo, folder).resolve() != (record_path.parent / 'work').resolve()):
+                        raise VerificationRequired('Development must use the selected project’s own work folder.')
+                    return record_path.read_bytes()
+                record = self.coordinator.guard_lease(worker_id, lease, project_record)
                 private = self.coordinator.db_path.parent
                 run_root = _ensure_private_dir(private / 'worker-runs' / claim['project_id'], private)
                 scope = DevelopmentScope.discover(self.coordinator.repo, verification['folder'])

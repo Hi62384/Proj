@@ -574,6 +574,28 @@ class WorkspaceWindowTests(unittest.TestCase):
                 release.set()
                 window._test_close()
 
+    def test_contract_tracker_imports_findings_as_unverified(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            dialog = ContractsDialog(window, window.host.contracts, account)
+            finding = {'kind': 'fixed', 'title': 'Fixture', 'customer': 'Customer',
+                       'source': 'https://example.invalid/listing', 'evidence': {'scope': 'Reported scope'}}
+            def fill(parent, title, fields, save, **kwargs):
+                return True, save([json.dumps([finding])], False)
+            with patch('portfolio_manager.contracts_dialog.edit_record', side_effect=fill):
+                dialog._import_findings()
+            self.assertEqual(dialog.entry['stage'], 'discovered')
+            self.assertEqual(dialog.entry['evidence']['scope'], 'Reported scope')
+            self.assertIn('unverified', dialog.status.text())
+            dialog.reject()
+            window._test_close()
+
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture

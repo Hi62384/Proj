@@ -1,5 +1,6 @@
 """Local opportunity review, agreement recording, and delivery tracking."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import sqlite3
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
@@ -35,6 +36,7 @@ class ContractsDialog(QDialog):
         self._button(top, 'Find opportunities with Codex…', lambda: self.research_requested.emit())
         if research is not None:
             self._button(top, 'View latest research…', self._view_research)
+        self._button(top, 'Import findings…', self._import_findings)
         self._button(top, 'Add opportunity…', self._add)
         self._button(top, 'Refresh', self._reload)
         self.choice = QComboBox()
@@ -180,6 +182,20 @@ class ContractsDialog(QDialog):
         dialog.finished.connect(lambda _: setattr(self, '_report_dialog', None))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
+
+    def _import_findings(self):
+        def save(values, _):
+            try:
+                findings = json.loads(values[0])
+            except (ValueError, TypeError) as error:
+                raise ValueError('Paste a valid JSON array of findings.') from error
+            return self.service.import_findings(self.account, findings)
+        fields = [('JSON array: kind, title, customer, source, evidence', '', True)]
+        saved, results = edit_record(self, 'Import unverified findings', fields, save, scroll=True)
+        if saved:
+            self._reload(results[0]['id'] if results else None)
+            created = sum(result['created'] for result in results)
+            self.status.setText(f'{created} new findings saved as unverified; existing opportunities were preserved.')
 
     def _add(self):
         labels = {label: key for key, label in KINDS.items()}

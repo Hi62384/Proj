@@ -2590,6 +2590,9 @@ class WorkspaceWindow(QMainWindow):
                 'For each finding provide a distinct title, customer, opportunity type, original URL, '
                 'and clearly separated evidence for compensation, scope, effort, skills, fees, legitimacy, '
                 'likelihood, and risks so it can be recorded in the account opportunity tracker. '
+                'Also provide a JSON array in a fenced block: each item has kind (fixed, recurring, funded, existing, or direct), '
+                'title, customer, source (original HTTPS URL), and evidence object with keys compensation, scope, effort, '
+                'skills, fees, customer, likelihood, and risk. Use explicit unknowns; never invent facts. '
                 'Avoid speculative implementation, mass messaging, and all outreach or submission actions.')
 
         def open_delivery(ident):

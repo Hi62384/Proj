@@ -85,6 +85,56 @@ class Contracts:
                        (ident, account, kind, title, customer, url, identity, _now()))
             return ident
 
+    def import_findings(self, account, findings):
+        """Import a validated batch as unverified local leads, without overwriting existing work."""
+        self._require()
+        if not isinstance(findings, list) or not 1 <= len(findings) <= 50:
+            raise ValueError('Provide between 1 and 50 opportunity findings.')
+        prepared, identities = [], set()
+        for item in findings:
+            if not isinstance(item, dict) or set(item) != {'kind', 'title', 'customer', 'source', 'evidence'}:
+                raise ValueError('Each finding needs kind, title, customer, source and evidence.')
+            kind = item['kind']
+            if kind not in KINDS:
+                raise ValueError('Choose a supported opportunity type.')
+            title = _title(item['title'])
+            customer = _text(item['customer'], 'a customer or business', 180)
+            source = item['source']
+            if not isinstance(source, str):
+                raise ValueError('Enter a source URL or leave it blank.')
+            url = _application_url(source) if source.strip() else ''
+            posted = kind in {'fixed', 'recurring', 'funded'}
+            if posted and not url:
+                raise ValueError('Provide the original posting URL for this opportunity.')
+            evidence = item['evidence']
+            if not isinstance(evidence, dict) or set(evidence) - set(EVIDENCE):
+                raise ValueError('Use the supported opportunity evidence fields.')
+            facts = {key: _text(value, EVIDENCE[key].lower(), 1600, multiline=True)
+                     for key, value in evidence.items()}
+            identity = json.dumps([url] if posted else [customer.casefold(), title.casefold()], ensure_ascii=False)
+            if identity in identities:
+                raise ValueError('The batch contains duplicate opportunities.')
+            identities.add(identity)
+            prepared.append((kind, title, customer, url, identity, json.dumps(facts, ensure_ascii=False)))
+        niches = self._niches()
+        results = []
+        with self.coordinator._database(write=True) as db:
+            owner = db.execute('SELECT niche_id FROM income_accounts WHERE id=?', (account,)).fetchone()
+            if not owner or owner['niche_id'] not in niches:
+                raise ValueError('Select an account in Freelancing & Contracts or Direct Business Opportunities.')
+            for kind, title, customer, url, identity, facts in prepared:
+                existing = db.execute('SELECT id FROM contract_opportunities WHERE account_id=? AND identity=?',
+                                      (account, identity)).fetchone()
+                if existing:
+                    results.append({'id': existing['id'], 'created': False})
+                    continue
+                ident = uuid4().hex
+                db.execute("""INSERT INTO contract_opportunities(id,account_id,kind,title,customer,source,identity,
+                              stage,evidence,updated) VALUES (?,?,?,?,?,?,?,'discovered',?,?)""",
+                           (ident, account, kind, title, customer, url, identity, facts, _now()))
+                results.append({'id': ident, 'created': True})
+        return results
+
     def list(self, account):
         self._require()
         with self.coordinator._database() as db:

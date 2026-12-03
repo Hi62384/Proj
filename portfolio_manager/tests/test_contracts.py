@@ -39,6 +39,30 @@ def agreed_fixture(host, account):
 
 
 class ContractTests(unittest.TestCase):
+    def test_findings_import_is_atomic_idempotent_and_unverified(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            host = ManagerHost(repo, root / 'state')
+            try:
+                account = host.income_accounts.create(niche, 'Fixture contracts')
+                finding = {'kind': 'fixed', 'title': 'Fixture', 'customer': 'Customer',
+                           'source': 'https://example.invalid/listing', 'evidence': {'scope': 'Reported scope'}}
+                invalid = {**finding, 'source': ''}
+                with self.assertRaises(ValueError):
+                    host.contracts.import_findings(account, [finding, invalid])
+                self.assertEqual(host.contracts.list(account), [])
+                result = host.contracts.import_findings(account, [finding])
+                self.assertTrue(result[0]['created'])
+                row = host.contracts.get(account, result[0]['id'])
+                self.assertEqual(row['stage'], 'discovered')
+                self.assertEqual(row['evidence']['scope'], 'Reported scope')
+                self.assertFalse(host.contracts.import_findings(account, [finding])[0]['created'])
+                self.assertEqual(len(host.contracts.list(account)), 1)
+            finally:
+                host.close()
+
     def test_paid_agreement_delivery_acceptance_and_financial_attribution(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

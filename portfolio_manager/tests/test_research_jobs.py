@@ -122,6 +122,27 @@ class ResearchJobTests(unittest.TestCase):
         self.assertNotIn('Secret private fixture', prompt)
         self.assertIn('private commitments', context['workload_context_note'])
 
+    def test_discovery_rejects_sensitive_deadline_rationale(self):
+        def turn(ident, stage, prompt, stop, emit, save_thread):
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            if stage == '1a':
+                return {'kind': 'result', 'summary': 'Public draft ' + url}
+            project = dict(title='Fixture', body=VERIFIED_BODY + '\n' + url,
+                           deadline_days=7, deadline_rationale='sk-' + 'a' * 24,
+                           cost_cad='0', priority='P2', platforms=[],
+                           checks=verified_fields()['research_verification'])
+            return {'kind': 'result', 'summary': json.dumps({'verdict': 'GO', 'report': url,
+                    'candidates': [{'kind': 'project', 'niche': 'demo', 'project': project}]})}
+        jobs = self.jobs(turn)
+        selection = 'business_portfolio/niches/demo'
+        jobs.start_discovery(selection)
+        result = self.terminal(jobs, selection)
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn('protected material', result['detail'])
+        self.assertFalse(any(row['origin'] == 'integrated_discovery' for row in
+                             load_portfolio(self.repo / 'business_portfolio')['records']))
+
     def test_portfolio_discovery_saves_report_without_creating_project(self):
         original = self.path.read_bytes()
 

@@ -484,6 +484,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('application deadline', args[3])
             self.assertIn('location eligibility', args[3])
             self.assertIn('contact rules and consent', args[3])
+            self.assertIn('recorded in the account opportunity tracker', args[3])
             window._test_close()
 
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):

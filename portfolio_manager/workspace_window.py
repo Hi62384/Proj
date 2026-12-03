@@ -2587,6 +2587,9 @@ class WorkspaceWindow(QMainWindow):
                 'location eligibility, payment terms, and whether the posting remains open; mark unknowns explicitly. '
                 'Identify deposit scams and other risks. Suggest bounded proposals for review and include direct links. '
                 'Assess applicable contact rules and consent without treating public contact details as permission. '
+                'For each finding provide a distinct title, customer, opportunity type, original URL, '
+                'and clearly separated evidence for compensation, scope, effort, skills, fees, legitimacy, '
+                'likelihood, and risks so it can be recorded in the account opportunity tracker. '
                 'Avoid speculative implementation, mass messaging, and all outreach or submission actions.')
 
         def open_delivery(ident):

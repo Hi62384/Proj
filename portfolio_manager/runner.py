@@ -665,7 +665,30 @@ class Supervisor:
                             if current.is_file() and current.stat().st_size <= MAX_FILE_BYTES:
                                 raw = current.read_bytes()
                                 _text(raw)
-                                if raw and (not prior.is_file() or raw != prior.read_bytes()):
+                                if not raw or (prior.is_file() and raw == prior.read_bytes()):
+                                    continue
+                                # A draft that cycles back to an earlier version is
+                                # not evidence of progress and must not retry forever.
+                                seen = False
+                                history = workspace.run_dir.parent
+                                for previous in history.iterdir():
+                                    if previous == workspace.run_dir or not _ordinary_directory(previous):
+                                        continue
+                                    try:
+                                        marker = safe_path(history, (previous / 'draft-context.json').relative_to(history).as_posix())
+                                        if marker.stat().st_size > 4096:
+                                            continue
+                                        context = json.loads(marker.read_text(encoding='utf-8'))
+                                        if context != {'project_id': claim['project_id'], 'task_id': claim['task_id'],
+                                                       'record_sha256': claim['record_sha256']}:
+                                            continue
+                                        old = safe_path(history, (previous / 'workspace' / name).relative_to(history).as_posix())
+                                        if old.is_file() and old.stat().st_size <= MAX_FILE_BYTES and old.read_bytes() == raw:
+                                            seen = True
+                                            break
+                                    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                                        continue
+                                if not seen:
                                     progressed = True
                                     break
                         except (OSError, ValueError, UnicodeError):

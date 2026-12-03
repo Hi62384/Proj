@@ -235,11 +235,18 @@ if not result.wasSuccessful() or result.testsRun != 1:
         resumed.restore_interrupted(claim)
         self.assertIn('return 42', self.call(resumed, 'read', 'demo/app.py')['content'])
         self.assertIn('value = 5', self.call(resumed, 'read', 'demo/new.py')['content'])
+        again = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        again.restore_interrupted(claim)
+        self.assertIn('value = 5', self.call(again, 'read', 'demo/new.py')['content'])
         self.assertEqual(self.call(resumed, 'read', 'demo/test_app.py')['content'].replace('\r\n', '\n'),
                          (self.repo / 'demo/test_app.py').read_text(encoding='utf-8'))
         other = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
         other.restore_interrupted({**claim, 'task_id': 'task-2'})
         self.assertIn('return 1', self.call(other, 'read', 'demo/app.py')['content'])
+        (self.repo / 'demo/helper.py').write_text('def base():\n    return 7\n', encoding='utf-8')
+        changed = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        changed.restore_interrupted(claim)
+        self.assertIn('return 1', self.call(changed, 'read', 'demo/app.py')['content'])
 
     def test_interrupted_first_build_restores_source_and_candidate_tests(self):
         folder = 'business_portfolio/niches/example/project-1/work'

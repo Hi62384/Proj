@@ -266,14 +266,15 @@ class DevelopmentWorkspace(Workspace):
     def restore_interrupted(self, claim):
         """Restore same-task staged edits as unverified work, never as test evidence."""
         identity = {'project_id': claim['project_id'], 'task_id': claim['task_id'],
-                    'record_sha256': claim['record_sha256'], 'base': self.base, 'scope': self.scope.folder}
+                    'record_sha256': claim['record_sha256'], 'base': self.base, 'scope': self.scope.folder,
+                    'original': dict(self.original)}
         parent = self.run_dir.parent
         for previous in sorted(parent.glob('development-*'), key=lambda p: p.stat().st_mtime, reverse=True):
             if previous == self.run_dir or not _ordinary(previous):
                 continue
             try:
                 marker = previous / 'draft-context.json'
-                if not marker.is_file() or not _ordinary(marker) or marker.stat().st_size > 4096:
+                if not marker.is_file() or not _ordinary(marker) or marker.stat().st_size > 32768:
                     continue
                 if json.loads(marker.read_text(encoding='utf-8')) != identity:
                     continue

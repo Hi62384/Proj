@@ -109,6 +109,30 @@ class GraphicalRulesTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('PM_TEST_GRAPHICS') == '1', 'Explicit isolated graphical fixture opt-in')
 class GraphicalDisplayTests(unittest.TestCase):
+    def test_export_reader_rejects_symlinks_and_oversized_files(self):
+        source = Path(__file__).resolve().parents[1] / 'graphical_child.py'
+        prefix = ['wsl.exe', '-d', os.environ.get('PORTFOLIO_GRAPHICAL_WSL_DISTRO', 'Ubuntu'), '--exec'] if os.name == 'nt' else []
+        mapped = (subprocess.check_output([*prefix, '/usr/bin/wslpath', '-a', '-u', str(source)],
+                                          timeout=20).decode().strip() if prefix else str(source))
+        program = '''import base64, os, pathlib, runpy, sys, tempfile
+export = runpy.run_path(sys.argv[1])['export_file']
+with tempfile.TemporaryDirectory() as folder:
+ p = pathlib.Path(folder) / 'portfolio-output.blend'
+ p.write_bytes(b'fixture')
+ assert base64.b64decode(export('blend', folder)) == b'fixture'
+ p.unlink(); p.symlink_to('/etc/passwd')
+ try: export('blend', folder)
+ except ValueError: pass
+ else: raise AssertionError('symlink was accepted')
+ p.unlink()
+ with p.open('wb') as f: f.truncate(16 * 1024 * 1024 + 1)
+ try: export('blend', folder)
+ except ValueError: pass
+ else: raise AssertionError('oversized output was accepted')
+'''
+        subprocess.run([*prefix, '/usr/bin/python3', '-I', '-B', '-c', program, mapped],
+                       check=True, capture_output=True, timeout=30)
+
     def test_two_real_displays_have_independent_preview_input_and_shutdown(self):
         with TemporaryDirectory() as temp:
             root, repo = Path(temp), Path(temp) / 'repo'

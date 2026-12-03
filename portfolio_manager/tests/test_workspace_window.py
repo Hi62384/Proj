@@ -161,6 +161,23 @@ class WorkspaceWindowTests(unittest.TestCase):
             with patch('portfolio_manager.workspace_window.QInputDialog.getItem', return_value=('', False)) as selector:
                 window.open_worker_drafts.click()
             self.assertEqual(selector.call_args.args[3], ['run-one · candidate checkpoint present; recheck required'])
+            exports = workspace.parent / 'graphical-exports'
+            exports.mkdir()
+            (exports / 'fixture.png').write_bytes(b'fixture')
+            with patch('portfolio_manager.workspace_window.QInputDialog.getItem',
+                       return_value=('run-one · graphical exports; unverified', True)) as selector, \
+                 patch('portfolio_manager.workspace_window.QDesktopServices.openUrl', return_value=True) as opened:
+                window.open_worker_drafts.click()
+            self.assertIn('run-one · graphical exports; unverified', selector.call_args.args[3])
+            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), exports)
+            other = _record(repo, 'DEMO-097').relative_to(repo).as_posix()
+            def change_selection(*args, **kwargs):
+                window.select(other)
+                return 'run-one · graphical exports; unverified', True
+            with patch('portfolio_manager.workspace_window.QInputDialog.getItem', side_effect=change_selection), \
+                 patch('portfolio_manager.workspace_window.QDesktopServices.openUrl') as opened:
+                window.open_worker_drafts.click()
+            opened.assert_not_called()
             window._test_close()
 
     def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):

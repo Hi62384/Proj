@@ -1738,25 +1738,39 @@ class WorkspaceWindow(QMainWindow):
             return None
 
     def _open_worker_drafts(self):
+        from .coordinator import _safe_path
         project = self._current_project()
         if project is None:
             return
         project_id = project[2].get('id', '')
         if not isinstance(project_id, str) or not re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', project_id):
             return
-        base = self.host.coordinator.db_path.parent / 'worker-runs' / project_id
-        if not base.is_dir() or base.is_symlink():
+        selection = self.workspace_state['selection']
+        state = self.host.coordinator.db_path.parent
+        try:
+            base = _safe_path(state, state / 'worker-runs' / project_id)
+        except (OSError, ValueError):
             self.notice.setText('No retained worker drafts are available for this project.')
             return
         choices = []
         for run in base.iterdir():
-            workspace = run / 'workspace'
-            if (not run.is_dir() or run.is_symlink() or not workspace.is_dir() or workspace.is_symlink()
-                    or not workspace.resolve().is_relative_to(base.resolve())):
+            try:
+                run = _safe_path(base, run)
+            except (OSError, ValueError):
                 continue
-            label = run.name + (' · candidate checkpoint present; recheck required' if (run / 'verified-development.json').is_file()
-                                else ' · unverified draft')
-            choices.append((label, workspace))
+            if not run.is_dir():
+                continue
+            for dirname in ('workspace', 'graphical-exports'):
+                try:
+                    folder = _safe_path(base, run / dirname)
+                except (OSError, ValueError):
+                    continue
+                if not folder.is_dir():
+                    continue
+                label = (run.name + ' · graphical exports; unverified' if dirname == 'graphical-exports' else
+                         run.name + (' · candidate checkpoint present; recheck required' if
+                                     (run / 'verified-development.json').is_file() else ' · unverified draft'))
+                choices.append((label, folder))
         choices.sort(reverse=True)
         if not choices:
             self.notice.setText('No retained worker drafts are available for this project.')
@@ -1764,8 +1778,13 @@ class WorkspaceWindow(QMainWindow):
         selected, accepted = QInputDialog.getItem(self, 'Retained worker drafts',
                                                    'Choose a private workspace to inspect:',
                                                    [label for label, _ in choices], 0, False)
-        if accepted:
+        if accepted and self.workspace_state['selection'] == selection:
             folder = next(path for label, path in choices if label == selected)
+            try:
+                folder = _safe_path(base, folder)
+            except (OSError, ValueError):
+                self.notice.setText('The retained worker folder changed; reopen the list.')
+                return
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
                 self.notice.setText('Could not open the retained worker workspace.')
 

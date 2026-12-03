@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from business_portfolio.tools.build_browser import load_portfolio
 from business_portfolio.tools.income_models import PRODUCT, income_model
+from business_portfolio.tools.project_ownership import account_owner
+from business_portfolio.tools.project_workflow import phase_of
 from .accounts import normalize_platform_tags
 from .project_management import _title, create_project
 from .project_update import validate_verified_research
@@ -29,6 +31,13 @@ class VerifiedProject:
     platforms: tuple
     deadline_rationale: str = ''
     estimated_effort_hours: float | None = None
+
+
+@dataclass(frozen=True)
+class PriorityChange:
+    project_id: str
+    before: str
+    after: str
 
 
 def _title_key(title):
@@ -102,16 +111,20 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
         result = json.loads(report)
     except (TypeError, ValueError) as error:
         raise ValueError('Discovery verification must return the requested JSON plan.') from error
-    if (not isinstance(result, dict) or set(result) != {'verdict', 'report', 'candidates'} or
+    if (not isinstance(result, dict) or set(result) - {'priority_updates'} != {'verdict', 'report', 'candidates'} or
             result['verdict'] not in ('GO', 'NO_GO', 'RESEARCH_BLOCKED', 'CONDITIONAL_PROOF_ONLY') or
             not isinstance(result['report'], str) or not result['report'].strip() or
             not isinstance(result['candidates'], list) or len(result['candidates']) > 8):
         raise ValueError('Discovery returned an invalid report or candidate list.')
-    if result['verdict'] != 'GO' and result['candidates']:
+    updates = result.get('priority_updates', [])
+    if not isinstance(updates, list) or len(updates) > 30 or (updates and not bound_account):
+        raise ValueError('Only a franchise management review can propose priority updates.')
+    if result['verdict'] != 'GO' and (result['candidates'] or updates):
         raise ValueError('Only independently verified GO discoveries can create records.')
-    if result['verdict'] == 'GO' and not result['candidates']:
+    if result['verdict'] == 'GO' and not (result['candidates'] or updates):
         raise ValueError('A GO report must include at least one verified opportunity.')
-    niches = {row['path']: row for row in load_portfolio(repo / 'business_portfolio')['niches']}
+    catalog = load_portfolio(repo / 'business_portfolio')
+    niches = {row['path']: row for row in catalog['niches']}
     seen = set()
     cost = Decimal(0)
     validated = []
@@ -170,6 +183,23 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
         validated.append((niches[niche], account, projects, ref, parent))
     if cost > Decimal(request['budget']):
         raise ValueError('The combined estimated cost exceeds the owner’s planning ceiling.')
+    if updates:
+        if not cited_source_urls(result['report']).intersection(opened):
+            raise ValueError('Priority changes require a report with independently inspected evidence.')
+        records = {row['id']: row for row in catalog['records']}
+        ids = set()
+        for update in updates:
+            if not isinstance(update, dict) or set(update) != {'project_id', 'before', 'after'}:
+                raise ValueError('A priority update requires project ID, previous priority and proposed priority.')
+            ident, before, after = (update[key] for key in ('project_id', 'before', 'after'))
+            project = records.get(ident) if isinstance(ident, str) else None
+            if (not project or project.get('privacy') != 'public' or ident in ids or phase_of(project) == 'complete'
+                    or account_owner(project, records) != bound_account['id']
+                    or before not in ('P1', 'P2', 'P3') or after not in ('P1', 'P2', 'P3')
+                    or project['priority'] not in (before, after)):
+                raise ValueError('A priority update is outside the franchise scope or based on stale project data.')
+            ids.add(ident)
+            validated.append(PriorityChange(ident, before, after))
     return result['report'], validated
 
 
@@ -178,6 +208,8 @@ def materialize_discovery(repo, accounts, validated, request, stopped):
     created = []
     account_projects = {}
     resolved = {}
+    updates = [entry for entry in validated if isinstance(entry, PriorityChange)]
+    validated = [entry for entry in validated if not isinstance(entry, PriorityChange)]
     if request.get('account_id'):
         _check_private_duplicates(accounts, request['account_id'],
                                   [project for _, account, projects, *_ in validated
@@ -221,4 +253,11 @@ def materialize_discovery(repo, accounts, validated, request, stopped):
     for (account_id, run_id), project_ids in account_projects.items():
         accounts.record_event(account_id, 'discovery:' + run_id, 'research_plan',
                               {'project_ids': project_ids})
+    if updates:
+        from .project_management import apply_management_priority
+        for update in updates:
+            if stopped():
+                raise InterruptedError('Management paused before applying the next priority update.')
+            apply_management_priority(repo, request['account_id'], update)
+            created.append(update.project_id + ' (priority ' + update.after + ')')
     return created

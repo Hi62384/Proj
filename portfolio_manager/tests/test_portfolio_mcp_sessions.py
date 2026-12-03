@@ -131,9 +131,10 @@ class PortfolioMCPSessionTests(unittest.TestCase):
 
         # No external account, browser action, inference or worker is needed.
         first_path = 'docs/PORTFOLIO_MANAGER_WORKFLOW.md'
-        second_path = 'business_portfolio/niches/functional-products/software-and-applications'
-        if not (ROOT / second_path).is_dir():
-            second_path = 'business_portfolio/niches/digital-products/game-development-marketplaces'
+        from business_portfolio.tools.build_browser import load_portfolio
+        records = load_portfolio(ROOT / 'business_portfolio')['records']
+        self.assertTrue(records, 'The MCP fixture needs an active project to test niche scoping.')
+        second_path = 'business_portfolio/niches/' + records[0]['niche_path']
         first_key = hook_key('thr_test_first', 'startup')
         second_key = hook_key('thr_test_second', 'startup')
         async with connect() as first:

@@ -289,7 +289,7 @@ class ResearchJobs:
         text = configure_project_day_limit(template, request['days'])
         if request.get('discovery'):
             catalog = load_portfolio(self.repo / 'business_portfolio')
-            public_projects = [{key: record[key] for key in ('id', 'title', 'niche_path', 'work_state')}
+            public_projects = [{key: record[key] for key in ('id', 'title', 'niche_path', 'work_state', 'priority')}
                                for record in catalog['records']
                                if record.get('privacy') == 'public' and not SENSITIVE_TEXT.search(record['title'])]
             context = dict(
@@ -327,6 +327,9 @@ class ResearchJobs:
                               'Recommend waiting when evidence is insufficient. Propose projects or independently useful '
                               'subfranchises in the exact selected niche. Direct projects belong to the selected franchise. '
                               'A subfranchise owns its starter projects and needs its own sustained operating objective. '
+                              'An optional priority_updates list may reprioritize public projects directly owned by this franchise. '
+                              'Each item must contain project_id, before and after (P1, P2 or P3). Explain the evidence in the report. '
+                              'Propose pauses in the report for owner review. '
                               'Use only the approved account evidence present in the supplied context. '
                               'Individual financial records and communications are unavailable.')
             if request.get('review_only'):

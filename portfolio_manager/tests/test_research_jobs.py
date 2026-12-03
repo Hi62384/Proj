@@ -126,7 +126,7 @@ class ResearchJobTests(unittest.TestCase):
 
     def test_discovery_workload_counts_public_projects_only_before_truncation(self):
         records = [{'id': f'PUB-{index:03}', 'title': f'Public {index}', 'niche_path': 'demo',
-                    'work_state': 'active', 'privacy': 'public'} for index in range(105)]
+                    'work_state': 'active', 'privacy': 'public', 'priority': 'P2'} for index in range(105)]
         records.append({'id': 'PRIVATE-001', 'title': 'Secret private fixture', 'niche_path': 'demo',
                         'work_state': 'active', 'privacy': 'private'})
         catalog = {'records': records, 'niches': [{'path': 'demo', 'working': True}]}
@@ -295,6 +295,20 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(child['parent_id'], rows['Set up franchise']['id'])
         self.assertEqual(rows['First delivery']['account_id'], child['id'])
         self.assertFalse(rows['First delivery']['execution_authorized'])
+        update = dict(project_id=rows['Set up franchise']['id'], before='P2', after='P1')
+        priority_plan = dict(verdict='GO', report='Verified priority ' + source,
+                             candidates=[], priority_updates=[update])
+        for _ in range(2):
+            _, changes = validate_discovery(self.repo, json.dumps(priority_plan), 'priority', request,
+                                            {source}, bound_account=accounts.get(owner))
+            materialize_discovery(self.repo, accounts, changes, request, lambda: False)
+        updated, = [row for row in load_portfolio(self.repo / 'business_portfolio')['records']
+                    if row['id'] == update['project_id']]
+        self.assertEqual(updated['priority'], 'P1')
+        update['project_id'] = rows['First delivery']['id']
+        with self.assertRaisesRegex(ValueError, 'outside the franchise scope'):
+            validate_discovery(self.repo, json.dumps(priority_plan), 'priority', request,
+                               {source}, bound_account=accounts.get(owner))
 
     def test_manage_account_creates_only_local_work_owned_by_selected_account(self):
         accounts = Accounts(self.coordinator)

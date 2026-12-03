@@ -387,6 +387,32 @@ def move_project(repo, selection, parent_id, *, accounts, expected_sha256):
     _update_project_fields(repo, selection, expected_sha256, changes)
 
 
+def apply_management_priority(repo, account_id, update):
+    """Apply a verified priority change only while its ownership and baseline match."""
+    from business_portfolio.tools.project_ownership import account_owner
+
+    repo = Path(repo).resolve(strict=True)
+    records = build_browser.load_portfolio(repo / 'business_portfolio')['records']
+    record = next((row for row in records if row['id'] == update.project_id), None)
+    if not record:
+        raise ValueError('The project selected for reprioritization is no longer active.')
+    path = repo / 'business_portfolio' / record['path']
+    expected = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def changes(portfolio, meta):
+        by_id = {row['id']: row for row in build_browser.load_portfolio(portfolio)['records']}
+        if (meta['id'] != update.project_id or meta.get('privacy') != 'public'
+                or account_owner(meta, by_id) != account_id):
+            raise ValueError('The project ownership changed before reprioritization.')
+        if meta['priority'] == update.after:
+            return {}
+        if meta['priority'] != update.before:
+            raise ValueError('The project priority changed before reprioritization.')
+        return {'priority': update.after}
+
+    _update_project_fields(repo, path, expected, changes)
+
+
 def _update_project_fields(repo, selection, expected_sha256, fields):
     from .project_lifecycle import record_path
     repo = Path(repo).resolve(strict=True)

@@ -229,12 +229,35 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.inputs['ai_turns'].setValue(3)
             dialog.inputs['max_workers'].setValue(2)
             dialog.inputs['browser_sessions'].setValue(4)
+            dialog.inputs['graphical_sessions'].setValue(3)
             dialog.reduced.setChecked(True)
             dialog.save()
             state = window.host.resources.snapshot()
             self.assertEqual((state['ai_turns'], state['effective_ai_turns']), (3, 1))
             self.assertEqual((state['browser_sessions'], state['effective_browsers']), (4, 1))
+            self.assertEqual((state['graphical_sessions'], state['effective_graphical']), (3, 1))
             self.assertEqual(window.host.coordinator.control()['max_workers'], 2)
+            window._test_close()
+
+    def test_graphical_worker_is_scoped_to_the_selected_project(self):
+        from portfolio_manager.graphical_dialog import GraphicalDialog
+        from portfolio_manager.tests.test_graphical import project_fixture
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            document = project_fixture(repo, 'FAKE-001', 'Test document')
+            window = self._open_window(repo, root / 'state')
+            window._open_graphical_worker()
+            self.assertIn('Select an active project', window.notice.text())
+            record = document.parent.parent / 'project.md'
+            self.assertTrue(window.select(record.relative_to(repo).as_posix()))
+            window._open_graphical_worker()
+            dialog = window.findChild(GraphicalDialog)
+            self.assertIsNotNone(dialog)
+            self.assertEqual(dialog.project, 'FAKE-001')
+            self.assertEqual(dialog.work, document.parent)
+            dialog.close()
             window._test_close()
 
     def test_account_schedule_dialog_is_opt_in_and_stays_scoped(self):

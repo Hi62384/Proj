@@ -36,7 +36,8 @@ class ResourceDialog(QDialog):
         for key, label, upper in (
                 ('ai_turns', 'Concurrent managed AI turns', 32),
                 ('max_workers', 'Registered project workers', 32),
-                ('browser_sessions', 'Open account browsers', 8)):
+                ('browser_sessions', 'Open account browsers', 8),
+                ('graphical_sessions', 'Concurrent graphical workers', 4)):
             field = QSpinBox()
             field.setRange(1, upper)
             field.setValue(current[key])
@@ -45,7 +46,7 @@ class ResourceDialog(QDialog):
         self.reduced = QCheckBox('Reduce background activity while gaming')
         self.reduced.setChecked(current['reduced'])
         layout.addRow(self.reduced)
-        note = QLabel('Reduced activity admits one AI turn and one account browser at a time. '
+        note = QLabel('Reduced activity admits one AI turn, one account browser and one graphical worker at a time. '
                       'It also checks the idle project queue less often. Active work can finish.')
         note.setWordWrap(True)
         layout.addRow(note)

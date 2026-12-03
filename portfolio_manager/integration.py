@@ -37,6 +37,7 @@ class ManagerHost:
         from .conversations import Conversations
         from .communications import Communications
         from .finances import Finances
+        from .graphical import GraphicalWorkers
         from .runner import Supervisor
         from .research import ResearchJobs
         from .resources import ResourceLimits
@@ -46,6 +47,7 @@ class ManagerHost:
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
         self.coordinator.recover_controller()
         self.resources = ResourceLimits(self.coordinator)
+        self.graphical = GraphicalWorkers(self.coordinator, self.resources)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
         self.content_history = ContentHistory(self.income_accounts)
@@ -323,6 +325,7 @@ class ManagerHost:
     def stop_workspace_services(self):
         self.schedules.forget_mail()
         self.account_browsers.stop_all()
+        self.graphical.stop_all()
         self.communications.stop_all()
         self.research.stop_all()
         self.conversations.stop_all()
@@ -337,6 +340,7 @@ class ManagerHost:
     def close(self):
         self.schedules.close()
         self.account_browsers.close()
+        self.graphical.close()
         self.communications.close()
         self.conversations.close()
         self.research.close()

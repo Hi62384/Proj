@@ -430,6 +430,7 @@ class WorkspaceWindow(QMainWindow):
         self.finances_action.setCheckable(True)
         self.finances_action.toggled.connect(self._show_finances)
         menu.addAction('Resource limits…', self._edit_resources)
+        menu.addAction('Graphical worker…', self._open_graphical_worker)
         self._worker_stop_all = on_stop_all
         self._worker_emergency = on_emergency
         if on_access is not None:
@@ -511,6 +512,22 @@ class WorkspaceWindow(QMainWindow):
             dialog.exec()
         finally:
             dialog.deleteLater()
+
+    def _open_graphical_worker(self):
+        from business_portfolio.tools.build_browser import parse_project, project_record_path
+        from .graphical_dialog import GraphicalDialog
+
+        try:
+            selection = self.workspace_state['selection']
+            record = context_path(self.repo, selection)
+            if record.name != 'project.md' or not project_record_path(record):
+                raise ValueError('Select an active project to open its graphical worker.')
+            metadata, _ = parse_project(record.read_text(encoding='utf-8'), selection)
+            dialog = GraphicalDialog(self, self.host.graphical, metadata['id'], record.parent / 'work')
+            dialog.show()
+        except (OSError, ValueError) as error:
+            self.notice.setText(str(error)[:350])
+            self.notice.show()
 
     def _sync_worker_scope(self, selection):
         if self.worker_manager_panel is None:

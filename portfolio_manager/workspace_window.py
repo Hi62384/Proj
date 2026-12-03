@@ -2340,6 +2340,11 @@ class WorkspaceWindow(QMainWindow):
             lines.extend(('', project['title'] + ' · ' + project['completed_at'], project['description']))
             for field in ('sale_links', 'marketing_links', 'other_links'):
                 lines.extend(project.get(field, ()))
+            # The full completed record is retained in account history, including
+            # decisions and evidence that do not fit in the short description.
+            record = project.get('completed_record')
+            if isinstance(record, str) and record:
+                lines.extend(('', 'Completed project record:', record))
         self.account_history.setPlainText('\n'.join(lines))
 
     def _edit_schedules(self):

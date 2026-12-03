@@ -408,7 +408,8 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
     if len(files) != len(changed):
         raise DevelopmentError('The candidate contains an invalid change.')
     return {'checkpoint': str(checkpoint), 'sha256': expected_sha256, 'base': head,
-            'record_sha256': original.get('PROJECT.md'), 'files': files, 'patch': ''.join(patch)}
+            'record_sha256': original.get('PROJECT.md'), 'files': files, 'patch': ''.join(patch),
+            'test_paths': report.get('test_paths', []), 'tests_run': report['tests_run']}
 
 
 def apply_reviewed_candidate(repo, private_root, checkpoint_path, expected_sha256):

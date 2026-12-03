@@ -940,6 +940,9 @@ class ManagerPanel(QWidget):
             dialog.resize(800, 600)
             layout = QVBoxLayout(dialog)
             layout.addWidget(_label('Review these changes before applying them to your files.', wrap=True))
+            layout.addWidget(_label(
+                f"Tests passed: {review.get('tests_run', 0)}\n"
+                + '\n'.join(review.get('test_paths', [])), wrap=True))
             changes = QPlainTextEdit()
             changes.setReadOnly(True)
             changes.setAccessibleName('Proposed file changes')

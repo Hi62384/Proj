@@ -371,6 +371,7 @@ class WorkspaceWindow(QMainWindow):
         self._working_list_dirty = True
         self._milestone_future = None
         self._milestone_values = {}
+        self._managed_project_values = {}
         self._next_milestone_check = 0
         self._signature_future = None
         self._next_signature_check = 0.0
@@ -672,7 +673,7 @@ class WorkspaceWindow(QMainWindow):
         self.work_due.currentIndexChanged.connect(self._refresh_work_filter)
         self.work_status = QComboBox()
         self.work_status.setAccessibleName('Working projects status')
-        self.work_status.addItems(['Any status', 'Working', 'Blocked', 'Planning', 'Finished'])
+        self.work_status.addItems(['Any status', 'Working', 'Queued', 'Waiting', 'Blocked', 'Planning', 'Finished'])
         self.work_status.currentIndexChanged.connect(self._refresh_work_filter)
         work_filters = QHBoxLayout()
         for control in (self.work_priority, self.work_due, self.work_status):
@@ -1788,12 +1789,16 @@ class WorkspaceWindow(QMainWindow):
                 snapshot = future.result()
                 values = {row['project_id']: row['progress_pct'] for row in snapshot['projects']
                           if row.get('progress_pct') is not None}
-                if values != self._milestone_values:
+                managed = {row['project_id']: row for row in snapshot['projects']
+                           if row.get('milestones') or row.get('worker_id')}
+                if values != self._milestone_values or managed != self._managed_project_values:
                     self._milestone_values = values
+                    self._managed_project_values = managed
                     self._working_list_dirty = True
             except (OSError, ValueError, RuntimeError, sqlite3.Error):
-                if self._milestone_values:
+                if self._milestone_values or self._managed_project_values:
                     self._milestone_values = {}
+                    self._managed_project_values = {}
                     self._working_list_dirty = True
         if self._milestone_future is None and time.monotonic() >= self._next_milestone_check:
             self._next_milestone_check = time.monotonic() + 2
@@ -1912,6 +1917,9 @@ class WorkspaceWindow(QMainWindow):
             finished = phase == 'complete'
             status = ('finished' if finished else 'blocked' if meta.get('work_state') == 'blocked'
                       else 'working' if ident in ids or meta.get('work_state') in {'active', 'ready_for_test'} else 'planning')
+            managed = self._managed_project_values.get(ident, {})
+            if not finished and managed.get('status') in {'working', 'queued', 'waiting', 'blocked'}:
+                status = managed['status']
             if status == 'planning' and ident != selected_project and status_filter != status:
                 continue
             if finished and ident != selected_project and kind != 'finished' and status_filter != status:
@@ -1925,6 +1933,9 @@ class WorkspaceWindow(QMainWindow):
             parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
             milestone = self._milestone_values.get(ident)
             details = [priority, status.title(),
+                       'Task: ' + managed['current_task']['title'] if managed.get('current_task') else '',
+                       'Worker: ' + managed['worker_id'] if managed.get('worker_id') else '',
+                       'Checkpoint: ' + managed['checkpoint'] if managed.get('checkpoint') else '',
                        f'{milestone:g}% of milestone weight verified' if milestone is not None else '',
                        'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
                        ('Overdue ' if due < today else 'Due ') + due if due else ('No deadline' if not finished else ''),

@@ -1222,6 +1222,26 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(reopened.working_projects_list.count(), 0)
             reopened._test_close()
 
+    def test_working_projects_show_managed_worker_state_and_task(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            path = _record(repo, 'DEMO-090').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(path))
+            window._managed_project_values = {'DEMO-090': {
+                'status': 'waiting', 'worker_id': 'worker-1',
+                'current_task': {'title': 'Prepare draft'}, 'checkpoint': 'Awaiting review'}}
+            window.work_status.setCurrentText('Waiting')
+            rows = window._working_rows(set())
+            self.assertEqual(len(rows), 1)
+            self.assertIn('Waiting', rows[0][5])
+            self.assertIn('Task: Prepare draft', rows[0][5])
+            self.assertIn('Worker: worker-1', rows[0][5])
+            self.assertIn('Checkpoint: Awaiting review', rows[0][5])
+            window.work_status.setCurrentText('Queued')
+            self.assertEqual(window._working_rows(set()), [])
+            window._test_close()
+
     def test_working_projects_wrap_at_list_width_after_resize(self):
         from PySide6.QtWidgets import QLabel, QProgressBar
         from business_portfolio.tools.build_browser import parse_project

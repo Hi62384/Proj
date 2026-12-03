@@ -973,6 +973,12 @@ class WorkspaceWindowTests(unittest.TestCase):
             label, tooltip, _ = window._project_tree_details(meta, '', 'working_phase_2')
             self.assertIn('No deadline', label)
             self.assertIn('No deadline set', tooltip)
+            window.work_due.setCurrentIndex(window.work_due.findText('No deadline'))
+            rows = window._working_rows(set())
+            self.assertEqual([row[1] for row in rows], ['DEMO-096'])
+            self.assertIn('No deadline', rows[0][5])
+            window.work_due.setCurrentIndex(window.work_due.findText('Upcoming'))
+            self.assertEqual(window._working_rows(set()), [])
             window._test_close()
 
     def test_nested_progress_counts_each_project_once(self):

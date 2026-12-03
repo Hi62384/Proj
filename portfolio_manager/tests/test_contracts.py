@@ -67,6 +67,12 @@ class ContractTests(unittest.TestCase):
                 row = host.contracts.get(account, result[0]['id'])
                 self.assertEqual(row['stage'], 'discovered')
                 self.assertEqual(row['evidence']['scope'], 'Reported scope')
+                with self.assertRaisesRegex(ValueError, 'Review the opportunity'):
+                    host.contracts.agree(account, row['id'], revision=row['revision'], reference='Unverified',
+                                         scope='Reported scope', amount='100', currency='CAD', terms='Unknown', confirmed=True)
+                with self.assertRaisesRegex(ValueError, 'paying agreement'):
+                    host.contracts.create_delivery(account, row['id'], revision=row['revision'],
+                                                   title='Delivery', scope='Scope', due=None)
                 changed = {**finding, 'evidence': {'scope': 'Conflicting new claim'}}
                 self.assertFalse(host.contracts.import_findings(account, [changed])[0]['created'])
                 self.assertEqual(host.contracts.get(account, result[0]['id'])['evidence']['scope'], 'Reported scope')

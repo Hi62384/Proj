@@ -42,6 +42,7 @@ class ManagerHost:
         from .research import ResearchJobs
         from .resources import ResourceLimits
         from .private_projects import PrivateProjects
+        from .private_drafts import PrivateDrafts
 
         self.repo = Path(repo).resolve()
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
@@ -61,6 +62,8 @@ class ManagerHost:
                                            native_turn=self.research._conversation_turn, finances=self.finances)
         self.communications = Communications(self.coordinator)
         self.private_projects = PrivateProjects(self.coordinator)
+        self.private_drafts = PrivateDrafts(self.private_projects, self.research.private_draft_turn,
+                                            resources=self.resources, finances=self.finances)
         self.contracts = Contracts(self.private_projects)
         self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()
@@ -329,6 +332,7 @@ class ManagerHost:
         self.communications.stop_all()
         self.research.stop_all()
         self.conversations.stop_all()
+        self.private_drafts.stop_all()
 
     def emergency_stop(self):
         self.supervisor.stop_all(emergency=True)
@@ -343,6 +347,7 @@ class ManagerHost:
         self.graphical.close()
         self.communications.close()
         self.conversations.close()
+        self.private_drafts.close()
         self.research.close()
         self.supervisor.close()
 

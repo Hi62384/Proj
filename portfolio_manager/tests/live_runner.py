@@ -94,13 +94,48 @@ def check_conversation(repo, private, selection):
         return 5
 
 
+def check_private_draft(repo, private):
+    marker = 'SYNTHETIC-PRIVATE-DRAFT-' + uuid4().hex[:12]
+    host = ManagerHost(repo, private)
+    try:
+        account = host.income_accounts.create('N-demo', 'Synthetic account')
+        project = uuid4().hex
+        with host.coordinator._database(write=True) as db:
+            db.execute('''INSERT INTO private_account_projects
+                (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                VALUES (?,?,NULL,?,NULL,'working','','fixture')''', (project, account, 'Synthetic project'))
+        host.private_drafts.start(project, 'Return exactly this one-line draft: ' + marker)
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline:
+            row = host.private_drafts.latest(project)
+            if row['status'] == 'complete':
+                file = host.private_projects.work_folder(project) / ('draft-' + row['id'] + '.md')
+                verified = file.read_text(encoding='utf-8').strip() == marker
+                print(json.dumps({'private_draft': 'passed' if verified else 'unverified',
+                                  'private_file_verified': verified}))
+                return 0 if verified else 6
+            if row['status'] in {'failed', 'interrupted'}:
+                raise RuntimeError(row['detail'])
+            time.sleep(.2)
+        host.private_drafts.stop(project)
+        raise TimeoutError('The private draft did not finish before its disposable test deadline.')
+    except (RuntimeError, OSError, ValueError) as error:
+        print(json.dumps({'private_draft': 'blocked', 'error': sanitize(error)}))
+        return 6
+    finally:
+        host.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inference', action='store_true', help='Run one synthetic ChatGPT turn after successful preflight.')
     parser.add_argument('--native', action='store_true', help='Check the native Windows backend instead of the provisioned Relay backend.')
     parser.add_argument('--research', action='store_true', help='Check one public source through the actual hosted research path.')
     parser.add_argument('--conversation', action='store_true', help='Verify a saved conversation across a controller restart.')
+    parser.add_argument('--private-draft', action='store_true', help='Verify a synthetic private-project draft.')
     args = parser.parse_args()
+    if args.private_draft and (args.inference or args.native or args.research or args.conversation):
+        parser.error('--private-draft checks the private drafting path and is a separate mode.')
     if args.research and (args.inference or args.native):
         parser.error('--research checks the production research path and is a separate mode.')
     if args.conversation and (args.inference or args.native or args.research):
@@ -111,6 +146,8 @@ def main():
         private = repo / 'business_portfolio' / '.local' / 'portfolio-manager'
         private.mkdir(parents=True)
         project = _record(repo, 'FAKE-001')
+        if args.private_draft:
+            return check_private_draft(repo, base / 'state')
         if args.research:
             return check_research(repo, base / 'state')
         if args.conversation:

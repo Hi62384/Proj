@@ -253,9 +253,10 @@ class Rpc:
 
 
 class Codex:
-    def __init__(self, config, rpc_factory=Rpc, *, research=False):
+    def __init__(self, config, rpc_factory=Rpc, *, research=False, no_workspace_tools=False):
         self.config, self.rpc_factory = config, rpc_factory
         self.research = research
+        self.no_workspace_tools = no_workspace_tools
         self.rpc = None
         self.thread_id = None
         self.turn_id = None
@@ -354,6 +355,11 @@ class Codex:
                           "No shell, file tools, MCP tools, private portals, login, messages, publication, "
                           "financial transactions, or external changes. Report when evidence is blocked or unavailable. "
                           "Respond with the supplied schema.")
+            elif self.no_workspace_tools:
+                policy = ('Prepare the requested draft from the supplied owner text only. '
+                          'No web search, file tools, shell commands, external communications, '
+                          'account actions, purchases, or permission changes are available. '
+                          'Return the draft through the supplied response schema.')
             params = {"cwd": getattr(self.rpc, 'workspace', str(self.config.workspace)), "permissions": PROFILE,
                       "approvalPolicy": "never", "config": configuration, "developerInstructions": policy}
             if self.config.model:
@@ -361,7 +367,7 @@ class Codex:
             if task.get("thread_id"):
                 params.update(threadId=task["thread_id"], excludeTurns=True)
                 result = self.rpc.request("thread/resume", params)
-            elif not self.research:
+            elif not self.research and not self.no_workspace_tools:
                 params["dynamicTools"] = [TOOL, *extra_tools.values()]
                 result = self.rpc.request("thread/start", params)
             else:
@@ -404,7 +410,7 @@ class Codex:
                     raise RelayError('transport', 'turn', 'Codex disconnected; owner must review before retry.')
                 if "id" in event and method:
                     tool_name = p.get('tool')
-                    if (not self.research and method == "item/tool/call" and
+                    if (not self.research and not self.no_workspace_tools and method == "item/tool/call" and
                             (tool_name == 'relay_workspace' or isinstance(tool_name, str) and tool_name in extra_tools)
                             and p.get("threadId") == self.thread_id):
                         try:

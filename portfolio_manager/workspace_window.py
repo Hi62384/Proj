@@ -877,7 +877,8 @@ class WorkspaceWindow(QMainWindow):
         self.communications_panel.hide()
         details.addWidget(self.communications_panel)
         from .private_project_panel import PrivateProjectPanel
-        self.private_project_panel = PrivateProjectPanel(self.host.private_projects, self.host.contracts)
+        self.private_project_panel = PrivateProjectPanel(self.host.private_projects, self.host.contracts,
+                                                         self.host.private_drafts)
         self.private_project_panel.saved.connect(self._refresh_private_project)
         self.private_project_panel.hide()
         details.addWidget(self.private_project_panel, 1)

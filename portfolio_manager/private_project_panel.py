@@ -3,7 +3,7 @@ import sqlite3
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
@@ -13,10 +13,11 @@ from .record_form import edit_record
 class PrivateProjectPanel(QWidget):
     saved = Signal()
 
-    def __init__(self, store, contracts):
+    def __init__(self, store, contracts, drafts=None):
         super().__init__()
         self.store = store
         self.contracts = contracts
+        self.drafts = drafts
         self.ident = None
         self.record = None
         layout = QVBoxLayout(self)
@@ -64,6 +65,20 @@ class PrivateProjectPanel(QWidget):
         self.files = QPushButton('Open private files')
         self.files.clicked.connect(self._open_files)
         layout.addWidget(self.files)
+        draft_actions = QHBoxLayout()
+        self.start_draft = QPushButton('Prepare private draft with Codex…')
+        self.start_draft.clicked.connect(self._start_draft)
+        self.resume_draft = QPushButton('Resume draft')
+        self.resume_draft.clicked.connect(self._resume_draft)
+        self.stop_draft = QPushButton('Stop draft')
+        self.stop_draft.clicked.connect(self._stop_draft)
+        for button in (self.start_draft, self.resume_draft, self.stop_draft):
+            draft_actions.addWidget(button)
+        layout.addLayout(draft_actions)
+        self.draft_status = QLabel()
+        self.draft_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.draft_status.setWordWrap(True)
+        layout.addWidget(self.draft_status)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -84,6 +99,7 @@ class PrivateProjectPanel(QWidget):
             self.source.clear()
             self.delivery_info.clear()
             self.status.clear()
+            self.draft_status.clear()
 
     def reload(self):
         try:
@@ -106,10 +122,12 @@ class PrivateProjectPanel(QWidget):
         self.save.setEnabled(True)
         self.files.setEnabled(True)
         self.status.clear()
+        self._refresh_draft()
 
     def refresh_source(self):
         if self.record is None:
             return
+        self._refresh_draft()
         current = self.store.get(self.ident)
         if self.record['revision'] != current['revision']:
             self.status.setText('The saved project changed in another window. Reload before saving.')
@@ -117,6 +135,42 @@ class PrivateProjectPanel(QWidget):
             for key in ('latest_version', 'latest_title', 'latest_due'):
                 self.record[key] = current[key]
             self._show_source()
+
+    def _refresh_draft(self):
+        if not self.drafts or not self.ident:
+            for button in (self.start_draft, self.resume_draft, self.stop_draft):
+                button.hide()
+            return
+        row = self.drafts.latest(self.ident)
+        state = row['status'] if row else ''
+        live = state in {'queued', 'running'}
+        self.start_draft.setVisible(not live)
+        self.resume_draft.setVisible(state in {'failed', 'interrupted'})
+        self.stop_draft.setVisible(live)
+        self.draft_status.setText((state.title() + ' · ' + row['detail']) if row else '')
+
+    def _start_draft(self):
+        ident = self.ident
+        task, accepted = QInputDialog.getMultiLineText(self, 'Prepare a private project draft',
+            'Describe the task and include only information you are authorized to send to hosted Codex. '
+            'Project notes, messages, and files are not shared automatically:')
+        if accepted and self.ident == ident and ident:
+            try:
+                self.drafts.start(ident, task)
+            except (OSError, ValueError, sqlite3.Error) as error:
+                self.status.setText(str(error)[:400])
+            self._refresh_draft()
+
+    def _resume_draft(self):
+        try:
+            self.drafts.resume(self.ident)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+        self._refresh_draft()
+
+    def _stop_draft(self):
+        self.drafts.stop(self.ident)
+        self._refresh_draft()
 
     def _show_source(self):
         record = self.record

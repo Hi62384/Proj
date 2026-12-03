@@ -237,6 +237,9 @@ class ResearchJobs:
     def _official_turn(self, ident, stage, prompt, stop, emit, save_thread):
         return self._runtime_turn(prompt, stop, emit, save_thread)
 
+    def private_draft_turn(self, ident, stage, prompt, stop, emit, save_thread):
+        return self._runtime_turn(prompt, stop, emit, save_thread, private_draft=True)
+
     def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread):
         if not isinstance(conversation, str) or not re.fullmatch('[0-9a-f]{32}', conversation):
             raise ValueError('Invalid conversation runtime identity.')
@@ -260,7 +263,7 @@ class ResearchJobs:
                 raise ValueError('The private Codex session is busy or its local storage is unavailable.') from error
             yield
 
-    def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None):
+    def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None, private_draft=False):
         private = self.coordinator.db_path.parent
         if private.resolve().is_relative_to(self.repo):
             raise ValueError('Integrated research requires private controller storage outside the repository.')
@@ -271,9 +274,11 @@ class ResearchJobs:
             instructions = workspace / 'AGENTS.md'
             if not instructions.exists():
                 with instructions.open('x', encoding='utf-8') as file:
-                    file.write('Public research only. Return results through the conversation.\n')
+                    file.write('Private draft only. Do not perform public research.\n' if private_draft else
+                               'Public research only. Return results through the conversation.\n')
             staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
-            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=True))
+            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not private_draft,
+                                                                        no_workspace_tools=private_draft))
             with runner.session(staged, stop, conversation=conversation) as config:
                 return runner._turn(config, prompt, SimpleNamespace(paths=()), stop, emit, save_thread,
                                     thread_id=thread_id)

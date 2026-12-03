@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from types import SimpleNamespace
@@ -971,6 +972,34 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(window.workspace_state['selection'], selection)
             self.assertEqual(private.notes.toPlainText(), 'Private acceptance evidence with pending notes')
             self.assertEqual(len(host.private_projects.list()), 1)
+            window._test_close()
+
+    def test_private_project_can_start_and_display_background_draft(self):
+        from PySide6.QtWidgets import QInputDialog
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            account = host.income_accounts.create('N-demo', 'Account')
+            ident = 'c' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,?,NULL,'working','','fixture')''', (ident, account, 'Task'))
+            window._sync_account_tree()
+            self.assertTrue(window.select('private-project:' + ident))
+            panel = window.private_project_panel
+            with patch.object(host.private_drafts, 'turn', return_value={'kind': 'result', 'summary': 'Draft text'}), \
+                 patch.object(QInputDialog, 'getMultiLineText', return_value=('Approved task', True)):
+                panel.start_draft.click()
+                deadline = time.monotonic() + 5
+                while host.private_drafts.latest(ident)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+                    time.sleep(.02)
+                panel._refresh_draft()
+            self.assertEqual(host.private_drafts.latest(ident)['status'], 'complete')
+            self.assertIn('Unverified draft saved in private project files', panel.draft_status.text())
+            self.assertEqual(len(list(host.private_projects.work_folder(ident).glob('draft-*.md'))), 1)
             window._test_close()
 
     def test_project_effort_edit_updates_record_and_working_list(self):

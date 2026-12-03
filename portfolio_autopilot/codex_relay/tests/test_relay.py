@@ -584,6 +584,16 @@ class CodexTests(unittest.TestCase):
         self.assertIn(('CODEX_ACTIVITY', 'Public search finished'), events)
         self.assertEqual(result['summary'], 'Done')
 
+    def test_private_draft_disables_web_and_workspace_tools(self):
+        rpc = MockRpc(self.config)
+        client = Codex(self.config, lambda config, **kwargs: rpc, no_workspace_tools=True)
+        client.run({}, 'Private draft', object(), threading.Event(), lambda *_: None, lambda _: None)
+        thread = next(params for method, params in rpc.calls if method == 'thread/start')
+        self.assertEqual(thread['dynamicTools'], [])
+        self.assertEqual(thread['config']['web_search'], 'disabled')
+        self.assertIn('No web search', thread['developerInstructions'])
+        self.assertTrue(all('error' in response for response in rpc.sent))
+
     def test_wsl_retry_settles_startup_without_repeating_turn(self):
         self.config.execution_backend = 'wsl'
         rpc = MockRpc(self.config)

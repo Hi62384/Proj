@@ -1,0 +1,93 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import time
+import unittest
+from unittest.mock import patch
+
+from portfolio_manager.integration import ManagerHost
+from portfolio_manager.private_drafts import PrivateDrafts
+from portfolio_manager.tests.test_runner import _record
+
+
+class PrivateDraftTests(unittest.TestCase):
+    def test_private_draft_is_scoped_and_saved_once_after_interruption(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            account = host.income_accounts.create('N-demo', 'Private account', 'Secret account purpose')
+            project = 'a' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,?,?,?,?,?)''',
+                    (project, account, 'Private client', None, 'working', 'Secret project notes', 'fixture'))
+            prompts = []
+            def turn(ident, stage, prompt, stop, emit, save):
+                prompts.append(prompt)
+                return {'kind': 'result', 'summary': 'Useful local draft'}
+            drafts = PrivateDrafts(host.private_projects, turn)
+            try:
+                with patch.object(drafts, '_enqueue'):
+                    job = drafts.start(project, 'Prepare an approved short outline.')
+                with patch.object(drafts, '_save', side_effect=InterruptedError('Fixture interruption')):
+                    drafts._run(job, Event())
+                row = drafts.latest(project)
+                self.assertEqual(row['status'], 'interrupted')
+                self.assertEqual(row['result'], 'Useful local draft')
+                self.assertNotIn('Secret project notes', prompts[0])
+                self.assertNotIn('Private client', prompts[0])
+                self.assertNotIn('Secret account purpose', prompts[0])
+                self.assertIn('approved short outline', prompts[0])
+                drafts.close(); drafts.executor.shutdown(wait=True)
+                drafts = PrivateDrafts(host.private_projects, turn)
+                drafts.resume(project)
+                deadline = time.monotonic() + 5
+                while drafts.latest(project)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+                    time.sleep(.02)
+                drafts._run(job, Event())
+                row = drafts.latest(project)
+                self.assertEqual(row['status'], 'complete')
+                self.assertEqual(len(prompts), 1)
+                files = list(host.private_projects.work_folder(project).glob('draft-*.md'))
+                self.assertEqual(len(files), 1)
+                self.assertEqual(files[0].read_text(encoding='utf-8'), 'Useful local draft\n')
+                self.assertFalse(files[0].is_relative_to(repo))
+                files[0].write_text('Owner edits', encoding='utf-8')
+                drafts._run(job, Event())
+                self.assertEqual(drafts.latest(project)['status'], 'failed')
+                self.assertEqual(files[0].read_text(encoding='utf-8'), 'Owner edits')
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
+    def test_duplicate_live_job_and_cancel_are_scoped(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            account = host.income_accounts.create('N-demo', 'Account')
+            project = 'b' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,?,NULL,'working','','fixture')''', (project, account, 'Task'))
+            started = Event()
+            def turn(ident, stage, prompt, stop, emit, save):
+                started.set()
+                stop.wait(5)
+                raise InterruptedError('Stopped by owner')
+            drafts = PrivateDrafts(host.private_projects, turn)
+            try:
+                drafts.start(project, 'Prepare a draft')
+                self.assertTrue(started.wait(5))
+                with self.assertRaisesRegex(ValueError, 'already has'):
+                    drafts.start(project, 'Duplicate')
+                drafts.stop(project)
+                deadline = time.monotonic() + 5
+                while drafts.latest(project)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertEqual(drafts.latest(project)['status'], 'interrupted')
+                self.assertEqual(list(host.private_projects.work_folder(project).glob('draft-*.md')), [])
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()

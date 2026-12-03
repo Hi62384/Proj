@@ -610,8 +610,7 @@ class Supervisor:
         except InterruptedError:
             reason = 'The worker reached its time limit.' if timed_out.is_set() else 'The worker was interrupted.'
             if workspace is not None:
-                reason += (' Unverified draft files remain in ' + str(workspace.root)
-                           + '; review them before resuming or applying anything.')
+                reason += ' Unverified draft files were retained in private worker storage for review.'
             if timed_out.is_set():
                 outcome = 'blocked'
             else:

@@ -416,7 +416,10 @@ class DispatchTests(unittest.TestCase):
         supervisor = self._supervisor(executor, turn_timeout=.3)
         supervisor.start(worker['id'])
         _wait(lambda: supervisor.status().get(worker['id'], {}).get('state') == 'idle' and len(executor.claimed) == 3)
-        self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'blocked')
+        blocked = self._state()['FAKE-001']
+        self.assertEqual(blocked['milestones'][0]['status'], 'blocked')
+        checkpoint = blocked['checkpoint']
+        self.assertIn('Unverified draft files were retained in private worker storage', checkpoint)
         self.assertEqual(self._state()['FAKE-002']['milestones'][0]['status'], 'completed')
 
     def test_runtime_failure_pauses_worker_without_claiming_remaining_projects(self):

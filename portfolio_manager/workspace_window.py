@@ -1789,7 +1789,7 @@ class WorkspaceWindow(QMainWindow):
                         bar.setRange(0, 100)
                         bar.setValue(progress)
                         bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + unknown')
-                        bar.setToolTip('Overall estimate based on completed phases and the current phase estimate.' if measured else 'Completed-phase portion; the current phase estimate is unavailable.')
+                        bar.setToolTip('Estimate based on completed phases and current phase estimates; nested projects are equally weighted when present.' if measured else 'Lower-bound estimate includes completed phases; one or more current phase estimates are unavailable.')
                         row_layout.addWidget(bar)
                     item.setSizeHint(row_widget.sizeHint())
                     self.working_projects_list.setItemWidget(item, row_widget)

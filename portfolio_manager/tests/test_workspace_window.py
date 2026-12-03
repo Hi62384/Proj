@@ -911,6 +911,13 @@ class WorkspaceWindowTests(unittest.TestCase):
                  'G': ('g', 'Phase 4 completion estimate: 0%')}
         self.assertEqual(hierarchy_project_progress('P', projects, paths), (50, True))
         self.assertEqual(hierarchy_project_progress('C', projects, paths), (62, True))
+        paths['G'] = ('g', '')
+        self.assertEqual(hierarchy_project_progress('P', projects, paths), (50, False))
+        projects['P']['project_phase'] = 'complete'
+        projects['C']['project_phase'] = 'complete'
+        projects['G']['project_phase'] = 'working_phase_4'
+        paths['G'] = ('g', 'Phase 4 completion estimate: 100%')
+        self.assertEqual(hierarchy_project_progress('P', projects, paths), (99, True))
 
     def test_working_project_progress_weights_phases_and_handles_missing_estimates(self):
         from portfolio_manager.workspace_window import overall_project_progress

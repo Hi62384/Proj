@@ -63,6 +63,40 @@ class ConversationTests(unittest.TestCase):
         self.assertIn('First question', prompts[1])
         self.assertIn('Useful answer', prompts[1])
 
+    def test_private_project_conversations_persist_without_automatic_private_disclosure(self):
+        from portfolio_manager.communications import Communications
+        from portfolio_manager.private_projects import PrivateProjects
+        account = Accounts(self.coordinator).create('N-demo', 'Private account', 'Sensitive purpose')
+        inbox = Communications(self.coordinator)
+        self.addCleanup(inbox.executor.shutdown, wait=True)
+        self.addCleanup(inbox.close)
+        PrivateProjects(self.coordinator)
+        ident = 'a' * 32
+        with self.coordinator._database(write=True) as db:
+            db.execute('''INSERT INTO private_account_projects
+                (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                VALUES (?,?,NULL,?,?,?,?,?)''',
+                       (ident, account, 'Secret client', '2030-01-01', 'working', 'Confidential notes', 'fixture'))
+        prompts = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            prompts.append(prompt)
+            return {'summary': 'Planning response'}
+        service = self.service(turn)
+        selection = 'private-project:' + ident
+        scope = service.scope(selection)
+        chat = service.create(selection, 'Execution planning')
+        service.send(chat, scope, 'Review the permitted task description I provide.')
+        self.wait_for(service, chat, scope, 'complete')
+        self.assertNotIn('Secret client', prompts[0])
+        self.assertNotIn('Confidential notes', prompts[0])
+        self.assertNotIn('Sensitive purpose', prompts[0])
+        self.assertNotIn('2030-01-01', prompts[0])
+        self.assertIn('not included automatically', prompts[0])
+        self.assertEqual(service.list('account:' + account), [])
+        restored = self.service(turn)
+        self.assertEqual(restored.list(scope)[0]['id'], chat)
+        self.assertEqual(restored.messages(chat, scope)[0]['reply'], 'Planning response')
+
     def test_native_followups_reuse_saved_thread_and_rebuild_requires_owner_request(self):
         calls = []
 

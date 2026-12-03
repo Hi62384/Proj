@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 import re
+import sqlite3
 import threading
 from uuid import uuid4
 
@@ -60,6 +61,17 @@ class Conversations:
         ident = account_selection_id(selection)
         if ident:
             return 'account:' + ident
+        from .private_projects import private_project_id
+        private_id = private_project_id(selection)
+        if private_id:
+            if self.coordinator.db_path.is_relative_to(self.repo):
+                return None
+            try:
+                with self.coordinator._database() as db:
+                    found = db.execute('SELECT 1 FROM private_account_projects WHERE id=?', (private_id,)).fetchone()
+                return 'private-project:' + private_id if found else None
+            except sqlite3.Error:
+                return None
         if not isinstance(selection, str) or not selection.endswith('.md'):
             return None
         try:
@@ -185,6 +197,12 @@ class Conversations:
 
     def _context(self, conversation):
         model = conversation['scope']
+        if model.startswith('private-project:'):
+            if self.scope(conversation['selection']) != model:
+                raise ValueError('The selected private project is unavailable.')
+            return {'privacy': 'private project', 'disclosure':
+                    'Only the owner-supplied conversation messages are shared. Private project records, '
+                    'files, messages and account data were not included automatically.'}
         records = load_portfolio(self.repo / 'business_portfolio')['records']
         by_id = {row['id']: row for row in records}
         if model.startswith('project:'):

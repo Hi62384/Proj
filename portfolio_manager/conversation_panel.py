@@ -42,6 +42,11 @@ class ConversationPanel(QWidget):
         self.message.setAccessibleName('Conversation message')
         self.message.setMaximumHeight(85)
         content.addWidget(self.message)
+        self.private_notice = QLabel('Messages here are sent to hosted Codex. Share only information you are authorized '
+                                     'to disclose. Private project notes, files, and messages are not included automatically.')
+        self.private_notice.setWordWrap(True)
+        self.private_notice.hide()
+        content.addWidget(self.private_notice)
 
         actions = QHBoxLayout()
         self.send = QPushButton('Send')
@@ -68,6 +73,10 @@ class ConversationPanel(QWidget):
         scope = self.conversations.scope(selection)
         self.selection = selection
         self.setVisible(scope is not None)
+        self.private_notice.setVisible(bool(scope and scope.startswith('private-project:')))
+        self.message.setPlaceholderText('Enter an authorized, shareable question or excerpt' if scope and
+                                        scope.startswith('private-project:') else
+                                        'Enter a public research or planning question')
         if scope != self.scope:
             self.scope = scope
             self.message.clear()

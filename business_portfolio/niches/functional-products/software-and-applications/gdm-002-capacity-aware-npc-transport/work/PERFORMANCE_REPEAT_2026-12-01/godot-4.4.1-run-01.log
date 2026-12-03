@@ -1,8 +1,0 @@
-Godot Engine v4.4.1.stable.official.49a5bc7b6 - https://godotengine.org
-
-MEASUREMENT_JSON {"adapter_calls":479,"adapter_calls_over_10ms":0,"adapter_max_ms":4.016,"adapter_mean_ms":0.377795407098121,"elapsed_seconds":7.87733,"failures":0,"first_high_seconds":-1.0,"fixture":"20 navigation agents and a scripted collision platform","high_monitor_sample_count":0,"last_high_seconds":-1.0,"max_observed_interval_ms":28.635,"observed_intervals_over_100_ms":0,"physics_process_ms_max":17.536,"physics_process_ms_mean":4.46835416666667,"physics_process_ms_p95":17.536,"samples":480}
-Navigation adapter, 20 collision-platform passengers: PASS (0 failures)
-
---- STDERR ---
-ERROR: Failed to read the root certificate store.
-   at: get_system_ca_certificates (platform/windows/os_windows.cpp:2289)

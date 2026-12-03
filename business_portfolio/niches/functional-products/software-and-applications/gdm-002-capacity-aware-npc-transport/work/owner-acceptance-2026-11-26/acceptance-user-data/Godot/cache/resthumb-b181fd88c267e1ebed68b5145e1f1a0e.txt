@@ -1,6 +1,0 @@
-96
-1
-1796098195
-03cf1d3c7aaadae092cff5a35738c16a
-{ "dimensions": Vector2i(24, 24) }
-1

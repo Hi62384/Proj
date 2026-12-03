@@ -106,7 +106,19 @@
       "at": "2026-12-01T04:58:49+00:00",
       "evidence": "MANUAL OVERRIDE — previous phase NOT VERIFIED. Preserve outstanding tasks, artifacts, URLs and blockers; reconcile prerequisites before new release/marketing actions."
     }
-  ]
+  ],
+  "deadline_history": [
+    {
+      "previous_due_date": null,
+      "due_date": "2026-12-24",
+      "timezone": "UTC",
+      "actor": "owner",
+      "changed_at": "2026-12-03T21:48:04+00:00"
+    }
+  ],
+  "parent_id": null,
+  "due_date": "2026-12-24",
+  "deadline_timezone": "UTC"
 }
 ---
 

@@ -263,6 +263,51 @@ class DevelopmentWorkspace(Workspace):
             paths = paths | {'PROJECT.md'}
         super().__init__(root, paths, lambda: not cancelled.is_set(), lambda *_: None, self.run_dir / 'backups')
 
+    def restore_interrupted(self, claim):
+        """Restore same-task staged edits as unverified work, never as test evidence."""
+        identity = {'project_id': claim['project_id'], 'task_id': claim['task_id'],
+                    'record_sha256': claim['record_sha256'], 'base': self.base, 'scope': self.scope.folder}
+        parent = self.run_dir.parent
+        for previous in sorted(parent.glob('development-*'), key=lambda p: p.stat().st_mtime, reverse=True):
+            if previous == self.run_dir or not _ordinary(previous):
+                continue
+            try:
+                marker = previous / 'draft-context.json'
+                if not marker.is_file() or not _ordinary(marker) or marker.stat().st_size > 4096:
+                    continue
+                if json.loads(marker.read_text(encoding='utf-8')) != identity:
+                    continue
+                previous_root = previous / 'workspace'
+                if not previous_root.is_dir() or not _ordinary(previous_root):
+                    continue
+                restored = 0
+                for folder, dirs, files in os.walk(previous_root):
+                    if any(not _ordinary(Path(folder) / name) for name in dirs + files):
+                        raise DevelopmentError('The retained workspace contains linked paths.')
+                    for filename in files:
+                        source = Path(folder) / filename
+                        name = source.relative_to(previous_root).as_posix()
+                        if name in {'AGENTS.md', 'PROJECT.md'} or name in self.scope.read_paths or name in self.scope.test_paths:
+                            continue
+                        try:
+                            scoped = _scoped_name(name)
+                            if not scoped.is_relative_to(PurePosixPath(self.scope.folder)):
+                                continue
+                            raw = source.read_bytes()
+                            value = _text(raw)
+                            existing = self.call({'operation': 'read', 'path': name, 'content': '', 'sha256': ''})
+                            if existing['content'] != value:
+                                self.call({'operation': 'write', 'path': name, 'content': value,
+                                           'sha256': existing['sha256']})
+                                restored += 1
+                        except (OSError, ValueError, DevelopmentError):
+                            continue
+                if restored:
+                    break
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                continue
+        (self.run_dir / 'draft-context.json').write_text(json.dumps(identity), encoding='utf-8')
+
     def call(self, args):
         with self.lock:
             if (self.allow_new_files and isinstance(args, dict) and

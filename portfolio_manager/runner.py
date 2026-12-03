@@ -567,6 +567,7 @@ class Supervisor:
                 scope = DevelopmentScope.discover(self.coordinator.repo, verification['folder'])
                 workspace = DevelopmentWorkspace(self.coordinator.repo, run_root, scope, cancelled,
                                                  project_context=record, allow_new_files=True)
+                workspace.restore_interrupted(claim)
             else:
                 workspace = IsolatedWorkspace(self.coordinator.repo, self.coordinator.db_path.parent, claim, cancelled)
                 if self.uploads:

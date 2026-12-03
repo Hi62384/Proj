@@ -224,6 +224,23 @@ if not result.wasSuccessful() or result.testsRun != 1:
         with self.assertRaises(DevelopmentError):
             self.change(workspace, folder + '/test_app.py', 'changed\n')
 
+    def test_interrupted_development_restores_matching_edits_not_trusted_tests(self):
+        claim = {'project_id': 'FAKE-001', 'task_id': 'task-1', 'record_sha256': 'a' * 64}
+        scope = DevelopmentScope.discover(self.repo, 'demo')
+        first = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        first.restore_interrupted(claim)
+        self.change(first, 'demo/app.py', 'def answer():\n    return 42\n')
+        self.call(first, 'write', 'demo/new.py', 'value = 5\n', 'new')
+        resumed = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        resumed.restore_interrupted(claim)
+        self.assertIn('return 42', self.call(resumed, 'read', 'demo/app.py')['content'])
+        self.assertIn('value = 5', self.call(resumed, 'read', 'demo/new.py')['content'])
+        self.assertEqual(self.call(resumed, 'read', 'demo/test_app.py')['content'].replace('\r\n', '\n'),
+                         (self.repo / 'demo/test_app.py').read_text(encoding='utf-8'))
+        other = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        other.restore_interrupted({**claim, 'task_id': 'task-2'})
+        self.assertIn('return 1', self.call(other, 'read', 'demo/app.py')['content'])
+
     def test_owner_review_applies_only_unchanged_verified_candidate(self):
         workspace = self.workspace()
         self.implement(workspace)

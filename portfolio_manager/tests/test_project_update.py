@@ -216,6 +216,22 @@ class ResearchUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stale'):
             replace_project_text(self.repo, self.selection, self.replacement(digest=False), expected_sha256='f' * 64)
 
+    def test_research_import_preserves_deadline_revision_history(self):
+        import hashlib
+        from portfolio_manager.project_management import set_project_deadline
+        original = self.path.read_bytes()
+        set_project_deadline(self.repo, self.selection, '2030-01-01',
+                             expected_sha256=hashlib.sha256(original).hexdigest())
+        metadata, _ = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
+        history = metadata['deadline_history']
+        for change in ({'deadline_history': []}, {'due_date': '2040-01-01'}):
+            with self.assertRaisesRegex(ValueError, 'protected metadata'):
+                replace_project_text(self.repo, self.selection, self.replacement(change=change))
+        replace_project_text(self.repo, self.selection, self.replacement())
+        updated, _ = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
+        self.assertEqual(updated['deadline_history'], history)
+        self.assertEqual(updated['due_date'], '2030-01-01')
+
     def test_invalid_schema_or_failed_build_restores_original_and_views(self):
         original = self.path.read_bytes()
         portfolio = self.repo / 'business_portfolio'

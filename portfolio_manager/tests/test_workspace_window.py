@@ -947,6 +947,13 @@ class WorkspaceWindowTests(unittest.TestCase):
             row = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
             self.assertIn('37.5% of milestone weight verified', row[5])
             self.assertEqual(row[3], 62)
+            failed = Future()
+            failed.set_exception(OSError('Fixture coordinator unavailable'))
+            window._milestone_future = failed
+            window._refresh_milestone_progress()
+            self.assertEqual(window._milestone_values, {})
+            self.assertNotIn('milestone weight verified',
+                             next(row for row in window._working_rows(set()) if row[1] == parent['id'])[5])
             window._test_close()
 
     def test_nested_progress_counts_each_project_once(self):

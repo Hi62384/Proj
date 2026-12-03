@@ -1782,7 +1782,9 @@ class WorkspaceWindow(QMainWindow):
                     self._milestone_values = values
                     self._working_list_dirty = True
             except (OSError, ValueError, RuntimeError, sqlite3.Error):
-                pass
+                if self._milestone_values:
+                    self._milestone_values = {}
+                    self._working_list_dirty = True
         if self._milestone_future is None and time.monotonic() >= self._next_milestone_check:
             self._next_milestone_check = time.monotonic() + 2
             self._milestone_future = self._pool.submit(self.host.coordinator.snapshot)

@@ -358,6 +358,8 @@ class OfficialExecutor:
                           if (workspace.root / name).is_file()
                           and (workspace.original.get(name) == 'new' or
                                _digest((workspace.root / name).read_bytes()) != workspace.original.get(name)))
+        if getattr(workspace, 'recovery_warnings', None):
+            prompt_data['recovery_warnings'] = sorted(set(workspace.recovery_warnings))
         if restored:
             prompt_data['restored_unverified_files'] = restored
             prompt_data['scope'] += ' Restored edits are unverified; inspect them and continue before host testing.'

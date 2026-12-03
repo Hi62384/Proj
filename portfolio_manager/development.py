@@ -269,6 +269,7 @@ class DevelopmentWorkspace(Workspace):
                     'record_sha256': claim['record_sha256'], 'base': self.base, 'scope': self.scope.folder,
                     'original': dict(self.original)}
         parent = self.run_dir.parent
+        self.recovery_warnings = []
         total = sum((self.root / name).stat().st_size for name in self.paths if (self.root / name).is_file())
         for previous in sorted(parent.glob('development-*'), key=lambda p: p.stat().st_mtime, reverse=True):
             if previous == self.run_dir or not _ordinary(previous):
@@ -295,6 +296,7 @@ class DevelopmentWorkspace(Workspace):
                             scoped = _scoped_name(name)
                             if (not scoped.is_relative_to(PurePosixPath(self.scope.folder)) or
                                     source.stat().st_size > _MAX_FILE):
+                                self.recovery_warnings.append('Some retained files were outside the scope or exceeded the per-file limit.')
                                 continue
                             raw = source.read_bytes()
                             value = _text(raw)
@@ -302,6 +304,7 @@ class DevelopmentWorkspace(Workspace):
                             if existing['content'] != value:
                                 updated_total = total - len(existing['content'].encode('utf-8')) + len(raw)
                                 if updated_total > _MAX_TOTAL:
+                                    self.recovery_warnings.append('Some retained files exceeded the total workspace limit.')
                                     continue
                                 self.call({'operation': 'write', 'path': name, 'content': value,
                                            'sha256': existing['sha256']})

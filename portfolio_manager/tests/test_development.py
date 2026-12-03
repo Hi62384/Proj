@@ -250,6 +250,19 @@ if not result.wasSuccessful() or result.testsRun != 1:
         changed.restore_interrupted(claim)
         self.assertIn('return 1', self.call(changed, 'read', 'demo/app.py')['content'])
 
+    def test_interrupted_development_reports_total_limit(self):
+        claim = {'project_id': 'FAKE-001', 'task_id': 'limit', 'record_sha256': 'a' * 64}
+        scope = DevelopmentScope.discover(self.repo, 'demo')
+        first = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        first.restore_interrupted(claim)
+        self.call(first, 'write', 'demo/new.py', 'value = 12345\n', 'new')
+        resumed = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        size = sum((resumed.root / name).stat().st_size for name in resumed.paths if (resumed.root / name).is_file())
+        with patch('portfolio_manager.development._MAX_TOTAL', size + 1):
+            resumed.restore_interrupted(claim)
+        self.assertNotIn('demo/new.py', resumed.paths)
+        self.assertTrue(any('total workspace limit' in warning for warning in resumed.recovery_warnings))
+
     def test_interrupted_first_build_restores_source_and_candidate_tests(self):
         folder = 'business_portfolio/niches/example/project-1/work'
         work = self.repo / folder

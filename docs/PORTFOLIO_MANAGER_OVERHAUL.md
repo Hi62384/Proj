@@ -77,3 +77,5 @@ Integrated research requests hosted web search in its restricted App Server thre
 ### First-build candidates
 
 An empty canonical project `work` folder can be selected for a first development candidate. The worker may create source files and executable Python unittest or Node built-in tests in that folder. These tests are authored with the candidate and the review dialog identifies them as such; a passing result does not establish independent assurance or project completion. The sandbox runs the tests before review and again after application. Existing nonempty folders continue to require pre-existing trusted tests.
+
+Managed local tasks that hit their time limit can be requeued automatically when the isolated draft changed. A repeated or previously seen draft stops for review, and upload proposals do not retry automatically. Development tasks restore matching staged edits only when the project record, task, source revision, scope, and original input hashes still match. Restored files remain unverified until the sandbox tests and candidate review complete. **Open worker drafts** lets the owner inspect retained private workspaces without applying them.

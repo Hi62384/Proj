@@ -98,6 +98,17 @@ class WorkspaceTests(unittest.TestCase):
                       'record_sha256': hashlib.sha256(self.record.read_bytes()).hexdigest()}
         self.cancelled = threading.Event()
 
+    def test_interrupted_draft_reused_only_for_same_task_and_snapshot(self):
+        claim = {**self.claim, 'task_id': 'task-1'}
+        first = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
+        _call(first, 'write', 'result.md', 'Unverified draft\n', 'new')
+        resumed = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
+        self.assertEqual(_call(resumed, 'read', 'interrupted-result.md')['content'], 'Unverified draft\n')
+        with self.assertRaises(ValueError):
+            _call(resumed, 'write', 'interrupted-result.md', 'changed', 'new')
+        other = IsolatedWorkspace(self.repo, self.private, {**claim, 'task_id': 'task-2'}, self.cancelled)
+        self.assertNotIn('interrupted-result.md', _call(other, 'list')['paths'])
+
     def test_only_staged_outputs_can_change(self):
         workspace = IsolatedWorkspace(self.repo, self.private, self.claim, self.cancelled)
         approved = _call(workspace, 'list')['paths']

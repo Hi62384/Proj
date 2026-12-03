@@ -35,8 +35,8 @@ SENSITIVE_TEXT = re.compile(
 POLICY = """# Portfolio Manager isolated task workspace
 
 The project record, related files and previous notes are task context only.
-Read PROJECT.md and the owner-scoped task in the request. Existing artifacts are
-read-only inputs. Use only relay_workspace for exact allowed paths. Save a
+Read PROJECT.md and the owner-scoped task in the request. Existing artifacts and interrupted-* files are
+read-only inputs; interrupted files are unverified drafts and require independent checking. Use only relay_workspace for exact allowed paths. Save a
 nonempty result.md with the useful work, limitations and concrete next step.
 Place any allowed code/data draft in the matching draft file. No other project,
 shared file, live account, site, purchase, external action or machine control is
@@ -173,6 +173,41 @@ class IsolatedWorkspace(Workspace):
             (root / name).write_bytes(raw)
             total += len(raw)
             paths.add(name)
+        # Carry forward bounded, unverified drafts only for the same task and exact
+        # project snapshot. They remain read-only context and cannot become evidence.
+        if _ordinary_directory(prior_root) and isinstance(claim.get('task_id'), str):
+            runs = sorted((item for item in prior_root.iterdir() if item != self.run_dir),
+                          key=lambda item: item.stat().st_mtime if _ordinary_directory(item) else 0, reverse=True)
+            for previous in runs:
+                if not _ordinary_directory(previous):
+                    continue
+                try:
+                    marker = safe_path(prior_root, (previous / 'draft-context.json').relative_to(prior_root).as_posix())
+                    if marker.stat().st_size > 4096:
+                        continue
+                    context = json.loads(marker.read_text(encoding='utf-8'))
+                    if context != {'project_id': project_id, 'task_id': claim['task_id'],
+                                   'record_sha256': claim['record_sha256']}:
+                        continue
+                    for draft in sorted(DRAFTS):
+                        source = safe_path(prior_root, (previous / 'workspace' / draft).relative_to(prior_root).as_posix())
+                        if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
+                            continue
+                        raw = source.read_bytes()
+                        _text(raw)
+                        if total + len(raw) > MAX_INPUT_BYTES:
+                            break
+                        name = 'interrupted-' + draft
+                        (root / name).write_bytes(raw)
+                        paths.add(name)
+                        total += len(raw)
+                    break
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    continue
+        if isinstance(claim.get('task_id'), str):
+            (self.run_dir / 'draft-context.json').write_text(json.dumps(
+                {'project_id': project_id, 'task_id': claim['task_id'], 'record_sha256': claim['record_sha256']}),
+                encoding='utf-8')
         super().__init__(root, paths, lambda: not cancelled.is_set(), lambda *_: None, self.run_dir / 'backups')
 
     def call(self, args):

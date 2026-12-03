@@ -2573,7 +2573,7 @@ class WorkspaceWindow(QMainWindow):
         niche = self._account_niche_in(account, CONTRACT_NICHES)
         if not niche:
             return
-        dialog = ContractsDialog(self, self.host.contracts, account)
+        dialog = ContractsDialog(self, self.host.contracts, account, self.host.research)
 
         def draft(excerpt):
             self.conversation_panel.draft_contract_proposal(account, excerpt)

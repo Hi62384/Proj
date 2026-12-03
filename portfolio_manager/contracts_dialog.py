@@ -15,9 +15,9 @@ class ContractsDialog(QDialog):
     proposal_requested = Signal(str)
     delivery_selected = Signal(str)
 
-    def __init__(self, parent, service, account):
+    def __init__(self, parent, service, account, research=None):
         super().__init__(parent)
-        self.service, self.account = service, account
+        self.service, self.account, self.research = service, account, research
         self.entry = None
         self.setWindowTitle('Contracts and business opportunities')
         self.resize(720, 550)
@@ -25,6 +25,8 @@ class ContractsDialog(QDialog):
         top = QHBoxLayout()
         layout.addLayout(top)
         self._button(top, 'Find opportunities with Codex…', lambda: self.research_requested.emit())
+        if research is not None:
+            self._button(top, 'View latest research…', self._view_research)
         self._button(top, 'Add opportunity…', self._add)
         self._button(top, 'Refresh', self._reload)
         self.choice = QComboBox()
@@ -114,6 +116,29 @@ class ContractsDialog(QDialog):
             lines.extend(('', 'Agreed compensation', agreement['currency'] + ' ' + agreement['amount'],
                           agreement['terms'], agreement['scope'], agreement['reference']))
         self.preview.setPlainText('\n'.join(lines))
+
+    def _view_research(self):
+        try:
+            row = self.research.latest(self.account.replace('-', ':', 1))
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+            return
+        if not row or not row.get('report'):
+            self.status.setText('No saved research report is available for this account.')
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Latest account research')
+        dialog.resize(700, 500)
+        layout = QVBoxLayout(dialog)
+        text = QPlainTextEdit()
+        text.setReadOnly(True)
+        text.setAccessibleName('Saved account research report')
+        text.setPlainText(row['report'])
+        layout.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def _add(self):
         labels = {label: key for key, label in KINDS.items()}

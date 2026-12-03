@@ -487,6 +487,27 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('recorded in the account opportunity tracker', args[3])
             window._test_close()
 
+    def test_contract_tracker_displays_selected_accounts_saved_research(self):
+        from PySide6.QtWidgets import QDialog, QPlainTextEdit
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
+            def inspect(report_dialog):
+                self.assertEqual(report_dialog.findChild(QPlainTextEdit).toPlainText(), 'Saved fixture findings')
+                return 0
+            with patch.object(window.host.research, 'latest', return_value={'report': 'Saved fixture findings'}) as latest, \
+                 patch.object(QDialog, 'exec', inspect):
+                dialog._view_research()
+            latest.assert_called_once_with(account.replace('-', ':', 1))
+            dialog.deleteLater()
+            window._test_close()
+
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture

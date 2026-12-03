@@ -164,8 +164,11 @@ class RealAccountBrowserTests(unittest.TestCase):
                     receipt = next(row for row in page['links'] if row['label'] == 'Receipt')
                     downloaded = worker.command('FAKE-001', first, token,
                         {'operation': 'download', 'observation': page['observation'], 'element': receipt['element']}, Event())
-                    self.assertEqual(downloaded, {'download': 'receipt.txt', 'bytes': 18,
-                                                  'location': 'private account downloads'})
+                    self.assertEqual((downloaded['download'], downloaded['bytes'], downloaded['location']),
+                                     ('receipt.txt', 18, 'private account downloads'))
+                    contents = worker.command('FAKE-001', first, token,
+                        {'operation': 'read_download', 'observation': downloaded['download_id'], 'element': 0}, Event())
+                    self.assertEqual(contents['text'], 'fixture attachment')
                     self.assertEqual(next(browsers.download_folder(first).iterdir()).read_bytes(), b'fixture attachment')
                     self.assertEqual(list(browsers.download_folder(second).iterdir()), [])
                     page = worker.command('FAKE-001', first, token,
@@ -189,6 +192,9 @@ class RealAccountBrowserTests(unittest.TestCase):
                     self.assertFalse(any(path == '/safe-looking' for path, _ in site.requests))
                     browsers.share_with_agent(first, False)
                     self.assertIsNone(browsers.agent_share_token(first))
+                    with self.assertRaisesRegex(ValueError, 'revoked'):
+                        worker.command('FAKE-001', first, token,
+                            {'operation': 'read_download', 'observation': downloaded['download_id'], 'element': 0}, Event())
                     browsers.share_with_agent(first, True)
                     replacement = browsers.agent_share_token(first)
                     self.assertNotEqual(replacement, token)

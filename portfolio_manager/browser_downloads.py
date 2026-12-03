@@ -1,5 +1,6 @@
 """Bounded direct attachment downloads for a single authorized account origin."""
 from contextlib import contextmanager
+import hashlib
 from email.message import Message
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
@@ -99,7 +100,7 @@ def account_request(url, permissions, cookies, *, method='GET', headers=None, bo
         connection.close()
 
 
-def save_attachment(url, directory, permissions, cookies):
+def save_attachment(url, directory, permissions, cookies, *, worker_reference=False):
     if not download_link(url, origin(url)):
         raise Denied('The download address could not be approved.')
     partial = None
@@ -121,6 +122,7 @@ def save_attachment(url, directory, permissions, cookies):
             name = name[:100].strip(' .') or 'attachment'
             folder = account_download_folder(directory)
             received = 0
+            digest = hashlib.sha256()
             with NamedTemporaryFile(dir=folder, prefix='.partial-', delete=False) as output:
                 partial = Path(output.name)
                 while True:
@@ -133,13 +135,17 @@ def save_attachment(url, directory, permissions, cookies):
                     if received > MAX_BYTES:
                         raise ValueError('The attachment exceeds the 32 MiB download limit.')
                     output.write(chunk)
+                    digest.update(chunk)
             if size is not None and received != int(size):
                 raise ValueError('The attachment was incomplete.')
             if permissions.halted.is_set():
                 raise ValueError('The attachment download was stopped.')
             saved = folder / (uuid4().hex + '-' + name)
             partial.rename(saved)
-            return {'download': name, 'bytes': received}
+            result = {'download': name, 'bytes': received}
+            if worker_reference:
+                result.update(_saved_name=saved.name, _sha256=digest.hexdigest())
+            return result
     finally:
         if partial is not None:
             partial.unlink(missing_ok=True)

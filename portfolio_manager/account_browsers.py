@@ -76,7 +76,8 @@ class ReadOnlyNetworkBrowser(Browser):
             if not agent_read_link(url, label, origin(self.page.url)):
                 raise Denied('This link may perform an action and cannot be opened by the project worker.')
         self.observation = None
-        return save_attachment(url, self.directory, self.permissions, self.context.cookies([url]))
+        return save_attachment(url, self.directory, self.permissions, self.context.cookies([url]),
+                               worker_reference=bool(command.get('agent_guard')))
 
     def follow_link(self, command):
         if self.preparing or not self.page or not self.observation:

@@ -2,6 +2,8 @@ from concurrent.futures import Future
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+import hashlib
 import unittest
 from unittest.mock import Mock, patch
 
@@ -67,12 +69,31 @@ class WorkerBrowserTests(unittest.TestCase):
                                  {'operation': 'screenshot', 'observation': '', 'element': 0}, Event())
 
     def test_download_metadata_is_bounded_to_the_saved_attachment(self):
-        future = Future(); future.set_result({'download': 'report.txt', 'bytes': 42, 'private': 'hidden'})
-        self.browsers.agent_command.return_value = future
-        result = self.service.command('P-001', self.account, 'share-token',
-                                      {'operation': 'download', 'observation': 'obs', 'element': 2}, Event())
-        self.assertEqual(result, {'download': 'report.txt', 'bytes': 42, 'location': 'private account downloads'})
-        self.browsers.agent_share_token.return_value = None
-        with self.assertRaisesRegex(ValueError, 'revoked'):
-            self.service.command('P-001', self.account, 'share-token',
-                                 {'operation': 'download', 'observation': 'obs', 'element': 2}, Event())
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / 'safe.txt'
+            file.write_bytes(b'Allowed text')
+            future = Future(); future.set_result({'download': 'report.txt', 'bytes': 12, 'private': 'hidden',
+                '_saved_name': file.name, '_sha256': hashlib.sha256(file.read_bytes()).hexdigest()})
+            self.browsers.agent_command.return_value = future
+            self.browsers.download_folder.return_value = root
+            result = self.service.command('P-001', self.account, 'share-token',
+                                          {'operation': 'download', 'observation': 'obs', 'element': 2}, Event())
+            self.assertEqual(set(result), {'download', 'bytes', 'location', 'download_id'})
+            args = {'operation': 'read_download', 'observation': result['download_id'], 'element': 0}
+            self.assertEqual(self.service.command('P-001', self.account, 'share-token', args, Event())['text'], 'Allowed text')
+            self.coordinator._catalog = lambda: ({
+                'P-001': {'id': 'P-001', 'account_id': self.account},
+                'P-002': {'id': 'P-002', 'account_id': self.account}}, [])
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                self.service.command('P-002', self.account, 'share-token', args, Event())
+            self.browsers.agent_share_token.return_value = 'new-token'
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                self.service.command('P-001', self.account, 'new-token', args, Event())
+            self.browsers.agent_share_token.return_value = 'share-token'
+            file.write_bytes(b'Altered')
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                self.service.command('P-001', self.account, 'share-token', args, Event())
+            self.browsers.agent_share_token.return_value = None
+            with self.assertRaisesRegex(ValueError, 'revoked'):
+                self.service.command('P-001', self.account, 'share-token', args, Event())

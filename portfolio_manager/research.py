@@ -313,6 +313,9 @@ class ResearchJobs:
                     'Every plan has title, body (complete Markdown using the applicable Phase 1b verified record headings and direct citations), '
                     'deadline_days (positive integer within the total day limit), cost_cad (decimal string), priority (P1/P2/P3), '
                     'platforms (string list), checks (phase_1, phase_2 and phase_3 all approved after verification). '
+                    'In each project body explain the deadline basis, estimated effort, external dates, dependencies, '
+                    'resource availability, priority, and existing commitments where known. Clearly identify unknowns '
+                    'and treat the date as a planning estimate, not a verified external deadline. '
                     'These create local planning records only. Never claim registration, external permissions, or execution. '
                     'Stay within the selected niche or one of its descendants and the combined cost ceiling.'
                 )

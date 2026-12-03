@@ -1,10 +1,13 @@
 """Local owner controls for a private account project."""
+import difflib
+import hashlib
 import sqlite3
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+                               QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
 from .record_form import edit_record
@@ -75,11 +78,15 @@ class PrivateProjectPanel(QWidget):
         self.start_files.clicked.connect(lambda: self._start_draft(mode='files'))
         self.start_files_from_file = QPushButton('Prepare files from a private file…')
         self.start_files_from_file.clicked.connect(lambda: self._start_from_file(mode='files'))
+        self.replace_private_file = QPushButton('Update a private file with Codex…')
+        self.replace_private_file.clicked.connect(self._replace_private_file)
         self.check_files = QPushButton('Run isolated draft tests')
         self.check_files.setToolTip('Runs the draft’s own tests in a networkless snapshot. These tests are not independent assurance.')
         self.check_files.clicked.connect(self._check_files)
         self.apply_files = QPushButton('Review and add draft files…')
         self.apply_files.clicked.connect(self._apply_files)
+        self.restore_file = QPushButton('Restore previous file version…')
+        self.restore_file.clicked.connect(self._restore_private_file)
         self.resume_draft = QPushButton('Resume draft')
         self.resume_draft.clicked.connect(self._resume_draft)
         self.stop_draft = QPushButton('Stop draft')
@@ -90,9 +97,11 @@ class PrivateProjectPanel(QWidget):
         files_actions = QHBoxLayout()
         files_actions.addWidget(self.start_files)
         files_actions.addWidget(self.start_files_from_file)
+        files_actions.addWidget(self.replace_private_file)
         layout.addLayout(files_actions)
         layout.addWidget(self.check_files)
         layout.addWidget(self.apply_files)
+        layout.addWidget(self.restore_file)
         self.draft_status = QLabel()
         self.draft_status.setTextFormat(Qt.TextFormat.PlainText)
         self.draft_status.setWordWrap(True)
@@ -156,7 +165,9 @@ class PrivateProjectPanel(QWidget):
 
     def _refresh_draft(self):
         if not self.drafts or not self.ident:
-            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file, self.check_files, self.apply_files, self.resume_draft, self.stop_draft):
+            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file,
+                           self.replace_private_file, self.check_files, self.apply_files, self.restore_file,
+                           self.resume_draft, self.stop_draft):
                 button.hide()
             return
         row = self.drafts.latest(self.ident)
@@ -177,12 +188,18 @@ class PrivateProjectPanel(QWidget):
         self.continue_draft.setVisible(can_start)
         self.start_files.setVisible(can_start)
         self.start_files_from_file.setVisible(can_start)
+        self.replace_private_file.setVisible(can_start)
         self.resume_draft.setVisible(can_start and state in {'failed', 'interrupted'})
         self.stop_draft.setVisible(live or checking or handing_off)
         self.check_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and not live))
         self.check_files.setEnabled(not checking)
         self.apply_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and can_start))
         self.apply_files.setEnabled(not checking and not handing_off)
+        self.apply_files.setText('Review and apply file update…' if row and row.get('replace_path')
+                                 else 'Review and add draft files…')
+        self.restore_file.setVisible(bool(row and row.get('replace_path') and row.get('auto_apply') == 2
+                                          and self.record and self.record['state'] != 'complete'))
+        self.restore_file.setEnabled(not checking and not handing_off and not live)
         detail = (state.title() + ' · ' + row['detail']) if row else ''
         if checking:
             detail += '\nChecking an isolated snapshot…'
@@ -212,20 +229,29 @@ class PrivateProjectPanel(QWidget):
         dialog.setWindowTitle('Review private project files')
         dialog.resize(700, 520)
         layout = QVBoxLayout(dialog)
-        explanation = QLabel('Review the files below. Existing different files will not be overwritten. '
-                             'Draft-supplied tests are not independent assurance.')
+        explanation = QLabel('Review the tested changes below. Only the explicitly selected file may be replaced, '
+                             'and only when its original contents still match the reviewed snapshot. A private backup '
+                             'is retained. Other different files are never overwritten. Draft-supplied tests are not independent assurance.')
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
         contents = QPlainTextEdit()
         contents.setReadOnly(True)
-        contents.setAccessibleName('Files to add to the private project')
-        contents.setPlainText('\n\n'.join(
-            f"--- {item['path']} · SHA-256 {item['sha256']}" +
-            (' · already identical' if item['exists'] else '') + f" ---\n{item['content']}"
-            for item in preview['files']))
+        contents.setAccessibleName('Files to add or replace in the private project')
+        sections = []
+        for item in preview['files']:
+            if item['replace']:
+                diff = difflib.unified_diff(item['original_content'].splitlines(keepends=True),
+                                            item['content'].splitlines(keepends=True),
+                                            fromfile='original/' + item['path'], tofile='updated/' + item['path'])
+                sections.append(f"--- REPLACE {item['path']} · original SHA-256 {item['original_sha256']} · "
+                                f"new SHA-256 {item['sha256']} ---\n" + ''.join(diff))
+            else:
+                sections.append(f"--- ADD {item['path']} · SHA-256 {item['sha256']}" +
+                                (' · already identical' if item['exists'] else '') + f" ---\n{item['content']}")
+        contents.setPlainText('\n\n'.join(sections))
         layout.addWidget(contents, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Add reviewed files')
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Apply reviewed file changes')
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -237,7 +263,8 @@ class PrivateProjectPanel(QWidget):
         try:
             result = self.drafts.apply_files(ident, job_id=preview['job_id'],
                                              snapshot_sha256=preview['snapshot_sha256'])
-            self.status.setText(f"Added or confirmed {result['files']} project files.")
+            self.status.setText(f"Applied {result['files']} project file changes. Replaced-file recovery copies are kept in private manager storage.")
+            self._refresh_draft()
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText('Some files may already be added. Review again to resume. ' + str(error)[:300])
 
@@ -270,6 +297,71 @@ class PrivateProjectPanel(QWidget):
             excerpt = review_excerpt(self, text, accessible_name='Reviewed private project excerpt')
             if excerpt and self.ident == ident:
                 self._start_draft(excerpt, mode=mode)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+
+    def _replace_private_file(self):
+        from .coordinator import _safe_path
+        from .excerpt_dialog import review_excerpt
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
+        ident = self.ident
+        if not ident:
+            return
+        try:
+            folder = self.store.work_folder(ident)
+            path, _ = QFileDialog.getOpenFileName(self, 'Choose a private file to update', str(folder),
+                                                  'Text files (*.md *.txt *.json *.csv *.py *.js *.mjs *.cjs *.html *.css *.toml *.yaml *.yml *.xml *.sql)')
+            if not path or self.ident != ident:
+                return
+            safe = _safe_path(folder, Path(path).absolute())
+            if not safe.is_file() or safe.stat().st_size > 9000:
+                raise ValueError('Choose a complete text file no larger than 9,000 characters.')
+            original = safe.read_bytes().decode('utf-8')
+            digest = hashlib.sha256(original.encode('utf-8')).hexdigest()
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Review complete file before sharing')
+            dialog.resize(650, 480)
+            layout = QVBoxLayout(dialog)
+            note = QLabel('The complete selected file below will be sent to hosted Codex with your task. '
+                          'Remove protected information by choosing another file. This action authorizes a tested '
+                          'update to this file only; the manager keeps a private copy of its original contents.')
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            layout.addWidget(QLabel('Selected file: ' + safe.relative_to(folder).as_posix() + ' · SHA-256 ' + digest))
+            view = QPlainTextEdit(original)
+            view.setReadOnly(True)
+            view.setAccessibleName('Complete private file reviewed for sharing')
+            layout.addWidget(view, 1)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Share this complete file')
+            buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            approved = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if not approved or self.ident != ident:
+                return
+            task, accepted = QInputDialog.getMultiLineText(self, 'Update a private project file',
+                'Describe the changes needed. Only this task and the complete file shown above will be shared:')
+            if accepted and self.ident == ident:
+                self.drafts.start_replacement(ident, task, safe, expected_sha256=digest)
+                self._refresh_draft()
+        except (OSError, UnicodeError, ValueError, sqlite3.Error, RuntimeError) as error:
+            self.status.setText(str(error)[:400])
+
+    def _restore_private_file(self):
+        from PySide6.QtWidgets import QMessageBox
+        row = self.drafts.latest(self.ident) if self.ident else None
+        if not row:
+            return
+        answer = QMessageBox.question(self, 'Restore previous private file',
+            'Restore the saved original version of ' + row['replace_path'] + '? This is allowed only if the current file still exactly matches Codex’s saved replacement.')
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            result = self.drafts.restore_replacement(self.ident, row['id'])
+            self.status.setText('Restored ' + result['path'] + ' from its private recovery copy.')
+            self._refresh_draft()
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error)[:400])
 

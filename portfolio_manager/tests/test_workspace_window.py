@@ -1073,6 +1073,37 @@ class WorkspaceWindowTests(unittest.TestCase):
             with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Accepted):
                 panel.apply_files.click()
             self.assertEqual((host.private_projects.work_folder(ident) / 'hello.py').read_text(), 'print(1)\n')
+            private_file = host.private_projects.work_folder(ident) / 'hello.py'
+            replacement = json.dumps({'files': [
+                {'path': 'hello.py', 'content': 'print("updated")\n'},
+                {'path': 'test_update.py', 'content': 'import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n'}],
+                'notes': 'Updated the selected private file.'})
+            with patch('portfolio_manager.private_project_panel.QFileDialog.getOpenFileName',
+                       return_value=(str(private_file), '')), \
+                 patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Accepted), \
+                 patch.object(QInputDialog, 'getMultiLineText', return_value=('Update the file', True)), \
+                 patch.object(host.private_drafts, 'turn', return_value={'kind': 'result', 'summary': replacement}) as turn, \
+                 patch.object(host.private_drafts, '_enqueue_application'), \
+                 patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1), \
+                 patch('portfolio_manager.runner_wsl._owner_config', return_value=None):
+                panel.replace_private_file.click()
+                deadline = time.monotonic() + 5
+                while host.private_drafts.latest(ident)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+                    time.sleep(.02)
+            self.assertIn('replacement_target', turn.call_args.args[2])
+            self.assertIn('hello.py', turn.call_args.args[2])
+            with host.coordinator._database(write=True) as db:
+                db.execute('UPDATE private_draft_jobs SET auto_apply=0 WHERE project_id=?', (ident,))
+            panel._refresh_draft()
+            with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Accepted):
+                panel.apply_files.click()
+            self.assertEqual(private_file.read_text(), 'print("updated")\n')
+            self.assertEqual(host.private_drafts.latest(ident)['auto_apply'], 2)
+            self.assertFalse(panel.restore_file.isHidden())
+            from PySide6.QtWidgets import QMessageBox
+            with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+                panel.restore_file.click()
+            self.assertEqual(private_file.read_text(), 'print(1)\n')
             window._test_close()
 
     def test_private_draft_activity_appears_in_working_projects_without_exposing_task(self):

@@ -60,6 +60,10 @@ class PrivateDrafts:
                 db.execute('ALTER TABLE private_draft_jobs ADD COLUMN repair_attempt INTEGER NOT NULL DEFAULT 0')
             if 'test_feedback' not in columns:
                 db.execute("ALTER TABLE private_draft_jobs ADD COLUMN test_feedback TEXT NOT NULL DEFAULT ''")
+            if 'replace_path' not in columns:
+                db.execute("ALTER TABLE private_draft_jobs ADD COLUMN replace_path TEXT NOT NULL DEFAULT ''")
+            if 'replace_sha256' not in columns:
+                db.execute("ALTER TABLE private_draft_jobs ADD COLUMN replace_sha256 TEXT NOT NULL DEFAULT ''")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_active_private_draft
                           ON private_draft_jobs(project_id) WHERE status IN ('queued','running')""")
             db.execute('CREATE INDEX IF NOT EXISTS private_draft_project_history ON private_draft_jobs(project_id)')
@@ -71,6 +75,11 @@ class PrivateDrafts:
                 project_id TEXT NOT NULL, job_id TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
                 status TEXT NOT NULL, updated_at TEXT NOT NULL,
                 PRIMARY KEY(project_id, job_id, snapshot_sha256))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS private_draft_file_ops (
+                project_id TEXT NOT NULL, job_id TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
+                path TEXT NOT NULL, action TEXT NOT NULL, original_sha256 TEXT NOT NULL,
+                candidate_sha256 TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY(project_id, job_id, snapshot_sha256, path))''')
             db.execute("""UPDATE private_draft_jobs SET status='interrupted', detail=?
                           WHERE status='running' OR (status='queued' AND parent_job IS NULL)""",
                        ('The controller stopped before the draft was saved. Resume to continue.',))
@@ -114,7 +123,7 @@ class PrivateDrafts:
         except (OSError, UnicodeError) as error:
             raise ValueError('The selected private text file could not be read safely.') from error
 
-    def start(self, project_id, task, *, context='', mode='text'):
+    def start(self, project_id, task, *, context='', mode='text', replace_path='', replace_sha256=''):
         if _stopped(self.coordinator):
             raise ValueError('Resume Portfolio Manager before starting a draft.')
         self.projects.get(project_id)
@@ -124,6 +133,10 @@ class PrivateDrafts:
             raise ValueError('Use up to 9,000 characters of reviewed context without credentials or protected links.')
         if mode not in {'text', 'files'}:
             raise ValueError('Choose a supported private draft type.')
+        if replace_path or replace_sha256:
+            if mode != 'files':
+                raise ValueError('Only a private file draft can replace a selected project file.')
+            replace_path = self._validate_replacement_source(project_id, replace_path, replace_sha256, context)
         ident = uuid4().hex
         with self.coordinator._database(write=True) as db:
             project = db.execute('SELECT state FROM private_account_projects WHERE id=?', (project_id,)).fetchone()
@@ -132,11 +145,56 @@ class PrivateDrafts:
             if db.execute("SELECT 1 FROM private_draft_jobs WHERE project_id=? AND status IN ('queued','running')",
                           (project_id,)).fetchone():
                 raise ValueError('This private project already has a draft in progress.')
-            db.execute('''INSERT INTO private_draft_jobs(id,project_id,task,status,detail,result,sha256,updated_at,context,mode)
-                          VALUES (?,?,?,'queued',?,NULL,NULL,?,?,?)''',
-                       (ident, project_id, task.strip(), 'Waiting for AI capacity.', _now(), context, mode))
+            db.execute('''INSERT INTO private_draft_jobs(id,project_id,task,status,detail,result,sha256,updated_at,context,mode,
+                          replace_path,replace_sha256) VALUES (?,?,?,'queued',?,NULL,NULL,?,?,?,?,?)''',
+                       (ident, project_id, task.strip(), 'Waiting for AI capacity.', _now(), context, mode,
+                        replace_path, replace_sha256))
         self._enqueue(ident)
         return ident
+
+    def start_replacement(self, project_id, task, path, *, expected_sha256=None):
+        """Start a file draft from the exact complete file the owner selected."""
+        from .coordinator import _safe_path
+        folder = self.projects.work_folder(project_id)
+        candidate = Path(path).absolute()
+        if not candidate.is_relative_to(folder):
+            raise ValueError('Choose a file inside this private project.')
+        safe = _safe_path(folder, candidate)
+        if not safe.is_file() or safe.stat().st_size > 9000:
+            raise ValueError('Replacement requires a reviewed text file no larger than 9,000 characters.')
+        try:
+            source = safe.read_bytes().decode('utf-8')
+        except (UnicodeError, OSError):
+            raise ValueError('The selected file must be readable UTF-8 text.') from None
+        digest = hashlib.sha256(source.encode('utf-8')).hexdigest()
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ValueError('The selected file changed after it was reviewed. Review it again.')
+        relative = safe.relative_to(folder).as_posix()
+        return self.start(project_id, task, context=source, mode='files', replace_path=relative,
+                          replace_sha256=digest)
+
+    def _validate_replacement_source(self, project_id, relative, expected, content):
+        from .coordinator import _safe_path
+        if (not isinstance(relative, str) or not relative or '\\' in relative or
+                not re.fullmatch('[a-f0-9]{64}', str(expected)) or len(content) > 9000):
+            raise ValueError('The replacement needs an explicitly reviewed file snapshot.')
+        path = PurePosixPath(relative)
+        allowed = {'.md', '.txt', '.json', '.csv', '.py', '.js', '.mjs', '.cjs', '.html', '.css',
+                   '.toml', '.yaml', '.yml', '.xml', '.sql'}
+        if (path.is_absolute() or str(path) != relative or len(path.parts) > 6 or
+                any(part.startswith('.') for part in path.parts) or path.suffix.lower() not in allowed or
+                path.name.casefold() == 'agents.md' or relative.casefold() == 'draft_notes.md'):
+            raise ValueError('The replacement path is outside the supported private text-file scope.')
+        folder = self.projects.work_folder(project_id)
+        safe = _safe_path(folder, folder.joinpath(*path.parts))
+        if not safe.is_file() or safe.stat().st_size > 9000:
+            raise ValueError('The selected private file is missing or exceeds the replacement limit.')
+        raw = safe.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected or raw.decode('utf-8') != content:
+            raise ValueError('The selected file changed after review. Select and review it again.')
+        if SENSITIVE_TEXT.search(content):
+            raise ValueError('Remove protected credentials or links before sharing this file.')
+        return relative
 
     def resume(self, project_id):
         if _stopped(self.coordinator):
@@ -406,6 +464,7 @@ class PrivateDrafts:
         from portfolio_autopilot.codex_relay.config import safe_path
         try:
             return safe_path(root, name)
+
         except ValueError as error:
             if not recover or str(error) != 'Only ordinary, unlinked files are allowed':
                 raise
@@ -426,6 +485,35 @@ class PrivateDrafts:
                 raise ValueError('The interrupted file requires manual review.') from None
             return safe_path(root, name)
 
+    @staticmethod
+    def _verified_recovery_copy(folder, path, expected):
+        """Recognize and clean the manager's own interrupted backup hard link."""
+        if not path.exists():
+            return False
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+            raise ValueError('The private recovery copy is linked or not an ordinary file.')
+        if info.st_nlink > 1:
+            recovered = False
+            for staging in folder.glob('.backup-*'):
+                try:
+                    staged_info = staging.lstat()
+                    if (stat.S_ISREG(staged_info.st_mode) and
+                            not (getattr(staged_info, 'st_file_attributes', 0) & 0x400) and
+                            info.st_nlink == staged_info.st_nlink == 2 and
+                            os.path.samestat(info, staged_info) and
+                            hashlib.sha256(staging.read_bytes()).hexdigest() == expected):
+                        staging.unlink()
+                        recovered = True
+                        break
+                except OSError:
+                    continue
+            if not recovered or linked_input(path):
+                raise ValueError('The private recovery copy is unexpectedly linked.')
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError('The private recovery copy failed its hash check.')
+        return True
+
     def preview_application(self, project_id):
         """Build an exact owner-reviewable snapshot; existing files are never replaced."""
         from portfolio_autopilot.codex_relay.config import safe_path
@@ -445,6 +533,8 @@ class PrivateDrafts:
         project_folder = self.projects.work_folder(project_id)
         source = safe_path(project_folder, 'draft-files-' + row['id'] + '/DRAFT_NOTES.md').parent
         recorded, files, total = [], [], 0
+        replace_path = row.get('replace_path') or ''
+        replacement_seen = False
         for name, _ in plan:
             path = safe_path(source, name)
             if not path.is_file() or path.stat().st_size > 250000:
@@ -466,9 +556,34 @@ class PrivateDrafts:
             if PurePosixPath(name).parts[0].casefold().startswith('draft-files-'):
                 raise ValueError('Draft output cannot be written inside another draft folder.')
             target = self._application_target(project_folder, row['id'], name, raw, recover=pending)
-            if target.exists() and (not target.is_file() or target.stat().st_size > 250000 or target.read_bytes() != raw):
+            is_replacement = name == replace_path
+            original_digest = ''
+            if is_replacement:
+                replacement_seen = True
+                live_digest = (hashlib.sha256(target.read_bytes()).hexdigest()
+                               if target.is_file() and target.stat().st_size <= 250000 else '')
+                if live_digest == digest:
+                    backup_folder = (self.coordinator.db_path.parent / 'private-draft-backups' /
+                                     project_id / row['id'])
+                    backup = backup_folder / (hashlib.sha256(name.encode('utf-8')).hexdigest() + '.bak')
+                    if not backup.is_file() or not self._verified_recovery_copy(
+                            backup_folder, backup, row['replace_sha256']):
+                        raise ValueError('The replacement has no verified recovery copy.')
+                elif live_digest != row['replace_sha256']:
+                    raise ValueError('The selected project file changed after review. No files were replaced.')
+                original_digest = row['replace_sha256']
+            elif target.exists() and (not target.is_file() or target.stat().st_size > 250000 or target.read_bytes() != raw):
                 raise ValueError('An existing project file differs from the draft. No files were replaced.')
-            files.append({'path': name, 'content': text, 'sha256': digest, 'exists': target.exists()})
+            original_text = ''
+            if is_replacement:
+                original_text = row['context']
+            files.append({'path': name, 'content': text, 'sha256': digest, 'exists': target.exists(),
+                          'replace': is_replacement, 'original_sha256': original_digest,
+                          'original_content': original_text})
+        if replace_path and not replacement_seen:
+            raise ValueError('The file draft did not include the complete reviewed replacement target.')
+        if replace_path:
+            recorded.append(('__replace_baseline__/' + replace_path, row['replace_sha256']))
         snapshot = hashlib.sha256(json.dumps(recorded, ensure_ascii=False).encode('utf-8')).hexdigest()
         if snapshot != check['snapshot_sha256']:
             raise ValueError('The draft changed since testing. Run its isolated tests again.')
@@ -489,6 +604,12 @@ class PrivateDrafts:
                 raise ValueError('Reopen the project and stop its active draft before adding files.')
             db.execute('''INSERT OR IGNORE INTO private_draft_applications
                 VALUES (?,?,?,'pending',?)''', (project_id, job_id, snapshot_sha256, _now()))
+            for item in preview['files']:
+                db.execute('''INSERT OR IGNORE INTO private_draft_file_ops
+                    VALUES (?,?,?,?,?,?,?,'pending',?)''',
+                    (project_id, job_id, snapshot_sha256, item['path'],
+                     'replace' if item['replace'] else 'add', item['original_sha256'],
+                     item['sha256'], _now()))
         root = self.projects.work_folder(project_id)
         with self.coordinator._database(write=True) as db:
             state = db.execute('SELECT state FROM private_account_projects WHERE id=?', (project_id,)).fetchone()
@@ -500,6 +621,12 @@ class PrivateDrafts:
                 raw = item['content'].encode('utf-8')
                 target = self._application_target(root, job_id, item['path'], raw, recover=True)
                 _ensure_private_dir(target.parent, root)
+                if item['replace']:
+                    self._apply_replacement(root, project_id, job_id, snapshot_sha256, item, target, raw)
+                    db.execute('''UPDATE private_draft_file_ops SET status='complete',updated_at=?
+                        WHERE project_id=? AND job_id=? AND snapshot_sha256=? AND path=?''',
+                        (_now(), project_id, job_id, snapshot_sha256, item['path']))
+                    continue
                 temporary = self._apply_staging(root, job_id, item['path'])
                 owned_temporary = False
                 try:
@@ -524,12 +651,100 @@ class PrivateDrafts:
                 finally:
                     if owned_temporary:
                         temporary.unlink(missing_ok=True)
+                db.execute('''UPDATE private_draft_file_ops SET status='complete',updated_at=?
+                    WHERE project_id=? AND job_id=? AND snapshot_sha256=? AND path=?''',
+                    (_now(), project_id, job_id, snapshot_sha256, item['path']))
             if cancelled is not None and (cancelled.is_set() or _stopped(self.coordinator)):
                 raise InterruptedError('The private file handoff was stopped.')
             db.execute('''UPDATE private_draft_applications SET status='complete', updated_at=?
                 WHERE project_id=? AND job_id=? AND snapshot_sha256=?''',
                 (_now(), project_id, job_id, snapshot_sha256))
+            db.execute("UPDATE private_draft_jobs SET auto_apply=2,detail=?,updated_at=? WHERE id=? AND status='complete' AND auto_apply!=1",
+                       ('Tested private file changes were applied with a recovery copy for any replacement.',
+                        _now(), job_id))
         return {'files': len(preview['files']), 'snapshot_sha256': snapshot_sha256}
+
+    def _apply_replacement(self, root, project_id, job_id, snapshot, item, target, raw):
+        """Back up the exact reviewed baseline before a journaled atomic replacement."""
+        from .runner import _ensure_private_dir
+        baseline, candidate, relative = item['original_sha256'], item['sha256'], item['path']
+        backup_root = self.coordinator.db_path.parent / 'private-draft-backups'
+        folder = _ensure_private_dir(backup_root / project_id / job_id, self.coordinator.db_path.parent)
+        backup = folder / (hashlib.sha256(relative.encode('utf-8')).hexdigest() + '.bak')
+        current = target.read_bytes() if target.is_file() else None
+        current_hash = hashlib.sha256(current).hexdigest() if current is not None else ''
+        if current_hash == candidate:
+            if not backup.is_file() or not self._verified_recovery_copy(folder, backup, baseline):
+                raise ValueError('The completed replacement is missing its verified recovery copy.')
+        elif current_hash != baseline:
+            raise ValueError('The reviewed project file changed. Its contents were not overwritten.')
+        else:
+            if backup.exists():
+                if not backup.is_file() or not self._verified_recovery_copy(folder, backup, baseline):
+                    raise ValueError('The existing private recovery copy changed.')
+            else:
+                with tempfile.NamedTemporaryFile(dir=folder, prefix='.backup-', delete=False) as output:
+                    backup_temp = Path(output.name)
+                    output.write(current)
+                    output.flush()
+                    os.fsync(output.fileno())
+                try:
+                    os.link(backup_temp, backup)
+                except FileExistsError:
+                    if not backup.is_file() or not self._verified_recovery_copy(folder, backup, baseline):
+                        raise ValueError('The private recovery copy conflicts with this replacement.') from None
+                finally:
+                    backup_temp.unlink(missing_ok=True)
+            temporary = self._apply_staging(root, job_id, relative)
+            try:
+                if temporary.exists():
+                    if (temporary.is_symlink() or linked_input(temporary) or not temporary.is_file()
+                            or temporary.stat().st_size > 250000 or temporary.read_bytes() != raw):
+                        raise ValueError('The interrupted replacement staging file requires manual review.')
+                else:
+                    with temporary.open('xb') as output:
+                        output.write(raw)
+                        output.flush()
+                        os.fsync(output.fileno())
+                if (not target.is_file() or linked_input(target) or
+                        hashlib.sha256(target.read_bytes()).hexdigest() != baseline):
+                    raise ValueError('The reviewed project file changed before replacement. No file was overwritten.')
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+            if hashlib.sha256(target.read_bytes()).hexdigest() != candidate:
+                raise ValueError('The replacement could not be verified after writing.')
+
+    def restore_replacement(self, project_id, job_id):
+        """Restore the exact saved baseline only while the candidate still occupies its path."""
+        from .coordinator import _safe_path
+        from .runner import _ensure_private_dir
+        row = self.latest(project_id)
+        if not row or row['id'] != job_id or not row.get('replace_path') or row['auto_apply'] != 2:
+            raise ValueError('There is no completed private file replacement to restore.')
+        root = self.projects.work_folder(project_id)
+        target = _safe_path(root, root.joinpath(*PurePosixPath(row['replace_path']).parts))
+        backup_root = self.coordinator.db_path.parent / 'private-draft-backups'
+        folder = _ensure_private_dir(backup_root / project_id / job_id, self.coordinator.db_path.parent)
+        backup = folder / (hashlib.sha256(row['replace_path'].encode('utf-8')).hexdigest() + '.bak')
+        if (not target.is_file() or not backup.is_file() or
+                not self._verified_recovery_copy(folder, backup, row['replace_sha256']) or
+                hashlib.sha256(target.read_bytes()).hexdigest() != hashlib.sha256(
+                    next(raw for name, raw in self._file_plan(row['result']) if name == row['replace_path'])).hexdigest() or
+                hashlib.sha256(backup.read_bytes()).hexdigest() != row['replace_sha256']):
+            raise ValueError('The project file or recovery copy changed. Review it before restoring.')
+        baseline = backup.read_bytes()
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.restore-', delete=False) as output:
+            temporary = Path(output.name)
+            output.write(baseline)
+            output.flush()
+            os.fsync(output.fileno())
+        try:
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        self._update(job_id, auto_apply=4, detail='The prior private file version was restored from its recovery copy.')
+        return {'path': row['replace_path'], 'sha256': row['replace_sha256']}
 
     def _check_files(self, row, stop, *, verifier=None):
         from portfolio_autopilot.codex_relay.config import safe_path
@@ -574,7 +789,10 @@ class PrivateDrafts:
                     _ensure_private_dir(target.parent, bundle)
                     target.write_bytes(raw)
                     recorded.append((name, hashlib.sha256(raw).hexdigest()))
-                snapshot_hash = hashlib.sha256(json.dumps(recorded, ensure_ascii=False).encode('utf-8')).hexdigest()
+                snapshot_files = list(recorded)
+                if row.get('replace_path'):
+                    snapshot_files.append(('__replace_baseline__/' + row['replace_path'], row['replace_sha256']))
+                snapshot_hash = hashlib.sha256(json.dumps(snapshot_files, ensure_ascii=False).encode('utf-8')).hexdigest()
                 config = _owner_config() if os.name == 'nt' else None
                 distro = (config[0] if config else os.environ.get('PORTFOLIO_GRAPHICAL_WSL_DISTRO', 'Ubuntu')) if os.name == 'nt' else None
                 verifier = verifier or BubblewrapVerifier(distro, capture_failure=True)
@@ -649,10 +867,12 @@ class PrivateDrafts:
             if not changed.rowcount:
                 return False
             db.execute('''INSERT INTO private_draft_jobs
-                (id,project_id,task,status,detail,result,sha256,updated_at,context,mode,parent_job,repair_attempt,test_feedback)
-                VALUES (?,?,?,'queued',?,NULL,NULL,?,?,'files',?,?,?)''',
+                (id,project_id,task,status,detail,result,sha256,updated_at,context,mode,parent_job,repair_attempt,
+                 test_feedback,replace_path,replace_sha256)
+                VALUES (?,?,?,'queued',?,NULL,NULL,? ,?,'files',?,?,?,?,?)''',
                 (child, row['project_id'], row['task'], 'Waiting to repair failed draft tests.', _now(),
-                 row['context'], row['id'], row['repair_attempt'] + 1, checked['feedback']))
+                 row['context'], row['id'], row['repair_attempt'] + 1, checked['feedback'],
+                 row.get('replace_path', ''), row.get('replace_sha256', '')))
         self._enqueue(child)
         return True
 
@@ -690,6 +910,12 @@ class PrivateDrafts:
                                     'Do not claim the files were executed or tested. '
                                     if row['mode'] == 'files' else 'Prepare a useful text draft for the owner-provided task. ')
                     context = {'task': row['task'], 'reviewed_source': row['context']}
+                    if row.get('replace_path'):
+                        context['replacement_target'] = {'path': row['replace_path'],
+                                                         'baseline_sha256': row['replace_sha256']}
+                        instructions += ('The owner selected one complete existing private file for replacement. '
+                                         'Return its complete updated contents at that exact relative path in files. '
+                                         'Do not omit unchanged sections. Other output paths must be new files. ')
                     if row['parent_job']:
                         with self.coordinator._database() as db:
                             prior = db.execute('SELECT result FROM private_draft_jobs WHERE id=? AND project_id=?',

@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+import hashlib
 import json
 import os
 import time
@@ -14,6 +15,149 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateDraftTests(unittest.TestCase):
+    def _prepare_replacement(self, root):
+        repo = root / 'repo'
+        _record(repo, 'TEST-001')
+        host = ManagerHost(repo, root / 'state')
+        account = host.income_accounts.create('N-demo', 'Private account')
+        project = 'e' * 32
+        with host.coordinator._database(write=True) as db:
+            db.execute('''INSERT INTO private_account_projects
+                (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                VALUES (?,?,NULL,'Task',NULL,'working','','fixture')''', (project, account))
+        folder = host.private_projects.work_folder(project)
+        source = folder / 'README.md'
+        source.write_text('Old private content\n', encoding='utf-8')
+        candidate = json.dumps({'files': [
+            {'path': 'README.md', 'content': 'Updated private content\n'},
+            {'path': 'test_update.py', 'content': 'import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n'}],
+            'notes': 'Updated one reviewed file.'})
+        prompts = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            prompts.append(prompt)
+            return {'kind': 'result', 'summary': candidate}
+        drafts = PrivateDrafts(host.private_projects, turn)
+        return host, project, source, candidate, prompts, drafts
+
+    def test_reviewed_file_replacement_is_tested_backed_up_and_restorable(self):
+        with TemporaryDirectory() as temp:
+            host, project, source, candidate, prompts, drafts = self._prepare_replacement(Path(temp))
+            try:
+                original = source.read_bytes().decode('utf-8')
+                expected = hashlib.sha256(original.encode('utf-8')).hexdigest()
+                with patch.object(drafts, '_enqueue'), \
+                     patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1), \
+                     patch('portfolio_manager.runner_wsl._owner_config', return_value=None):
+                    job = drafts.start_replacement(project, 'Improve this README', source,
+                                                   expected_sha256=expected)
+                    drafts._run(job, Event())
+                deadline = time.monotonic() + 5
+                while drafts.latest(project)['auto_apply'] != 2 and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertEqual(drafts.latest(project)['auto_apply'], 2)
+                self.assertIn('README.md', prompts[0])
+                self.assertIn(expected, prompts[0])
+                row = drafts.latest(project)
+                self.assertEqual(drafts.latest_check(project)['status'], 'passed', drafts.latest_check(project))
+                self.assertEqual((row['status'], row['auto_apply'], row['replace_path']),
+                                 ('complete', 2, 'README.md'))
+                preview = drafts.preview_application(project)
+                change = next(item for item in preview['files'] if item['replace'])
+                self.assertEqual((change['original_content'], change['content']),
+                                 (original, 'Updated private content\n'))
+                with patch.object(drafts, '_enqueue_application'):
+                    drafts.apply_files(project, job_id=job, snapshot_sha256=preview['snapshot_sha256'])
+                self.assertEqual(source.read_text(encoding='utf-8'), 'Updated private content\n')
+                backups = list((host.coordinator.db_path.parent / 'private-draft-backups' / project / job).glob('*.bak'))
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(backups[0].read_bytes().decode('utf-8'), original)
+                interrupted_link = backups[0].with_name('.backup-interrupted')
+                os.link(backups[0], interrupted_link)
+                drafts.preview_application(project)
+                self.assertFalse(interrupted_link.exists())
+                restored = drafts.restore_replacement(project, job)
+                self.assertEqual(restored['path'], 'README.md')
+                self.assertEqual(source.read_bytes().decode('utf-8'), original)
+                with self.assertRaisesRegex(ValueError, 'completed private file replacement'):
+                    drafts.restore_replacement(project, job)
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
+    def test_reviewed_file_replacement_refuses_stale_source_and_recovers_partial_apply(self):
+        with TemporaryDirectory() as temp:
+            host, project, source, candidate, prompts, drafts = self._prepare_replacement(Path(temp))
+            try:
+                original = source.read_bytes().decode('utf-8')
+                expected = hashlib.sha256(original.encode('utf-8')).hexdigest()
+                with patch.object(drafts, '_enqueue'), patch.object(drafts, '_enqueue_application'), \
+                     patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1), \
+                     patch('portfolio_manager.runner_wsl._owner_config', return_value=None):
+                    job = drafts.start_replacement(project, 'Update the README', source,
+                                                   expected_sha256=expected)
+                    drafts._run(job, Event())
+                source.write_text('Owner changed this after review\n', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'changed after review'):
+                    drafts.preview_application(project)
+                self.assertEqual(source.read_text(encoding='utf-8'), 'Owner changed this after review\n')
+                with self.assertRaisesRegex(ValueError, 'changed after it was reviewed'):
+                    drafts.start_replacement(project, 'Stale request', source, expected_sha256=expected)
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
+    def test_failed_test_repair_retains_explicit_file_replacement_scope(self):
+        with TemporaryDirectory() as temp:
+            host, project, source, candidate, prompts, drafts = self._prepare_replacement(Path(temp))
+            try:
+                original = source.read_bytes().decode('utf-8')
+                expected = hashlib.sha256(original.encode('utf-8')).hexdigest()
+                with patch.object(drafts, '_enqueue'):
+                    parent_id = drafts.start_replacement(project, 'Update this file', source,
+                                                         expected_sha256=expected)
+                parent = drafts.latest(project)
+                drafts._update(parent_id, status='running')
+                parent['status'] = 'running'
+                filename, digest = drafts._save_files(parent, candidate)
+                drafts._update(parent_id, result=candidate, sha256=digest)
+                with patch.object(drafts, '_enqueue') as enqueue:
+                    self.assertTrue(drafts._queue_repair(parent, candidate,
+                        {'test_failure': True, 'feedback': 'AssertionError in test_update'}, Event()))
+                child = drafts.latest(project)
+                self.assertNotEqual(child['id'], parent_id)
+                self.assertEqual((child['replace_path'], child['replace_sha256']), ('README.md', expected))
+                self.assertEqual(child['parent_job'], parent_id)
+                self.assertEqual(enqueue.call_count, 1)
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
+        with TemporaryDirectory() as temp:
+            host, project, source, candidate, prompts, drafts = self._prepare_replacement(Path(temp))
+            try:
+                original = source.read_bytes().decode('utf-8')
+                expected = hashlib.sha256(original.encode('utf-8')).hexdigest()
+                with patch.object(drafts, '_enqueue'), patch.object(drafts, '_enqueue_application'), \
+                     patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1), \
+                     patch('portfolio_manager.runner_wsl._owner_config', return_value=None):
+                    job = drafts.start_replacement(project, 'Update the README', source,
+                                                   expected_sha256=expected)
+                    drafts._run(job, Event())
+                with host.coordinator._database(write=True) as db:
+                    db.execute('UPDATE private_draft_jobs SET auto_apply=0 WHERE id=?', (job,))
+                preview = drafts.preview_application(project)
+                apply_one = drafts._apply_replacement
+                def interrupt_after_replace(*args):
+                    apply_one(*args)
+                    raise InterruptedError('Synthetic crash after replacement')
+                with patch.object(drafts, '_apply_replacement', side_effect=interrupt_after_replace):
+                    with self.assertRaisesRegex(InterruptedError, 'Synthetic crash'):
+                        drafts.apply_files(project, job_id=job, snapshot_sha256=preview['snapshot_sha256'])
+                self.assertEqual(source.read_text(encoding='utf-8'), 'Updated private content\n')
+                resumed = drafts.preview_application(project)
+                self.assertEqual(resumed['snapshot_sha256'], preview['snapshot_sha256'])
+                drafts.apply_files(project, job_id=job, snapshot_sha256=resumed['snapshot_sha256'])
+                self.assertEqual(drafts.latest(project)['auto_apply'], 2)
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
     def test_failed_candidate_tests_queue_bounded_repair_without_exposing_later_edits(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

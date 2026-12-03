@@ -119,12 +119,12 @@ class ContractsDialog(QDialog):
 
     def _view_research(self):
         try:
-            row = self.research.latest(self.account.replace('-', ':', 1))
+            row = self.research.latest_completed_report(self.account.replace('-', ':', 1))
         except (ValueError, OSError, sqlite3.Error) as error:
             self.status.setText(str(error)[:400])
             return
         if not row or not row.get('report'):
-            self.status.setText('No saved research report is available for this account.')
+            self.status.setText('No completed research report is available for this account.')
             return
         dialog = QDialog(self)
         dialog.setWindowTitle('Latest account research')

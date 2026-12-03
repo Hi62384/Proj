@@ -143,6 +143,18 @@ class ResearchJobTests(unittest.TestCase):
         self.assertFalse(any(row['origin'] == 'integrated_discovery' for row in
                              load_portfolio(self.repo / 'business_portfolio')['records']))
 
+    def test_latest_completed_report_survives_newer_unfinished_run(self):
+        jobs = self.jobs(lambda *args: None)
+        scope = 'account:fixture'
+        with self.coordinator._database(write=True) as db:
+            for ident, status, report in [('old', 'complete', 'Completed findings'),
+                                          ('new', 'running', None)]:
+                db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,report,detail,updated_at)
+                              VALUES (?,?,?,?,?,?,?,?)""", (ident, scope, '{}', status, '1b', report, '', '2026-01-01'))
+        self.assertEqual(jobs.latest(scope)['id'], 'new')
+        self.assertEqual(jobs.latest_completed_report(scope)['report'], 'Completed findings')
+        self.assertIsNone(jobs.latest_completed_report('account:other'))
+
     def test_portfolio_discovery_saves_report_without_creating_project(self):
         original = self.path.read_bytes()
 

@@ -87,6 +87,24 @@ class ResearchJobs:
                 pass
         return result
 
+    def latest_completed_report(self, selection):
+        """Return the latest completed report even if a newer run is unfinished."""
+        with self.coordinator._database() as db:
+            row = db.execute("""SELECT * FROM portfolio_research WHERE scope=? AND status='complete'
+                                AND report IS NOT NULL AND report != '' ORDER BY rowid DESC LIMIT 1""",
+                             (selection,)).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        if json.loads(row['request']).get('discovery'):
+            try:
+                report = json.loads(row['report'])
+                if isinstance(report, dict) and isinstance(report.get('report'), str):
+                    result['report'] = report['report']
+            except ValueError:
+                pass
+        return result
+
     def start_project(self, selection, *, instructions='', budget='100', days=21):
         self._validate_request(instructions, budget, days)
         path = record_path(self.repo, selection)

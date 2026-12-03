@@ -500,9 +500,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
             def inspect(report_dialog):
                 self.assertEqual(report_dialog.findChild(QPlainTextEdit).toPlainText(), 'Saved fixture findings')
-                self.assertIn('failed', report_dialog.findChild(QLabel).text())
+                self.assertIn('complete', report_dialog.findChild(QLabel).text())
                 return 0
-            with patch.object(window.host.research, 'latest', return_value={'report': 'Saved fixture findings', 'status': 'failed'}) as latest, \
+            with patch.object(window.host.research, 'latest_completed_report', return_value={'report': 'Saved fixture findings', 'status': 'complete'}) as latest, \
                  patch.object(QDialog, 'exec', inspect):
                 dialog._view_research()
             latest.assert_called_once_with(account.replace('-', ':', 1))

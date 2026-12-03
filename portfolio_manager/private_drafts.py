@@ -87,6 +87,9 @@ class PrivateDrafts:
             raise ValueError('Use up to 9,000 characters of reviewed context without credentials or protected links.')
         ident = uuid4().hex
         with self.coordinator._database(write=True) as db:
+            project = db.execute('SELECT state FROM private_account_projects WHERE id=?', (project_id,)).fetchone()
+            if not project or project['state'] == 'complete':
+                raise ValueError('Reopen this private project before starting a draft.')
             if db.execute("SELECT 1 FROM private_draft_jobs WHERE project_id=? AND status IN ('queued','running')",
                           (project_id,)).fetchone():
                 raise ValueError('This private project already has a draft in progress.')
@@ -101,6 +104,9 @@ class PrivateDrafts:
             raise ValueError('Resume Portfolio Manager before resuming the draft.')
         self.projects.get(project_id)
         with self.coordinator._database(write=True) as db:
+            project = db.execute('SELECT state FROM private_account_projects WHERE id=?', (project_id,)).fetchone()
+            if not project or project['state'] == 'complete':
+                raise ValueError('Reopen this private project before resuming a draft.')
             row = db.execute('SELECT * FROM private_draft_jobs WHERE project_id=? ORDER BY rowid DESC LIMIT 1',
                              (project_id,)).fetchone()
             if not row or row['status'] not in {'failed', 'interrupted'}:

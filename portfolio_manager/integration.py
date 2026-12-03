@@ -66,6 +66,7 @@ class ManagerHost:
         self.private_projects = PrivateProjects(self.coordinator)
         self.private_drafts = PrivateDrafts(self.private_projects, self.research.private_draft_turn,
                                             resources=self.resources, finances=self.finances)
+        self.private_projects.recover_files()
         self.contracts = Contracts(self.private_projects)
         self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()

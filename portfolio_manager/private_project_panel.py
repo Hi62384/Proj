@@ -222,7 +222,7 @@ class PrivateProjectPanel(QWidget):
         if record is None:
             return
         try:
-            self.store.save(self.ident, revision=record['revision'], title=self.title.text(),
+            result = self.store.save(self.ident, revision=record['revision'], title=self.title.text(),
                             due=self.due.text().strip(), state=self.state.currentData(),
                             notes=self.notes.toPlainText(),
                             accept_assignment=record['latest_version'] if accept else None)
@@ -230,7 +230,8 @@ class PrivateProjectPanel(QWidget):
             self.status.setText(str(error))
         else:
             self.reload()
-            self.status.setText('Private project saved.')
+            self.status.setText('Private project saved; moving its files is pending. Reopen the files to retry.'
+                                if result.get('files_pending') else 'Private project saved.')
             self.saved.emit()
 
     def _record_delivery_acceptance(self):

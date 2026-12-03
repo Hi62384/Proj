@@ -2,6 +2,7 @@
 from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
+import os
 import re
 from uuid import uuid4
 
@@ -133,13 +134,52 @@ class PrivateProjects:
                     'latest_version': _version(source)}
 
     def work_folder(self, ident):
-        from .runner import _ensure_private_dir
+        return self._reconcile_files(ident, create=True)
 
-        self.get(ident)
-        if not re.fullmatch('[a-f0-9]{32}', ident):
+    def _reconcile_files(self, ident, *, create=False):
+        """Move only the project folder; current DB state is the recovery journal."""
+        from .runner import _ensure_private_dir, _ordinary_directory
+        self._require_private_storage()
+        if not isinstance(ident, str) or not re.fullmatch('[a-f0-9]{32}', ident):
             raise ValueError('Invalid private project identity.')
         root = self.coordinator.db_path.parent
-        return _ensure_private_dir(root / 'private-project-work' / ident, root)
+        active = _ensure_private_dir(root / 'private-project-work', root) / ident
+        retained = _ensure_private_dir(root / 'private-project-recovery', root) / ident
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT state FROM private_account_projects WHERE id=?', (ident,)).fetchone()
+            if not row:
+                raise ValueError('The private project is unavailable.')
+            for folder in (active, retained):
+                if (folder.exists() or folder.is_symlink()) and not _ordinary_directory(folder):
+                    raise ValueError('A private project folder is linked or unavailable.')
+            if active.exists() and retained.exists():
+                raise ValueError('Both active and retained project folders exist. Review them before continuing.')
+            desired, previous = (retained, active) if row['state'] == 'complete' else (active, retained)
+            if previous.exists():
+                if self._active_draft(db, ident):
+                    return previous
+                os.rename(previous, desired)
+            if create and not desired.exists():
+                desired = _ensure_private_dir(desired, root)
+            return desired
+
+    @staticmethod
+    def _active_draft(db, ident):
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_draft_jobs'").fetchone()
+        return bool(exists and db.execute("SELECT 1 FROM private_draft_jobs WHERE project_id=? AND status IN ('queued','running')",
+                                          (ident,)).fetchone())
+
+    def recover_files(self):
+        """Retry interrupted moves using current project state without replacing files."""
+        if not self.available:
+            return
+        with self.coordinator._database() as db:
+            identities = [row['id'] for row in db.execute('SELECT id FROM private_account_projects')]
+        for ident in identities:
+            try:
+                self._reconcile_files(ident)
+            except (OSError, ValueError):
+                pass  # The account remains available; opening its files reports the problem.
 
     def save(self, ident, *, revision, title, due, state, notes, accept_assignment=None):
         self._require_private_storage()
@@ -152,6 +192,8 @@ class PrivateProjects:
             row = db.execute('SELECT * FROM private_account_projects WHERE id=?', (ident,)).fetchone()
             if not row or row['revision'] != revision:
                 raise ValueError('The project changed. Reload it before saving.')
+            if (state == 'complete') != (row['state'] == 'complete') and self._active_draft(db, ident):
+                raise ValueError('Stop the private draft and wait for it to finish before changing completion status.')
             if row['thread_key'] is None and state == 'complete':
                 accepted = db.execute("""SELECT 1 FROM contract_deliveries
                                          WHERE project_id=? AND acceptance!=''""", (ident,)).fetchone()
@@ -175,3 +217,9 @@ class PrivateProjects:
                 db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
                            (row['account_id'], f'private-completed:{ident}:{revision + 1}',
                             'private_project_completed', json.dumps(payload, ensure_ascii=False, sort_keys=True), timestamp))
+        try:
+            folder = self._reconcile_files(ident)
+            pending = folder.parent.name != ('private-project-recovery' if state == 'complete' else 'private-project-work')
+        except (OSError, ValueError):
+            pending = True
+        return {'files_pending': pending}

@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from portfolio_manager.communications import _message
 from portfolio_manager.finances import SCALE
@@ -12,6 +13,33 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateProjectTests(unittest.TestCase):
+    def test_controller_restart_recovers_interrupted_file_move(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            host = ManagerHost(repo, root / 'state')
+            owner = host.income_accounts.create('N-demo', 'Fixture')
+            ident = 'a' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,'Fixture',NULL,'working','evidence','fixture')''', (ident, owner))
+            folder = host.private_projects.work_folder(ident)
+            (folder / 'artifact.txt').write_text('Keep this evidence', encoding='utf-8')
+            with host.coordinator._database(write=True) as db:
+                db.execute("UPDATE private_account_projects SET state='complete' WHERE id=?", (ident,))
+            host.close()
+            reopened = ManagerHost(repo, root / 'state')
+            try:
+                recovered = reopened.private_projects.work_folder(ident)
+                self.assertEqual(recovered.parent.name, 'private-project-recovery')
+                self.assertFalse(folder.exists())
+                self.assertEqual((recovered / 'artifact.txt').read_text(encoding='utf-8'), 'Keep this evidence')
+                self.assertEqual(len(reopened.income_accounts.completed_private_projects(owner)), 1)
+            finally:
+                reopened.close()
+
     def test_followup_preserves_one_project_and_requires_acknowledgment(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -67,6 +95,14 @@ class PrivateProjectTests(unittest.TestCase):
             self.assertEqual(len(store.list()), 1)
             current = store.get(ident)
             with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_draft_jobs(id,project_id,task,status,detail,result,sha256,updated_at,context)
+                    VALUES ('fixture-job',?,'task','queued','',NULL,NULL,'now','')''', (ident,))
+            with self.assertRaisesRegex(ValueError, 'Stop the private draft'):
+                store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',
+                           notes='Evidence', revision=current['revision'])
+            with host.coordinator._database(write=True) as db:
+                db.execute("DELETE FROM private_draft_jobs WHERE id='fixture-job'")
+            with host.coordinator._database(write=True) as db:
                 db.execute('''CREATE TRIGGER test_block_completion BEFORE INSERT ON income_account_history
                     WHEN NEW.kind='private_project_completed' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END''')
             with self.assertRaises(sqlite3.IntegrityError):
@@ -75,15 +111,29 @@ class PrivateProjectTests(unittest.TestCase):
             self.assertEqual(store.get(ident)['state'], 'working')
             with host.coordinator._database(write=True) as db:
                 db.execute('DROP TRIGGER test_block_completion')
-            store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',
-                       notes='Delivered with owner-reviewed evidence', revision=current['revision'])
+            with patch('portfolio_manager.private_projects.os.rename', side_effect=OSError('fixture interruption')):
+                saved = store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',
+                                   notes='Delivered with owner-reviewed evidence', revision=current['revision'])
+            self.assertTrue(saved['files_pending'])
+            self.assertEqual((files / 'deliverable.txt').read_text(), 'Local fixture')
+            recovery = files.parent.parent / 'private-project-recovery' / ident
+            recovery.mkdir()
+            with self.assertRaisesRegex(ValueError, 'Both active and retained'):
+                store.work_folder(ident)
+            recovery.rmdir()
+            store.recover_files()
+            self.assertEqual(store.work_folder(ident), recovery)
             completed, = host.income_accounts.completed_private_projects(owner)
             self.assertEqual((completed['id'], completed['notes']), (ident, 'Delivered with owner-reviewed evidence'))
             self.assertEqual(host.income_accounts.completed_private_projects(other), [])
-            self.assertEqual((files / 'deliverable.txt').read_text(), 'Local fixture')
+            with self.assertRaisesRegex(ValueError, 'Reopen this private project'):
+                host.private_drafts.start(ident, 'Draft a summary')
+            self.assertEqual((recovery / 'deliverable.txt').read_text(), 'Local fixture')
             current = store.get(ident)
             store.save(ident, title='Reviewed title', due=current['due_date'], state='working',
                        notes=current['notes'], revision=current['revision'])
+            self.assertEqual(store.work_folder(ident), files)
+            self.assertEqual((files / 'deliverable.txt').read_text(), 'Local fixture')
             self.assertEqual(host.income_accounts.completed_private_projects(owner), [])
             current = store.get(ident)
             store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',

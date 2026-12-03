@@ -64,9 +64,8 @@ class WorkerUploads:
                                       (claim['project_id'], claim['task_id'], ACTION)).fetchone()
             return previous['evidence'] if previous else None
         with self.coordinator._database() as db:
-            has_table = db.execute("SELECT 1 FROM sqlite_master WHERE name='worker_upload_proposals'").fetchone()
             row = db.execute('SELECT binding FROM worker_upload_proposals WHERE request_id=?',
-                             (response['id'],)).fetchone() if has_table else None
+                             (response['id'],)).fetchone()
         if not row:
             raise ValueError('This approval has no host-verified upload proposal.')
         binding = json.loads(row['binding'])
@@ -93,9 +92,11 @@ class WorkerUploads:
             key = sha256(json.dumps([account, binding['destination'], binding['field'], binding['sha256']]).encode())
             effect = self.coordinator.begin_effect(
                 worker_id, claim['lease_token'], approval_id=response['id'], action=ACTION,
-                scope=response['scope'], dedup_key='account-upload:' + key.hexdigest())
+                scope=response['scope'], dedup_key='account-upload:' + key.hexdigest(),
+                _retry_of=binding.get('retry_of'))
 
-        result = self.browsers.send_upload(account, review['upload_review'], authorize=authorize).result(timeout=35)
+        result = self.browsers.send_upload(account, review['upload_review'], authorize=authorize,
+                                           retry_of=binding.get('retry_of')).result(timeout=35)
         evidence = (f"The owning account endpoint acknowledged the exact reviewed file {result['upload_acknowledged']} "
                     f"with HTTP {result['http_status']}. SHA-256 {binding['sha256']}.")
         self.coordinator.reconcile_effect(effect['id'], status='verified', evidence=evidence)

@@ -60,8 +60,15 @@ def upload_history(coordinator, account):
     with coordinator._database() as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='account_upload_attempts'").fetchone():
             return []
-        return [dict(row) for row in db.execute("""SELECT endpoint,field,sha256,filename,size,status,http_status,
-            timestamp FROM account_upload_attempts WHERE account=? ORDER BY rowid DESC LIMIT 30""", (account,))]
+        columns = 'endpoint,field,sha256,filename,size,status,http_status,timestamp'
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='account_upload_retries'").fetchone():
+            query = f"""SELECT {columns} FROM (
+                SELECT {columns}, rowid AS sequence, 0 AS retry FROM account_upload_attempts WHERE account=?
+                UNION ALL SELECT {columns}, rowid, 1 FROM account_upload_retries WHERE account=?)
+                ORDER BY timestamp DESC,retry DESC,sequence DESC LIMIT 30"""
+            return [dict(row) for row in db.execute(query, (account, account))]
+        return [dict(row) for row in db.execute(f"""SELECT {columns} FROM account_upload_attempts
+            WHERE account=? ORDER BY rowid DESC LIMIT 30""", (account,))]
 
 
 @dataclass(frozen=True)
@@ -96,7 +103,9 @@ class StagedUpload:
                 'sha256': self.digest, 'destination': display_url(self.target['url']),
                 'field': self.target['field'], 'csrf': len(self.target['hidden'])}
 
-    def send(self, coordinator, account, permissions, cookies, *, authorize=None):
+    def send(self, coordinator, account, permissions, cookies, *, authorize=None, retry_of=None):
+        if retry_of is not None and authorize is None:
+            raise Denied('A retry requires a fresh owner approval.')
         url = self.target['url']
         address = urlsplit(url)
         boundary = 'portfolio-' + uuid4().hex
@@ -120,17 +129,35 @@ class StagedUpload:
                     filename TEXT, size INTEGER, status TEXT, http_status INTEGER, timestamp TEXT,
                     PRIMARY KEY(account, endpoint, field, sha256)
                 )""")
-                cursor = db.execute("""INSERT OR IGNORE INTO account_upload_attempts
-                    VALUES (?,?,?,?,?,?,'pending',NULL,CURRENT_TIMESTAMP)""",
-                                    (*attempt, self.filename, len(self.contents)))
+                db.execute("""CREATE TABLE IF NOT EXISTS account_upload_retries (
+                    account TEXT, endpoint TEXT, field TEXT, sha256 TEXT,
+                    filename TEXT, size INTEGER, status TEXT, http_status INTEGER, timestamp TEXT,
+                    prior_effect_id TEXT PRIMARY KEY REFERENCES effects(id)
+                )""")
+                if retry_of is None:
+                    repeated = db.execute("""SELECT 1 FROM account_upload_retries
+                        WHERE account=? AND endpoint=? AND field=? AND sha256=?""", attempt).fetchone()
+                    if repeated:
+                        raise Denied('This file already has an upload attempt at this destination.')
+                    cursor = db.execute("""INSERT OR IGNORE INTO account_upload_attempts
+                        VALUES (?,?,?,?,?,?,'pending',NULL,CURRENT_TIMESTAMP)""",
+                                        (*attempt, self.filename, len(self.contents)))
+                else:
+                    cursor = db.execute("""INSERT OR IGNORE INTO account_upload_retries
+                        VALUES (?,?,?,?,?,?,'pending',NULL,CURRENT_TIMESTAMP,?)""",
+                                        (*attempt, self.filename, len(self.contents), retry_of))
                 if not cursor.rowcount:
                     raise Denied('This file already has an upload attempt at this destination. Check the site before taking further action.')
             started = True
 
         def record_outcome(state, status):
             with coordinator._database(write=True) as db:
-                db.execute("""UPDATE account_upload_attempts SET status=?,http_status=?
-                    WHERE account=? AND endpoint=? AND field=? AND sha256=?""", (state, status, *attempt))
+                if retry_of is None:
+                    db.execute("""UPDATE account_upload_attempts SET status=?,http_status=?
+                        WHERE account=? AND endpoint=? AND field=? AND sha256=?""", (state, status, *attempt))
+                else:
+                    db.execute("""UPDATE account_upload_retries SET status=?,http_status=?
+                        WHERE prior_effect_id=?""", (state, status, retry_of))
 
         try:
             with account_request(url, permissions, cookies, method='POST', before_send=reserve,

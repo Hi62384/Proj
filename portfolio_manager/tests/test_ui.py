@@ -13,7 +13,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QPlainTextEdit, QPushButton
+    from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QPlainTextEdit, QPushButton
     from portfolio_manager.ui import ITEM_DATA, ManagerPanel, _scope_path
 except ModuleNotFoundError as error:
     if error.name != "PySide6":
@@ -84,8 +84,8 @@ class CoordinatorFixture:
     def reconcile_task(self, project_id, task_id, *, note):
         self.calls.append(("reconcile", project_id, task_id, note))
 
-    def review_effect(self, project_id, effect_id, *, status, note):
-        self.calls.append(("review_effect", project_id, effect_id, status, note))
+    def review_effect(self, project_id, effect_id, *, status, note, request_retry=False):
+        self.calls.append(("review_effect", project_id, effect_id, status, note, request_retry))
 
 
 class SupervisorFixture:
@@ -245,7 +245,8 @@ class ManagerPanelTests(unittest.TestCase):
 
     def test_uncertain_effect_review_requires_a_verified_outcome_and_note(self):
         self.coordinator.record["uncertain_effects"] = [
-            {"id": "effect-1", "action": "Upload fixture", "scope": "Exact fixture file", "cost_cad": 0}]
+            {"id": "effect-1", "action": "Upload fixture", "scope": "Exact fixture file", "cost_cad": 0,
+             "can_request_retry": True}]
         self.panel.refresh()
         self.wait_for(lambda: not self.panel.review_effect.isHidden())
 
@@ -261,14 +262,21 @@ class ManagerPanelTests(unittest.TestCase):
             self.assertFalse(save.isEnabled())
             choice = next(widget for widget in dialog.findChildren(QComboBox)
                           if widget.accessibleName() == "Verified external outcome")
+            retry = dialog.findChild(QCheckBox)
+            self.assertTrue(retry.isHidden())
+            choice.setCurrentIndex(choice.findData("failed_verified"))
+            self.assertFalse(retry.isHidden())
+            self.assertFalse(retry.isChecked())
+            retry.setChecked(True)
             choice.setCurrentIndex(choice.findData("verified"))
+            self.assertFalse(retry.isChecked())
             self.assertTrue(save.isEnabled())
             return QDialog.DialogCode.Accepted
 
         with patch.object(QDialog, "exec", new=verify_dialog):
             self.panel.review_effect.click()
         self.assertIn(("review_effect", "DEMO-001", "effect-1", "verified",
-                       "Verified receipt on the fixture website"), self.coordinator.calls)
+                       "Verified receipt on the fixture website", False), self.coordinator.calls)
 
     def test_interrupted_task_requires_owner_note_before_queueing(self):
         self.coordinator.record["milestones"] = [{

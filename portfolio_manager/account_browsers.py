@@ -84,7 +84,8 @@ class ReadOnlyNetworkBrowser(Browser):
             raise Denied('The upload form changed. Inspect the account page again.')
         self.observation = None
         return staged.send(command['coordinator'], command['account'], self.permissions,
-                           self.context.cookies([staged.target['url']]), authorize=command.get('authorize'))
+                           self.context.cookies([staged.target['url']]), authorize=command.get('authorize'),
+                           retry_of=command.get('retry_of'))
 
     def prepare_worker_upload(self, command):
         if self.preparing or not self.observation:
@@ -338,11 +339,11 @@ class AccountBrowsers:
         return self._submit(account, {'operation': 'stage_upload', 'observation': observation,
                                       'element': element, 'path': path})
 
-    def send_upload(self, account, review, *, authorize=None):
+    def send_upload(self, account, review, *, authorize=None, retry_of=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the attachment before sending it.')
         return self._submit(account, {'operation': 'send_upload', 'review': review, 'account': account,
-                                      'coordinator': self.coordinator, 'authorize': authorize})
+                                      'coordinator': self.coordinator, 'authorize': authorize, 'retry_of': retry_of})
 
     def stage_worker_upload(self, account, *, destination, field, path, preview=False):
         return self._submit(account, {'operation': 'worker_stage_upload', 'destination': destination,

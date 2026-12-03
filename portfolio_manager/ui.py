@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGroupBox, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter,
     QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -852,6 +852,9 @@ class ManagerPanel(QWidget):
         outcome.addItem('The action took effect', 'verified')
         outcome.addItem('The action did not take effect', 'failed_verified')
         layout.addWidget(outcome)
+        retry = QCheckBox('Request a new approval to retry this exact upload')
+        retry.hide()
+        layout.addWidget(retry)
         note = QPlainTextEdit()
         note.setPlaceholderText('Describe what you checked on the website in up to 2,000 characters.')
         note.setAccessibleName('Private verification note')
@@ -863,8 +866,13 @@ class ManagerPanel(QWidget):
 
         def update_save():
             save.setEnabled(bool(outcome.currentData() and 0 < len(note.toPlainText().strip()) <= 2000))
+            can_retry = outcome.currentData() == 'failed_verified' and action.currentData().get('can_request_retry')
+            retry.setVisible(bool(can_retry))
+            if not can_retry:
+                retry.setChecked(False)
 
         outcome.currentIndexChanged.connect(update_save)
+        action.currentIndexChanged.connect(update_save)
         note.textChanged.connect(update_save)
         controls.accepted.connect(dialog.accept)
         controls.rejected.connect(dialog.reject)
@@ -873,7 +881,9 @@ class ManagerPanel(QWidget):
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self._act(self.coordinator.review_effect, project_id, action.currentData()['id'],
                           status=outcome.currentData(), note=note.toPlainText().strip(),
-                          success='External outcome recorded.')
+                          request_retry=retry.isChecked(),
+                          success='External outcome recorded. Retry approval requested.' if retry.isChecked()
+                          else 'External outcome recorded.')
         finally:
             dialog.deleteLater()
 

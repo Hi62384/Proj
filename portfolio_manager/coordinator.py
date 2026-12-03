@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS effects (
 CREATE TABLE IF NOT EXISTS effect_reviews (
     effect_id TEXT PRIMARY KEY REFERENCES effects(id), owner_note TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS worker_upload_proposals (
+    request_id TEXT PRIMARY KEY REFERENCES requests(id), binding TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS history (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT, worker_id TEXT,
     kind TEXT NOT NULL, detail TEXT NOT NULL, created_at REAL NOT NULL
@@ -853,9 +856,6 @@ class Coordinator:
                        (request_id, pid, task_id, worker_id, kind, action, reason, scope, cost_cad,
                         consequences, after, lease['record_sha256'], now, now + ttl_seconds))
             if _upload_binding is not None:
-                db.execute("""CREATE TABLE IF NOT EXISTS worker_upload_proposals (
-                    request_id TEXT PRIMARY KEY REFERENCES requests(id), binding TEXT NOT NULL
-                )""")
                 db.execute('INSERT INTO worker_upload_proposals VALUES (?,?)', (request_id, _json(_upload_binding)))
             db.execute("UPDATE tasks SET status='waiting',checkpoint=?,updated_at=? WHERE project_id=? AND id=?",
                        (reason, now, pid, task_id))
@@ -896,7 +896,8 @@ class Coordinator:
             self._log(db, 'human_' + decision, request_id, project_id=row['project_id'], worker_id=row['worker_id'])
             return self._request(db.execute('SELECT * FROM requests WHERE id=?', (request_id,)).fetchone())
 
-    def begin_effect(self, worker_id, lease_token, *, approval_id, dedup_key, action, scope, cost_cad=0):
+    def begin_effect(self, worker_id, lease_token, *, approval_id, dedup_key, action, scope, cost_cad=0,
+                     _retry_of=None):
         """Reserve one exact owner-approved effect before the host dispatches it.
 
         Reservations start uncertain. An interruption never makes them eligible
@@ -914,6 +915,16 @@ class Coordinator:
             pid, task_id = lease['project_id'], lease['task_id']
             if self._control(db)['mode'] != 'human':
                 raise CoordinatorError('An external effect requires Human Available mode')
+            if _retry_of is not None:
+                prior_effect = db.execute("""SELECT e.* FROM effects e JOIN effect_reviews r ON r.effect_id=e.id
+                    WHERE e.id=? AND e.project_id=? AND e.task_id=? AND e.state='failed_verified'""",
+                                          (_retry_of, pid, task_id)).fetchone()
+                binding = db.execute('SELECT binding FROM worker_upload_proposals WHERE request_id=?',
+                                     (approval_id,)).fetchone()
+                if (not prior_effect or not binding or json.loads(binding['binding']).get('retry_of') != _retry_of
+                        or tuple(prior_effect[key] for key in ('action', 'scope', 'cost_cad')) != (action, scope, cost_cad)):
+                    raise CoordinatorError('A retry requires a verified failure and fresh approval for the exact action.')
+                dedup_key += ':' + _retry_of
             prior = db.execute('SELECT state FROM effects WHERE project_id=? AND dedup_key=?', (pid, dedup_key)).fetchone()
             if prior is not None or self._unreconciled_effect(db, pid):
                 raise CoordinatorError('An earlier effect must be reconciled and cannot be replayed')
@@ -944,7 +955,7 @@ class Coordinator:
             self._log(db, 'effect_' + status, effect_id, project_id=row['project_id'])
             return dict(db.execute('SELECT * FROM effects WHERE id=?', (effect_id,)).fetchone())
 
-    def review_effect(self, project_id, effect_id, *, status, note):
+    def review_effect(self, project_id, effect_id, *, status, note, request_retry=False):
         """Record the owner's provider check and release the task in one transaction."""
         summaries = {
             'verified': 'The owner checked the external provider and confirmed the approved action took effect.',
@@ -952,6 +963,8 @@ class Coordinator:
         }
         if status not in summaries:
             raise CoordinatorError('Choose the outcome you verified on the website.')
+        if type(request_retry) is not bool or (request_retry and status != 'failed_verified'):
+            raise CoordinatorError('A retry is available only after a verified failure.')
         note = _text(note, 'verification note', 2000)
         with self._database(write=True) as db:
             self._expire(db)
@@ -964,19 +977,47 @@ class Coordinator:
             if db.execute('SELECT 1 FROM leases WHERE project_id=?', (project_id,)).fetchone():
                 raise CoordinatorError('Wait for the active worker to release this project before recording the result.')
             summary, now = summaries[status], time.time()
+            retry_id = None
+            if request_retry:
+                retry_id = self._request_effect_retry(db, effect, now)
             db.execute('INSERT INTO effect_reviews VALUES (?,?)', (effect_id, note))
             db.execute('UPDATE effects SET state=?,evidence=?,updated_at=? WHERE id=?',
                        (status, summary, now, effect_id))
             requeued = False
             if not self._unreconciled_effect(db, project_id):
-                changed = db.execute("""UPDATE tasks SET status='queued',
+                changed = db.execute("""UPDATE tasks SET status=?,
                      checkpoint=? || CASE WHEN checkpoint IS NULL OR checkpoint='' THEN '' ELSE char(10) || checkpoint END,
                      updated_at=?
                      WHERE project_id=? AND id=? AND status IN ('blocked','reconcile')""",
-                                     (summary, now, project_id, effect['task_id']))
-                requeued = bool(changed.rowcount)
+                                     ('waiting' if retry_id else 'queued', summary, now, project_id, effect['task_id']))
+                if retry_id and not changed.rowcount:
+                    raise CoordinatorError('This task is no longer waiting for recovery.')
+                requeued = bool(changed.rowcount) and not retry_id
             self._log(db, 'effect_owner_' + status, effect_id, project_id=project_id)
-            return {'requeued': requeued}
+            return {'requeued': requeued, 'retry_request': retry_id} if retry_id else {'requeued': requeued}
+
+    def _request_effect_retry(self, db, effect, now):
+        table = db.execute("SELECT 1 FROM sqlite_master WHERE name='worker_upload_proposals'").fetchone()
+        binding = db.execute('SELECT binding FROM worker_upload_proposals WHERE request_id=?',
+                             (effect['approval_id'],)).fetchone() if table else None
+        if not binding:
+            raise CoordinatorError('This action has no saved upload proposal to retry.')
+        prior = db.execute('SELECT * FROM requests WHERE id=?', (effect['approval_id'],)).fetchone()
+        record = self._catalog()[0].get(effect['project_id'])
+        if (not record or _digest(_safe_path(self.niches, self.portfolio / record['path'])) != prior['record_sha256']):
+            raise CoordinatorError('The project changed since approval. Ask the worker for a new proposal.')
+        ident = uuid4().hex
+        db.execute("""INSERT INTO requests(id,project_id,task_id,worker_id,kind,action,reason,scope,
+            cost_cad,consequences,after_action,record_sha256,status,created_at,expires_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)""",
+                   (ident, prior['project_id'], prior['task_id'], prior['worker_id'], 'approval', prior['action'],
+                    'The owner verified the previous upload failed and requested a fresh approval for the same file.',
+                    prior['scope'], prior['cost_cad'], prior['consequences'], prior['after_action'],
+                    prior['record_sha256'], now, now + 3600))
+        db.execute('INSERT INTO worker_upload_proposals VALUES (?,?)',
+                   (ident, _json({**json.loads(binding['binding']), 'retry_of': effect['id']})))
+        self._log(db, 'human_request', ident, project_id=prior['project_id'], worker_id=prior['worker_id'])
+        return ident
 
     def reviewed_effects(self, project_id):
         with self._database() as db:
@@ -1053,8 +1094,10 @@ class Coordinator:
             tasks_by_id = self._tasks_by_id(db)
             verified = self._verified_projects(tasks_by_id)
             uncertain = {}
-            for row in db.execute("""SELECT id,project_id,task_id,action,scope,cost_cad,created_at
-                FROM effects WHERE state='uncertain' ORDER BY created_at"""):
+            for row in db.execute("""SELECT effects.id,project_id,task_id,action,scope,cost_cad,created_at,
+                worker_upload_proposals.request_id IS NOT NULL AS can_request_retry
+                FROM effects LEFT JOIN worker_upload_proposals ON effects.approval_id=worker_upload_proposals.request_id
+                WHERE state='uncertain' ORDER BY created_at"""):
                 uncertain.setdefault(row['project_id'], []).append(dict(row))
             reviewed = {row[0] for row in db.execute("""SELECT DISTINCT project_id FROM effects
                 JOIN effect_reviews ON effects.id=effect_reviews.effect_id""")}

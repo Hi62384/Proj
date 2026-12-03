@@ -108,7 +108,7 @@ class BrowserSite(BaseHTTPRequestHandler):
         if self.path in {'/receive-file', '/receive-uncertain'}:
             self.server.uploads.append((self.path, self.headers.get('Cookie', ''),
                                         self.rfile.read(int(self.headers['Content-Length']))))
-            if self.path == '/receive-uncertain':
+            if self.path == '/receive-uncertain' and not getattr(self.server, 'acknowledge_retry', False):
                 self.send_error(503)
                 return
             self.send_response(201)
@@ -126,7 +126,10 @@ class RealAccountBrowserTests(unittest.TestCase):
     def test_worker_upload_with_uncertain_result_resumes_after_owner_verification(self):
         self._check_worker_upload(uncertain=True)
 
-    def _check_worker_upload(self, *, uncertain):
+    def test_verified_failed_upload_retries_only_after_fresh_approval(self):
+        self._check_worker_upload(uncertain=True, retry=True)
+
+    def _check_worker_upload(self, *, uncertain, retry=False):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             repo = root / 'repo'
@@ -185,16 +188,35 @@ class RealAccountBrowserTests(unittest.TestCase):
                         self.assertIn(endpoint, effect['scope'])
                         self.assertEqual(len(site.uploads), 1)
                         restarted = Coordinator(repo, coordinator.db_path)
-                        result = restarted.review_effect(project['project_id'], effect['id'], status='verified',
-                                                         note='The synthetic provider recorded the uploaded bytes.')
-                        self.assertTrue(result['requeued'])
+                        if retry:
+                            with self.assertRaisesRegex(ValueError, 'only after a verified failure'):
+                                restarted.review_effect(project['project_id'], effect['id'], status='verified',
+                                                        request_retry=True, note='Fixture outcome')
+                        result = restarted.review_effect(project['project_id'], effect['id'],
+                            status='failed_verified' if retry else 'verified', request_retry=retry,
+                            note='The synthetic provider confirmed the outcome.')
+                        self.assertEqual(result['requeued'], not retry)
+                        if retry:
+                            fresh, = restarted.snapshot()['requests']
+                            self.assertNotEqual(fresh['id'], request['id'])
+                            self.assertEqual(fresh['scope'], request['scope'])
+                            self.assertIsNone(restarted.claim(worker['id']))
+                            self.assertEqual(len(site.uploads), 1)
+                            site.acknowledge_retry = True
+                            browsers.read(account, 'inspect').result(timeout=20)
+                            restarted.resolve_request(fresh['id'], 'approve')
                         resumed = coordinator.claim(worker['id'])
                         self.assertNotIn('synthetic provider', resumed['checkpoint'])
                     self.assertTrue(supervisor._run_turn(worker['id'], resumed, Event()), supervisor.status())
-                    self.assertEqual(len(site.uploads), 1)
+                    self.assertEqual(len(site.uploads), 2 if retry else 1)
                     self.assertIn(b'Exact approved attachment', site.uploads[0][2])
+                    if retry:
+                        self.assertIn(b'Exact approved attachment', site.uploads[1][2])
+                        self.assertEqual([item['status'] for item in browsers.upload_history(account)],
+                                         ['acknowledged', 'uncertain'])
                     with coordinator._database() as db:
-                        self.assertEqual(db.execute('SELECT state FROM effects').fetchone()['state'], 'verified')
+                        states = [row['state'] for row in db.execute('SELECT state FROM effects ORDER BY created_at')]
+                        self.assertEqual(states, ['failed_verified', 'verified'] if retry else ['verified'])
                     self.assertEqual(coordinator.snapshot()['projects'][0]['milestones'][0]['status'], 'completed')
                 finally:
                     supervisor.close()

@@ -1949,12 +1949,16 @@ class WorkspaceWindow(QMainWindow):
             parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
             milestone = self._milestone_values.get(ident)
             effort = meta.get('estimated_effort_hours')
+            started = managed.get('first_worker_claimed_at')
+            started_date = time.strftime('%Y-%m-%d', time.gmtime(started)) if isinstance(started, (int, float)) else ''
             details = [priority, status.title(),
                        'Task: ' + managed['current_task']['title'] if managed.get('current_task') else '',
                        'Worker: ' + managed['worker_id'] if managed.get('worker_id') else '',
                        'Checkpoint: ' + managed['checkpoint'] if managed.get('checkpoint') else '',
                        f'{milestone:g}% of milestone weight verified' if milestone is not None else '',
                        f'~{effort:g} hours estimated' if type(effort) in (int, float) and 0 < effort <= 100000 else '',
+                       'Created ' + meta['created_date'] if meta.get('created_date') else '',
+                       'First worker claim ' + started_date + ' (UTC)' if started_date else '',
                        'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
                        (('Deadline ' if finished else 'Overdue ' if due < today else 'Due ') + due)
                        if due else ('No deadline' if not finished else ''),

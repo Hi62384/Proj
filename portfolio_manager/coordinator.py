@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS task_timeout_retries (
     project_id TEXT NOT NULL, task_id TEXT NOT NULL, attempts INTEGER NOT NULL,
     PRIMARY KEY(project_id, task_id)
 );
+CREATE TABLE IF NOT EXISTS project_worker_starts (
+    project_id TEXT PRIMARY KEY, first_claimed_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_worker_start_migration (id INTEGER PRIMARY KEY CHECK(id=1));
 CREATE TABLE IF NOT EXISTS requests (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL,
     worker_id TEXT NOT NULL, kind TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL,
@@ -147,6 +151,14 @@ class Coordinator:
             db.executescript(_SCHEMA)
             db.execute('INSERT OR IGNORE INTO settings(id,mode,stopped,emergency,max_workers) VALUES (1,?,0,0,?)',
                        ('afk', max_workers))
+        with self._database(write=True) as db:
+            if not db.execute('SELECT 1 FROM project_worker_start_migration WHERE id=1').fetchone():
+                db.execute('''INSERT OR IGNORE INTO project_worker_starts(project_id,first_claimed_at)
+                              SELECT history.project_id, MIN(history.created_at) FROM history
+                              JOIN workers ON workers.id=history.worker_id
+                              WHERE history.kind='claimed' AND workers.kind='background' AND history.project_id IS NOT NULL
+                              GROUP BY history.project_id''')
+                db.execute('INSERT INTO project_worker_start_migration VALUES (1)')
 
     @contextmanager
     def _database(self, *, write=False):
@@ -524,6 +536,8 @@ class Coordinator:
                 now = time.time()
                 db.execute('INSERT INTO leases VALUES (?,?,?,?,?,?,?)',
                            (pid, task['id'], worker_id, token, record_path, record['content_sha256'], now + self.lease_seconds))
+                if worker['kind'] == 'background':
+                    db.execute('INSERT OR IGNORE INTO project_worker_starts VALUES (?,?)', (pid, now))
                 db.execute("UPDATE tasks SET status='working',updated_at=? WHERE project_id=? AND id=?", (now, pid, task['id']))
                 db.execute('UPDATE workers SET heartbeat_at=?,last_error=NULL WHERE id=?', (now, worker_id))
                 self._log(db, 'claimed', task['id'], project_id=pid, worker_id=worker_id)
@@ -1113,6 +1127,7 @@ class Coordinator:
             leases = {row['project_id']: row for row in db.execute('SELECT * FROM leases')}
             worker_leases = {row['worker_id']: row for row in leases.values()}
             tasks_by_id = self._tasks_by_id(db)
+            started = dict(db.execute('SELECT project_id,first_claimed_at FROM project_worker_starts').fetchall())
             verified = self._verified_projects(tasks_by_id)
             uncertain = {}
             for row in db.execute("""SELECT effects.id,project_id,task_id,action,scope,cost_cad,created_at,
@@ -1142,6 +1157,7 @@ class Coordinator:
                          and pid not in uncertain and not any(row['status'] == 'reconcile' for row in rows)
                          and (not rows or self._ready_task(record, rows) is not None))
                 projects.append(self._project_view(record, rows, leases.get(pid), ready, pid in verified, pid in uncertain))
+                projects[-1]['first_worker_claimed_at'] = started.get(pid)
                 projects[-1]['uncertain_effects'] = uncertain.get(pid, [])
                 projects[-1]['has_effect_reviews'] = pid in reviewed
                 if control['stopped']:

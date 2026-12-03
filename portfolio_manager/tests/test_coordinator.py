@@ -85,6 +85,27 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaises(CoordinatorError):
             self.manager.register('../niches/agency')
 
+    def test_first_background_claim_is_durable_and_manual_setup_is_not_counted(self):
+        manual = self.manager.register('agency', kind='manual')['id']
+        setup = self.manager.claim(manual, project_id='TST-001')
+        self.assertIsNone(self.row('TST-001')['first_worker_claimed_at'])
+        self.manager.finish(manual, setup['lease_token'], outcome='retry', summary='Setup only')
+        background = self.worker()
+        first = self.manager.claim(background, project_id='TST-001')
+        timestamp = self.row('TST-001')['first_worker_claimed_at']
+        self.assertIsInstance(timestamp, float)
+        self.manager.finish(background, first['lease_token'], outcome='retry', summary='Continue local work')
+        second = self.manager.claim(background, project_id='TST-001')
+        self.assertEqual(self.row('TST-001')['first_worker_claimed_at'], timestamp)
+        self.manager.finish(background, second['lease_token'], outcome='retry', summary='Continue')
+        with self.manager._database(write=True) as db:
+            db.execute('DELETE FROM project_worker_starts WHERE project_id=?', ('TST-001',))
+            db.execute('DELETE FROM project_worker_start_migration WHERE id=1')
+        reopened = Coordinator(self.repo, self.manager.db_path)
+        row = next(row for row in reopened.snapshot()['projects'] if row['id'] == 'TST-001')
+        self.assertGreater(row['first_worker_claimed_at'], 0)
+        self.assertGreaterEqual(row['first_worker_claimed_at'], timestamp)
+
     def test_catalogue_cache_ignores_project_samples_but_observes_record_changes(self):
         old=self.records['TST-001']
         record=old.parent.parent/'tst-001-product'/'project.md'

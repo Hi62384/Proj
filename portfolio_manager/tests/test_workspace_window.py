@@ -1302,7 +1302,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(window.select(path))
             window._managed_project_values = {'DEMO-090': {
                 'status': 'waiting', 'worker_id': 'worker-1',
-                'current_task': {'title': 'Prepare draft'}, 'checkpoint': 'Awaiting review'}}
+                'current_task': {'title': 'Prepare draft'}, 'checkpoint': 'Awaiting review',
+                'first_worker_claimed_at': 946684800.0}}
             window.work_status.setCurrentText('Waiting')
             rows = window._working_rows(set())
             self.assertEqual(len(rows), 1)
@@ -1310,6 +1311,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('Task: Prepare draft', rows[0][5])
             self.assertIn('Worker: worker-1', rows[0][5])
             self.assertIn('Checkpoint: Awaiting review', rows[0][5])
+            self.assertIn('First worker claim 2000-01-01 (UTC)', rows[0][5])
             window.work_status.setCurrentText('Queued')
             self.assertEqual(window._working_rows(set()), [])
             window._test_close()

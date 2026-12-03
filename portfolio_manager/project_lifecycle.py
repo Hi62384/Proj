@@ -248,6 +248,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 "marketing_links": marketing,
                 "other_links": other,
                 "source_project": path.relative_to(repo).as_posix(),
+                "parent_project": meta.get("parent_project"),
                 "income_model": model,
             }
             for field in ("platform_tags", "platforms_proposed", "platforms_approved",

@@ -157,6 +157,14 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.path.unlink()
         self.assertEqual(len(read_completions(self.repo)), 1)
 
+    def test_completion_receipt_preserves_parent_identity(self):
+        _record(self.repo, 'DEMO-100')
+        meta, body = parse_project(self.path.read_text())
+        meta['parent_project'] = 'DEMO-100'
+        self.write(meta, body)
+        self.complete()
+        self.assertEqual(read_completions(self.repo)[0]['parent_project'], 'DEMO-100')
+
     def test_completed_project_can_be_reopened_and_receipt_revoked(self):
         self.complete()
         set_phase(self.repo, self.selection, "working_phase_2")

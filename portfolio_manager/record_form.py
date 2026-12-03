@@ -70,13 +70,21 @@ def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False,
     timer.timeout.connect(poll)
 
     def apply():
+        if dialog.pending:
+            return
         values = [field.toPlainText() if isinstance(field, QPlainTextEdit) else field.text() for field in editors]
         checked = confirmed.isChecked() if confirmed is not None else False
         if executor is not None:
             dialog.pending = True
             buttons.setEnabled(False)
             error.setText('Saving…')
-            pending.append(executor.submit(save, values, checked))
+            try:
+                pending.append(executor.submit(save, values, checked))
+            except RuntimeError as exc:
+                dialog.pending = False
+                buttons.setEnabled(True)
+                error.setText(str(exc)[:400] or 'Save could not start.')
+                return
             timer.start()
             return
         try:

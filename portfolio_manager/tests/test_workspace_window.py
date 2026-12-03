@@ -585,8 +585,9 @@ class WorkspaceWindowTests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication, QDialogButtonBox
         from portfolio_manager.record_form import edit_record
         release, started = threading.Event(), threading.Event()
-        observations = []
+        observations, calls = [], []
         def save(values, _):
+            calls.append(values[0])
             started.set()
             release.wait(5)
             return values[0]
@@ -595,6 +596,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             observations.append((started.is_set(), dialog.isVisible(), dialog.pending))
             dialog.reject()
             observations.append(dialog.isVisible())
+            dialog.findChild(QDialogButtonBox).accepted.emit()
             release.set()
         def submit():
             dialog = QApplication.activeModalWidget()
@@ -605,6 +607,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             saved, result = edit_record(None, 'Fixture', [('Value', 'ready', False)], save, executor=pool)
         self.assertEqual((saved, result), (True, 'ready'))
         self.assertEqual(observations, [(True, True, True), True])
+        self.assertEqual(calls, ['ready'])
 
     def test_async_record_save_error_keeps_input_for_retry(self):
         from concurrent.futures import ThreadPoolExecutor

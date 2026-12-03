@@ -28,9 +28,10 @@ class PrivateDraftTests(unittest.TestCase):
         folder = host.private_projects.work_folder(project)
         source = folder / 'README.md'
         source.write_text('Old private content\n', encoding='utf-8')
+        (folder / 'support.py').write_text('FLAG = "private local fixture"\n', encoding='utf-8')
         candidate = json.dumps({'files': [
             {'path': 'README.md', 'content': 'Updated private content\n'},
-            {'path': 'test_update.py', 'content': 'import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n'}],
+            {'path': 'test_update.py', 'content': 'import unittest, support\nclass T(unittest.TestCase):\n def test_ok(self): self.assertEqual(support.FLAG, "private local fixture")\n'}],
             'notes': 'Updated one reviewed file.'})
         prompts = []
         def turn(ident, stage, prompt, stop, emit, save):
@@ -45,8 +46,12 @@ class PrivateDraftTests(unittest.TestCase):
             try:
                 original = source.read_bytes().decode('utf-8')
                 expected = hashlib.sha256(original.encode('utf-8')).hexdigest()
+                def verify(snapshot, stop):
+                    self.assertEqual((snapshot.root / 'bundle' / 'support.py').read_text(),
+                                     'FLAG = "private local fixture"\n')
+                    return 1
                 with patch.object(drafts, '_enqueue'), \
-                     patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1), \
+                     patch('portfolio_manager.development.BubblewrapVerifier.run', side_effect=verify), \
                      patch('portfolio_manager.runner_wsl._owner_config', return_value=None):
                     job = drafts.start_replacement(project, 'Improve this README', source,
                                                    expected_sha256=expected)
@@ -57,6 +62,7 @@ class PrivateDraftTests(unittest.TestCase):
                 self.assertEqual(drafts.latest(project)['auto_apply'], 2)
                 self.assertIn('README.md', prompts[0])
                 self.assertIn(expected, prompts[0])
+                self.assertNotIn('private local fixture', prompts[0])
                 row = drafts.latest(project)
                 self.assertEqual(drafts.latest_check(project)['status'], 'passed', drafts.latest_check(project))
                 self.assertEqual((row['status'], row['auto_apply'], row['replace_path']),
@@ -95,6 +101,12 @@ class PrivateDraftTests(unittest.TestCase):
                     job = drafts.start_replacement(project, 'Update the README', source,
                                                    expected_sha256=expected)
                     drafts._run(job, Event())
+                support = source.parent / 'support.py'
+                prior_support = support.read_bytes()
+                support.write_text('FLAG = "changed after test"\n', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'project source changed after testing'):
+                    drafts.preview_application(project)
+                support.write_bytes(prior_support)
                 source.write_text('Owner changed this after review\n', encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'changed after review'):
                     drafts.preview_application(project)

@@ -71,6 +71,9 @@ class PrivateDrafts:
                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, job_id TEXT NOT NULL,
                 status TEXT NOT NULL, detail TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
                 tests_run INTEGER NOT NULL, created_at TEXT NOT NULL)''')
+            check_columns = {row['name'] for row in db.execute('PRAGMA table_info(private_draft_checks)')}
+            if 'input_manifest' not in check_columns:
+                db.execute("ALTER TABLE private_draft_checks ADD COLUMN input_manifest TEXT NOT NULL DEFAULT '[]'")
             db.execute('''CREATE TABLE IF NOT EXISTS private_draft_applications (
                 project_id TEXT NOT NULL, job_id TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
                 status TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -452,7 +455,14 @@ class PrivateDrafts:
         with self.coordinator._database() as db:
             row = db.execute('SELECT * FROM private_draft_checks WHERE project_id=? ORDER BY rowid DESC LIMIT 1',
                              (project_id,)).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        result = dict(row)
+        try:
+            result['input_manifest'] = json.loads(result['input_manifest'])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            result['input_manifest'] = []
+        return result
 
     @staticmethod
     def _apply_staging(root, job_id, name):
@@ -584,6 +594,17 @@ class PrivateDrafts:
             raise ValueError('The file draft did not include the complete reviewed replacement target.')
         if replace_path:
             recorded.append(('__replace_baseline__/' + replace_path, row['replace_sha256']))
+        input_manifest = check.get('input_manifest', [])
+        if not isinstance(input_manifest, list):
+            raise ValueError('The isolated test input manifest is invalid.')
+        for item in input_manifest:
+            if (not isinstance(item, (list, tuple)) or len(item) != 2 or
+                    not isinstance(item[0], str) or not re.fullmatch('[a-f0-9]{64}', str(item[1]))):
+                raise ValueError('The isolated test input manifest is invalid.')
+            current = safe_path(project_folder, item[0])
+            if not current.is_file() or hashlib.sha256(current.read_bytes()).hexdigest() != item[1]:
+                raise ValueError('A private project source changed after testing. Rerun the isolated draft tests.')
+            recorded.append(('__project_input__/' + item[0], item[1]))
         snapshot = hashlib.sha256(json.dumps(recorded, ensure_ascii=False).encode('utf-8')).hexdigest()
         if snapshot != check['snapshot_sha256']:
             raise ValueError('The draft changed since testing. Run its isolated tests again.')
@@ -746,6 +767,49 @@ class PrivateDrafts:
         self._update(job_id, auto_apply=4, detail='The prior private file version was restored from its recovery copy.')
         return {'path': row['replace_path'], 'sha256': row['replace_sha256']}
 
+    @staticmethod
+    def _project_test_inputs(project_folder, output_names):
+        """Snapshot bounded local source files without sending them to hosted Codex."""
+        from portfolio_autopilot.codex_relay.config import safe_path
+        extensions = {'.py', '.js', '.mjs', '.cjs', '.html', '.css', '.md', '.txt', '.csv',
+                      '.json', '.toml', '.yaml', '.yml', '.xml', '.sql'}
+        ignored_directories = {'.draft-apply', '.git', 'graphical-exports'}
+        outputs = {name.casefold() for name in output_names}
+        manifest, total = [], 0
+        for directory, folders, files in os.walk(project_folder, followlinks=False):
+            base = Path(directory)
+            relative_base = base.relative_to(project_folder)
+            folders[:] = [name for name in folders if not (
+                (not relative_base.parts and name in ignored_directories) or
+                (not relative_base.parts and name.startswith('draft-files-')))]
+            for name in folders:
+                child = base / name
+                if linked_input(child):
+                    raise ValueError('A linked private project folder cannot enter the test snapshot.')
+            for name in files:
+                relative = (relative_base / name).as_posix()
+                if (not relative_base.parts and name.startswith('draft-')) or relative.casefold() in outputs:
+                    continue
+                if Path(name).suffix.lower() not in extensions:
+                    continue
+                safe = safe_path(project_folder, relative)
+                if safe.stat().st_size > 250000:
+                    raise ValueError('A private project source file exceeds the 250 KB test snapshot limit.')
+                raw = safe.read_bytes()
+                try:
+                    text = raw.decode('utf-8')
+                except UnicodeError:
+                    raise ValueError('Private project test inputs must be UTF-8 text.') from None
+                if b'\x00' in raw:
+                    raise ValueError('A private project test input is not supported text.')
+                if SENSITIVE_TEXT.search(text):
+                    continue
+                total += len(raw)
+                if total > 2_000_000 or len(manifest) >= 100:
+                    raise ValueError('The private project exceeds the isolated test context limits (2 MB, 100 files).')
+                manifest.append((relative, raw))
+        return sorted(manifest)
+
     def _check_files(self, row, stop, *, verifier=None):
         from portfolio_autopilot.codex_relay.config import safe_path
         from .development import BubblewrapVerifier, CandidateTestFailure, DevelopmentError, _test_kind
@@ -754,6 +818,7 @@ class PrivateDrafts:
         project_id, job_id = row['project_id'], row['id']
         check_id, snapshot_hash, count, status = uuid4().hex, '', 0, 'failed'
         test_failure, feedback = False, ''
+        input_manifest = []
         detail = 'Draft tests did not complete.'
         try:
             plan = self._file_plan(row['result'])
@@ -763,6 +828,7 @@ class PrivateDrafts:
                 raise ValueError('This draft contains no supported Python unittest or Node test files.')
             project_folder = self.projects.work_folder(project_id)
             source = safe_path(project_folder, 'draft-files-' + job_id + '/DRAFT_NOTES.md').parent
+            project_inputs = self._project_test_inputs(project_folder, names)
             root = self.coordinator.db_path.parent
             snapshots = _ensure_private_dir(root / 'private-draft-checks', root)
             with tempfile.TemporaryDirectory(prefix='check-', dir=snapshots) as temporary:
@@ -789,9 +855,17 @@ class PrivateDrafts:
                     _ensure_private_dir(target.parent, bundle)
                     target.write_bytes(raw)
                     recorded.append((name, hashlib.sha256(raw).hexdigest()))
+                for name, raw in project_inputs:
+                    if stop.is_set() or _stopped(self.coordinator):
+                        raise InterruptedError('The draft check was stopped.')
+                    target = safe_path(bundle, name)
+                    _ensure_private_dir(target.parent, bundle)
+                    target.write_bytes(raw)
+                    input_manifest.append((name, hashlib.sha256(raw).hexdigest()))
                 snapshot_files = list(recorded)
                 if row.get('replace_path'):
                     snapshot_files.append(('__replace_baseline__/' + row['replace_path'], row['replace_sha256']))
+                snapshot_files.extend(('__project_input__/' + name, digest) for name, digest in input_manifest)
                 snapshot_hash = hashlib.sha256(json.dumps(snapshot_files, ensure_ascii=False).encode('utf-8')).hexdigest()
                 config = _owner_config() if os.name == 'nt' else None
                 distro = (config[0] if config else os.environ.get('PORTFOLIO_GRAPHICAL_WSL_DISTRO', 'Ubuntu')) if os.name == 'nt' else None
@@ -805,6 +879,10 @@ class PrivateDrafts:
                     file = safe_path(source, name)
                     if not file.is_file() or file.stat().st_size > 250000 or hashlib.sha256(file.read_bytes()).hexdigest() != expected:
                         raise ValueError('A draft file changed during testing; the result cannot verify the current draft.')
+                for name, raw in project_inputs:
+                    file = safe_path(project_folder, name)
+                    if not file.is_file() or file.read_bytes() != raw:
+                        raise ValueError('A private project source changed during testing; the result is stale.')
                 if stop.is_set() or _stopped(self.coordinator):
                     raise InterruptedError('The draft check was stopped.')
                 status = 'passed'
@@ -818,8 +896,11 @@ class PrivateDrafts:
         finally:
             try:
                 with self.coordinator._database(write=True) as db:
-                    db.execute('INSERT INTO private_draft_checks VALUES (?,?,?,?,?,?,?,?)',
-                               (check_id, project_id, job_id, status, detail, snapshot_hash, count, _now()))
+                    db.execute('''INSERT INTO private_draft_checks
+                        (id,project_id,job_id,status,detail,snapshot_sha256,tests_run,created_at,input_manifest)
+                        VALUES (?,?,?,?,?,?,?,?,?)''',
+                        (check_id, project_id, job_id, status, detail, snapshot_hash, count, _now(),
+                         json.dumps(input_manifest, ensure_ascii=False)))
             finally:
                 with self.lock:
                     self.checks.pop(project_id, None)

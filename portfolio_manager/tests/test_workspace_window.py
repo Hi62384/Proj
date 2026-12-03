@@ -901,6 +901,43 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) + bar.height())
             window._test_close()
 
+    def test_account_child_completion_refreshes_parent_progress(self):
+        from business_portfolio.tools.build_browser import parse_project
+        from portfolio_manager.project_management import create_project
+        from portfolio_manager.project_lifecycle import set_phase
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-096')
+            self._copy_templates(repo)
+            window = self._open_window(repo, root / 'state')
+            accounts = window.host.income_accounts
+            account = accounts.create('N-demo', 'Account')
+            parent = create_project(repo, 'business_portfolio/niches/demo', 'Parent', accounts=accounts, account_id=account)
+            child = create_project(repo, 'business_portfolio/niches/demo', 'Child', accounts=accounts, parent_project=parent['id'])
+            for project, phase in ((parent, 'working_phase_2'), (child, 'working_phase_4')):
+                path = repo / project['path']
+                meta, body = parse_project(path.read_text(encoding='utf-8'))
+                meta.update(project_phase=phase, draft=False)
+                path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+            window._entries_ready = False
+            window._entry_future = window._pool.submit(window._load_navigation_entries, repo)
+            window._entry_future.result(timeout=10)
+            window.sync()
+            self.assertTrue(window.select(parent['path']))
+            before = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
+            self.assertEqual(before[3], 50)
+            set_phase(repo, child['path'], 'complete', actor='codex', description='Fixture completion',
+                      evidence='Fixture verified', sale_urls=['https://example.test/access'],
+                      marketing_urls=['https://example.test/promo'], accounts=accounts)
+            window._entries_ready = False
+            window._entry_future = window._pool.submit(window._load_navigation_entries, repo)
+            window._entry_future.result(timeout=10)
+            window.sync()
+            after = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
+            self.assertEqual(after[3], 62)
+            window._test_close()
+
     def test_nested_progress_counts_each_project_once(self):
         from portfolio_manager.workspace_window import hierarchy_project_progress
         projects = {'P': {'id': 'P', 'workflow_version': 3, 'project_phase': 'working_phase_2'},

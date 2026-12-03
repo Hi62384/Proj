@@ -662,8 +662,10 @@ if not result.wasSuccessful() or result.testsRun != 1:
         config = SimpleNamespace(execution_backend='native')
         claim = {'project_id': 'DEMO-001', 'task': {'title': 'Implement', 'criteria': 'Return the expected value'}}
         verifier = Mock(run=Mock(return_value=1))
+        workspace.recovery_warnings = ['Some retained files exceeded the total workspace limit.']
 
         def codex_turn(_config, prompt, restricted, *_args):
+            self.assertIn('total workspace limit', json.loads(prompt)['recovery_warnings'][0])
             self.assertIn('demo/extra/value.py', json.loads(prompt)['editable_paths'])
             self.assertNotIn('demo/extra/value.py', restricted.paths)
             self.implement(workspace)

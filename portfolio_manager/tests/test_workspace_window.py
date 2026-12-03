@@ -280,6 +280,13 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertFalse(dialog.preview.pixmap().isNull())
                 dialog.refresh()
                 command.assert_called_once()
+            with patch.object(window.host.graphical, 'active', return_value=False), patch.object(
+                    window.host.graphical, 'busy', return_value=True), patch.object(
+                    window.host.graphical, 'cleanup_error', return_value='Worker shutdown could not be confirmed.'):
+                dialog.refresh()
+                self.assertIn('shutdown could not be confirmed', dialog.status.text())
+                self.assertFalse(dialog.stop.isEnabled())
+                self.assertFalse(dialog.open.isEnabled())
             dialog.close()
             window._test_close()
 

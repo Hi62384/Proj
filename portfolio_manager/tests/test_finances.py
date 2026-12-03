@@ -63,6 +63,12 @@ class FinanceTests(unittest.TestCase):
         result = self.finance.report(self.project)['recurring_last_month']
         self.assertEqual(result['month'], previous.strftime('%Y-%m'))
         self.assertEqual(result['amounts']['CAD'], 100 * SCALE)
+        self.finance.record(self.project, kind='revenue', reference='usd', occurred=recorded,
+                            amount='50', cadence='recurring', currency='USD')
+        self.finance.void(self.project, 'revenue', 'recurring')
+        result = self.finance.report(self.project)['recurring_last_month']['amounts']
+        self.assertNotIn('CAD', result)
+        self.assertEqual(result['USD'], 50 * SCALE)
 
     def test_invoice_credit_partial_payment_and_audited_void(self):
         self._record(self.project, 'invoice', 'billing/10', 100)

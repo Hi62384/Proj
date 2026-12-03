@@ -189,6 +189,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             collect()
             self.assertIn('Fixture account', panel.title.text())
             self.assertIn('1,200 input tokens', panel.status.text())
+            self.assertIn('CAD 150/month', panel.status.text())
+            self.assertIn('Sustainability and expenses require separate review', panel.status.text())
             panel.add.click()
             dialog = panel.dialog[1]
             dialog.kind.setCurrentIndex(dialog.kind.findData('payment'))

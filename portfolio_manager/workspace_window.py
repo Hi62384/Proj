@@ -677,7 +677,8 @@ class WorkspaceWindow(QMainWindow):
         self.work_due.currentIndexChanged.connect(self._refresh_work_filter)
         self.work_status = QComboBox()
         self.work_status.setAccessibleName('Working projects status')
-        self.work_status.addItems(['Any status', 'Working', 'Queued', 'Waiting', 'Blocked', 'Active', 'Planning', 'Finished'])
+        self.work_status.addItems(['Any status', 'Working', 'Queued', 'Waiting', 'Blocked',
+                                   'Active', 'Planning', 'Paused', 'Discontinued', 'Finished'])
         self.work_status.currentIndexChanged.connect(self._refresh_work_filter)
         work_filters = QHBoxLayout()
         for control in (self.work_priority, self.work_due, self.work_status):

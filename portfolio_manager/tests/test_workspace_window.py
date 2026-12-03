@@ -1502,6 +1502,10 @@ class WorkspaceWindowTests(unittest.TestCase):
             account = window.host.income_accounts.create('N-demo', 'Active account')
             with window.host.coordinator._database(write=True) as db:
                 db.execute("UPDATE income_accounts SET status='active' WHERE id=?", (account,))
+            paused = window.host.income_accounts.create('N-demo', 'Paused account')
+            window.host.income_accounts.update_status(paused, 'paused', expected='planning')
+            discontinued = window.host.income_accounts.create('N-demo', 'Discontinued account')
+            window.host.income_accounts.update_status(discontinued, 'discontinued', expected='planning')
             window._account_rows = window.host.income_accounts.list()
             projects, paths = window._working_record_catalog()
             projects['DEMO-090'].update(title='Alphabetically first', due_date='2099-01-01')
@@ -1514,6 +1518,10 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('Active account', rows[-1][5])
             window.work_status.setCurrentText('Active')
             self.assertEqual([row[1] for row in window._working_rows({'DEMO-090'})], [account])
+            window.work_status.setCurrentText('Paused')
+            self.assertEqual([row[1] for row in window._working_rows(set())], [paused])
+            window.work_status.setCurrentText('Discontinued')
+            self.assertEqual([row[1] for row in window._working_rows(set())], [discontinued])
             window._test_close()
 
     def test_working_projects_wrap_at_list_width_after_resize(self):

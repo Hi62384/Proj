@@ -122,6 +122,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('Evidence: verified fixture', text)
             self.assertIn(str(retained), text)
             self.assertIn('Old project', text)
+            with patch('portfolio_manager.workspace_window.QInputDialog.getItem',
+                       return_value=('DEMO-001 · New project', True)), \
+                 patch('portfolio_manager.workspace_window.QDesktopServices.openUrl', return_value=True) as opened:
+                window.open_completed_files.click()
+            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), retained)
             window._test_close()
 
     def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):

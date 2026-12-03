@@ -9,8 +9,8 @@ import re
 import sqlite3
 import time
 
-from PySide6.QtCore import QEvent, QRect, QSize, QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QIcon, QImageReader, QPainter, QPixmap, QTextOption
+from PySide6.QtCore import QEvent, QRect, QSize, QSignalBlocker, Qt, QTimer, QUrl
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QImageReader, QPainter, QPixmap, QTextOption
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter, QTextBrowser,
                                QSizePolicy, QStackedWidget, QStyle, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -730,6 +730,9 @@ class WorkspaceWindow(QMainWindow):
         self.account_history.setReadOnly(True)
         self.account_history.setMaximumHeight(145)
         accounts_layout.addRow(self.account_history)
+        self.open_completed_files = QPushButton('Open completed project files…')
+        self.open_completed_files.clicked.connect(self._open_completed_account_files)
+        accounts_layout.addRow(self.open_completed_files)
         self.account_choice.currentIndexChanged.connect(self._show_income_account)
         self.new_account_project = QPushButton('New project for this account')
         self.new_account_project.clicked.connect(lambda: self._new_project(for_account=True))
@@ -2351,6 +2354,29 @@ class WorkspaceWindow(QMainWindow):
             if isinstance(record, str) and record:
                 lines.extend(('', 'Completed project record:', record))
         self.account_history.setPlainText('\n'.join(lines))
+
+    def _open_completed_account_files(self):
+        account = self.account_choice.currentData()
+        if not account:
+            return
+        choices = []
+        base = self.host.repo / 'business_portfolio' / '.local' / 'account_completions'
+        for project in self.host.income_accounts.completed_projects(account):
+            project_id = project.get('id', '')
+            if not isinstance(project_id, str) or not re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', project_id):
+                continue
+            folder = base / project_id / 'original' / 'work'
+            if folder.is_dir() and folder.resolve().is_relative_to(base.resolve()):
+                choices.append((f"{project_id} · {project.get('title', project_id)}", folder))
+        if not choices:
+            self.notice.setText('No retained files are available for this account.')
+            return
+        selected, accepted = QInputDialog.getItem(self, 'Completed project files', 'Choose a project:',
+                                                   [name for name, _ in choices], 0, False)
+        if accepted:
+            folder = next(path for name, path in choices if name == selected)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                self.notice.setText('Could not open the retained project folder.')
 
     def _edit_schedules(self):
         from .schedule_dialog import ScheduleDialog

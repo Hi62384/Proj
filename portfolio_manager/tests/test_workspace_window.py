@@ -1042,6 +1042,16 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertIn('Reviewed portion', turn.call_args.args[2])
                 self.assertNotIn('Draft text', turn.call_args.args[2])
             self.assertEqual(len(list(host.private_projects.work_folder(ident).glob('draft-*.md'))), 2)
+            result = json.dumps({'files': [{'path': 'hello.py', 'content': 'print(1)\n'}], 'notes': 'Unverified'})
+            panel._refresh_draft()
+            with patch.object(host.private_drafts, 'turn', return_value={'kind': 'result', 'summary': result}), \
+                 patch.object(QInputDialog, 'getMultiLineText', return_value=('Prepare files', True)):
+                panel.start_files.click()
+                deadline = time.monotonic() + 5
+                while host.private_drafts.latest(ident)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+                    time.sleep(.02)
+            bundle = host.private_projects.work_folder(ident) / ('draft-files-' + host.private_drafts.latest(ident)['id'])
+            self.assertEqual((bundle / 'hello.py').read_text(), 'print(1)\n')
             window._test_close()
 
     def test_private_draft_activity_appears_in_working_projects_without_exposing_task(self):

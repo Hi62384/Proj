@@ -69,7 +69,11 @@ class PrivateProjectPanel(QWidget):
         self.start_draft = QPushButton('Prepare private draft with Codex…')
         self.start_draft.clicked.connect(self._start_draft)
         self.continue_draft = QPushButton('Draft from a private file…')
-        self.continue_draft.clicked.connect(self._start_from_file)
+        self.continue_draft.clicked.connect(lambda: self._start_from_file())
+        self.start_files = QPushButton('Prepare private files with Codex…')
+        self.start_files.clicked.connect(lambda: self._start_draft(mode='files'))
+        self.start_files_from_file = QPushButton('Prepare files from a private file…')
+        self.start_files_from_file.clicked.connect(lambda: self._start_from_file(mode='files'))
         self.resume_draft = QPushButton('Resume draft')
         self.resume_draft.clicked.connect(self._resume_draft)
         self.stop_draft = QPushButton('Stop draft')
@@ -77,6 +81,10 @@ class PrivateProjectPanel(QWidget):
         for button in (self.start_draft, self.continue_draft, self.resume_draft, self.stop_draft):
             draft_actions.addWidget(button)
         layout.addLayout(draft_actions)
+        files_actions = QHBoxLayout()
+        files_actions.addWidget(self.start_files)
+        files_actions.addWidget(self.start_files_from_file)
+        layout.addLayout(files_actions)
         self.draft_status = QLabel()
         self.draft_status.setTextFormat(Qt.TextFormat.PlainText)
         self.draft_status.setWordWrap(True)
@@ -140,19 +148,22 @@ class PrivateProjectPanel(QWidget):
 
     def _refresh_draft(self):
         if not self.drafts or not self.ident:
-            for button in (self.start_draft, self.continue_draft, self.resume_draft, self.stop_draft):
+            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file, self.resume_draft, self.stop_draft):
                 button.hide()
             return
         row = self.drafts.latest(self.ident)
         state = row['status'] if row else ''
         live = state in {'queued', 'running'}
-        self.start_draft.setVisible(not live)
-        self.continue_draft.setVisible(not live)
-        self.resume_draft.setVisible(state in {'failed', 'interrupted'})
+        can_start = not live and bool(self.record) and self.record['state'] != 'complete'
+        self.start_draft.setVisible(can_start)
+        self.continue_draft.setVisible(can_start)
+        self.start_files.setVisible(can_start)
+        self.start_files_from_file.setVisible(can_start)
+        self.resume_draft.setVisible(can_start and state in {'failed', 'interrupted'})
         self.stop_draft.setVisible(live)
         self.draft_status.setText((state.title() + ' · ' + row['detail']) if row else '')
 
-    def _start_draft(self, context=''):
+    def _start_draft(self, context='', *, mode='text'):
         if not isinstance(context, str):
             context = ''
         ident = self.ident
@@ -161,12 +172,12 @@ class PrivateProjectPanel(QWidget):
             'Only this task and any separately reviewed excerpt will be shared:')
         if accepted and self.ident == ident and ident:
             try:
-                self.drafts.start(ident, task, context=context)
+                self.drafts.start(ident, task, context=context, mode=mode)
             except (OSError, ValueError, sqlite3.Error) as error:
                 self.status.setText(str(error)[:400])
             self._refresh_draft()
 
-    def _start_from_file(self):
+    def _start_from_file(self, *, mode='text'):
         from .excerpt_dialog import review_excerpt
         ident = self.ident
         if not ident:
@@ -180,7 +191,7 @@ class PrivateProjectPanel(QWidget):
             text = self.drafts.project_text(ident, path)
             excerpt = review_excerpt(self, text, accessible_name='Reviewed private project excerpt')
             if excerpt and self.ident == ident:
-                self._start_draft(excerpt)
+                self._start_draft(excerpt, mode=mode)
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error)[:400])
 

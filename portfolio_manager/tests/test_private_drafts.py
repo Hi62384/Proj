@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+import json
+import os
 import time
 import unittest
 from unittest.mock import patch
@@ -11,6 +13,57 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateDraftTests(unittest.TestCase):
+    def test_private_file_bundle_recovers_without_reinference_or_overwrite(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            account = host.income_accounts.create('N-demo', 'Account')
+            project = 'f' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,'Task',NULL,'working','','fixture')''', (project, account))
+            prompts = []
+            result = json.dumps({'files': [{'path': 'src/main.py', 'content': 'print("fixture")\n'},
+                                           {'path': 'README.md', 'content': 'Unverified fixture'}],
+                                 'notes': 'Check before using.'})
+            def turn(ident, stage, prompt, stop, emit, save):
+                prompts.append(prompt)
+                return {'kind': 'result', 'summary': result}
+            drafts = PrivateDrafts(host.private_projects, turn)
+            try:
+                with patch.object(drafts, '_enqueue'):
+                    job = drafts.start(project, 'Prepare a small program', context='Approved excerpt', mode='files')
+                link, calls = os.link, []
+                def interrupt_second(source, target):
+                    calls.append(target)
+                    if len(calls) == 2:
+                        raise InterruptedError('Fixture interruption')
+                    return link(source, target)
+                with patch('portfolio_manager.private_drafts.os.link', side_effect=interrupt_second):
+                    drafts._run(job, Event())
+                self.assertEqual(drafts.latest(project)['status'], 'interrupted')
+                partial = host.private_projects.work_folder(project) / ('draft-files-' + job)
+                self.assertEqual((partial / 'DRAFT_NOTES.md').read_text(), 'Check before using.')
+                drafts._run(job, Event())
+                self.assertEqual(drafts.latest(project)['status'], 'complete')
+                self.assertEqual(len(prompts), 1)
+                self.assertIn('Approved excerpt', prompts[0])
+                folder = host.private_projects.work_folder(project) / ('draft-files-' + job)
+                self.assertEqual((folder / 'src/main.py').read_text(), 'print("fixture")\n')
+                self.assertEqual((folder / 'DRAFT_NOTES.md').read_text(), 'Check before using.')
+                (folder / 'src/main.py').write_text('Owner edit', encoding='utf-8')
+                drafts._run(job, Event())
+                self.assertEqual(drafts.latest(project)['status'], 'failed')
+                self.assertEqual((folder / 'src/main.py').read_text(), 'Owner edit')
+                invalid = json.dumps({'files': [{'path': '../outside.py', 'content': 'bad'}], 'notes': ''})
+                with self.assertRaisesRegex(ValueError, 'outside the permitted scope'):
+                    drafts._save_files({'id': 'c' * 32, 'project_id': project}, invalid)
+                self.assertFalse((root / 'outside.py').exists())
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
     def test_reviewed_source_is_project_scoped_and_snapshotted_for_resume(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

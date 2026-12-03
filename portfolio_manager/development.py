@@ -355,7 +355,7 @@ class DevelopmentWorkspace(Workspace):
                     raise DevelopmentError('The original workspace changed; review before integrating.')
             checkpoint = self.run_dir / 'verified-development.json'
             payload = {'base': self.base, 'scope': self.scope.folder, 'tests_run': checks,
-                       'test_paths': list(self.scope.test_paths), 'test_provenance': 'candidate' if self.scope.bootstrap else 'trusted', 'original': self.original,
+                       'test_paths': list(self.scope.test_paths), 'test_provenance': 'candidate' if self.scope.bootstrap else 'existing', 'original': self.original,
                        'changed': changed, 'candidate': candidate, 'integration': 'pending_review'}
             with checkpoint.open('x', encoding='utf-8') as stream:
                 json.dump(payload, stream, sort_keys=True, indent=2)
@@ -389,9 +389,9 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
                 changed != {name: value for name, value in candidate.items() if value != original[name]} or
                 not isinstance(tests, list) or not tests or
                 any(not isinstance(name, str) or name not in original or not _test_kind(name)
-                    or (provenance == 'trusted' and (candidate[name] != original[name] or original[name] == 'new'))
+                    or (provenance in {'trusted', 'existing'} and (candidate[name] != original[name] or original[name] == 'new'))
                     or (provenance == 'candidate' and (original[name] != 'new' or name not in changed)) for name in tests)
-                or provenance not in {'trusted', 'candidate'}):
+                or provenance not in {'trusted', 'existing', 'candidate'}):
             raise ValueError('Invalid manifest')
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise DevelopmentError('The development checkpoint is invalid.') from exc

@@ -304,7 +304,7 @@ class OfficialExecutor:
             'editable_paths': sorted(workspace.scope.edit_paths),
             'scope': 'Read AGENTS.md and PROJECT.md and implement the requested changes using only relay_workspace. '
                      'You may create bounded source files inside the selected folder by writing with sha256=new. '
-                     'Keep the trusted tests and other input files read-only. The host will run the trusted tests.',
+                     'Keep existing tests and other input files read-only. The host will run the existing tests.',
         }, ensure_ascii=False)
         if workspace.scope.bootstrap:
             prompt = json.dumps({'project_id': claim['project_id'], 'title': sanitize(claim['task']['title'])[:500],

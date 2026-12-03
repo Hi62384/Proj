@@ -204,6 +204,7 @@ if not result.wasSuccessful() or result.testsRun != 1:
             self.change(resumed, folder + '/test_app.py', 'changed\n')
         self.change(resumed, folder + '/app.py', 'value = 43\n')
         followup = resumed.verify(Mock(run=Mock(return_value=1)))
+        self.assertEqual(candidate_review(self.repo, self.private, followup['path'], followup['sha256'])['test_provenance'], 'existing')
         apply_reviewed_candidate(self.repo, self.private, followup['path'], followup['sha256'])
         self.assertEqual((work / 'app.py').read_text(encoding='utf-8'), 'value = 43\n')
         self.assertEqual(verify_applied(self.repo, self.private, followup['path'], followup['sha256'],

@@ -942,7 +942,7 @@ class ManagerPanel(QWidget):
             layout.addWidget(_label('Review these changes before applying them to your files.', wrap=True))
             layout.addWidget(_label(
                 f"Tests passed: {review.get('tests_run', 0)}\n"
-                + ('Tests were authored with this candidate; they are not independent verification.\n' if review.get('test_provenance') == 'candidate' else '')
+                + ('Tests were authored with this candidate; they are not independent verification.\n' if review.get('test_provenance') == 'candidate' else 'Tests existed before this candidate; their independence has not been established.\n')
                 + '\n'.join(review.get('test_paths', [])), wrap=True))
             changes = QPlainTextEdit()
             changes.setReadOnly(True)

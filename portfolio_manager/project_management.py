@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import tempfile
@@ -162,10 +162,6 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
         if discovery:
             if discovery.niche_path != niche_meta['path'] or discovery.title != title:
                 raise ValueError('The verified discovery no longer matches the destination.')
-            prior = next((record for record in data['records'] if record.get('discovery_key') == discovery.key), None)
-            if prior:
-                return dict(id=prior['id'], path='business_portfolio/' + prior['path'],
-                            project_phase=prior['project_phase'], title=prior['title'], reused=True)
         today = datetime.now(timezone.utc).date()
         try:
             due = today + timedelta(days=discovery.due_days if discovery else window_days)
@@ -190,12 +186,23 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
         if discovery:
             from .project_lifecycle import read_completions
             from business_portfolio.tools.project_ownership import account_owner
+            prior = next((record for record in data['records'] if record.get('discovery_key') == discovery.key), None)
+            if prior:
+                if (prior['niche_id'] != niche_meta['id'] or prior.get('parent_project') != parent_project
+                        or account_owner(prior, by_id) != account_id):
+                    raise ValueError('The researched project moved to another parent. Review its current scope before resuming.')
+                return dict(id=prior['id'], path='business_portfolio/' + prior['path'],
+                            project_phase=prior['project_phase'], title=prior['title'], reused=True)
             receipts = accounts.completed_projects(account_id) if account_id else read_completions(repo)
             finished = next((entry for entry in receipts if entry.get('discovery_key') == discovery.key), None)
             if finished:
+                if (finished.get('parent_project') != parent_project or
+                        finished.get('niche_id', niche_meta['id']) != niche_meta['id']):
+                    raise ValueError('The completed researched project belongs to another parent. Review it before resuming.')
                 return dict(id=finished['id'], path=None, project_phase='complete', title=finished['title'], reused=True)
             matching = [record for record in data['records']
                         if record['niche_id'] == niche_meta['id'] and record['title'].casefold() == title.casefold()
+                        and record.get('parent_project') == parent_project
                         and account_owner(record, by_id) == account_id]
             if len(matching) > 1:
                 raise ValueError('More than one existing project matches this discovery.')
@@ -496,6 +503,49 @@ def create_niche(repo, selection, title: str) -> dict:
         return {'id': meta['id'], 'path': target.relative_to(repo).as_posix(), 'title': title}
 
 
+def _completion_recovery_links(repo, receipt, project, recovered):
+    """Keep retained artifact and evidence references valid after a local move."""
+    retained = dict(receipt, recovery_project=recovered.relative_to(repo).as_posix(),
+                    artifact_directory=(recovered.parent / 'work').relative_to(repo).as_posix())
+    proof = receipt.get('outcome_evidence')
+    if proof is not None:
+        if not isinstance(proof, dict) or not isinstance(proof.get('path'), str):
+            raise ValueError('The completion evidence reference is invalid; review it before moving the project.')
+        source_work = PurePosixPath((project.parent / 'work').relative_to(repo).as_posix())
+        try:
+            relative = PurePosixPath(proof['path']).relative_to(source_work)
+        except ValueError as error:
+            raise ValueError('The completion evidence is outside the source project work folder.') from error
+        if not relative.parts or '..' in relative.parts or '\\' in proof['path']:
+            raise ValueError('The completion evidence reference is unsafe.')
+        retained['outcome_evidence'] = dict(proof,
+            original_path=proof.get('original_path', proof['path']),
+            path=(recovered.parent / 'work' / Path(*relative.parts)).relative_to(repo).as_posix())
+    return retained
+
+
+def _relocated_receipt(repo, project, recovered, meta, original_bytes):
+    """Prepare a receipt update before moving its source; preserve legacy details."""
+    completion = repo / 'business_portfolio/completed_projects' / (meta['id'] + '.json')
+    if meta.get('project_phase') != 'complete' or not (completion.exists() or completion.is_symlink()):
+        return None
+    if not completion.is_file() or build_browser.linked_input(completion):
+        raise ValueError('The finished-project receipt is unsafe.')
+    receipt_bytes = completion.read_bytes()
+    receipt = json.loads(receipt_bytes.decode('utf-8'))
+    if (not isinstance(receipt, dict) or receipt.get('id') != meta['id'] or
+            receipt.get('source_project') != project.relative_to(repo).as_posix()):
+        raise ValueError('The finished-project receipt belongs to another source record.')
+    retained = _completion_recovery_links(repo, receipt, project, recovered)
+    retained.setdefault('completed_record', original_bytes.decode('utf-8'))
+    retained.setdefault('completed_record_sha256', hashlib.sha256(original_bytes).hexdigest())
+    for key in ('niche_id', 'niche_path', 'parent_id', 'parent_project', 'platform_tags',
+                'created_date', 'due_date', 'deadline_timezone', 'priority'):
+        if key in meta:
+            retained.setdefault(key, meta[key])
+    return completion, receipt_bytes, (json.dumps(retained, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+
+
 def delete_niche(repo, selection, *, accounts=None) -> dict:
     """Move a selected niche subtree out of the active tree into recovery storage.
 
@@ -511,7 +561,8 @@ receipts and historical archives remain independent and untouched.
         removed_niches = {row['id'] for row in data['niches']
                           if row['path'] == meta['path'] or row['path'].startswith(prefix)}
         if accounts and any(row['niche_id'] in removed_niches for row in accounts.list()):
-            raise ValueError('Move the franchises out of this niche before deleting it.')
+            raise ValueError('This niche contains franchises and cannot be deleted. '
+                             'Moving franchises between niches is not supported; keep this niche to preserve their data.')
         removed = {row['id'] for row in data['records'] if row['niche_path'] == meta['path'] or row['niche_path'].startswith(prefix)}
         referring = [row['id'] for row in data['records'] if row['id'] not in removed and
                      (row.get('parent_project') in removed or removed.intersection(row.get('related_projects', [])))]
@@ -523,11 +574,25 @@ receipts and historical archives remain independent and untouched.
         trash = trash_root / (stamp + '-' + uuid.uuid4().hex[:8] + '-' + niche.name)
         views = _view_snapshot(portfolio)
         original = niche.relative_to(repo).as_posix()
+        receipts = []
+        for row in data['records']:
+            if row['id'] not in removed:
+                continue
+            project = context_path(repo, portfolio / row['path'])
+            raw = project.read_bytes()
+            project_meta, _ = build_browser.parse_project(raw.decode('utf-8'), str(project))
+            retained = _relocated_receipt(repo, project, trash / project.relative_to(niche), project_meta, raw)
+            if retained is not None:
+                receipts.append(retained)
         os.replace(niche, trash)
         try:
+            for receipt, _before, after in receipts:
+                _atomic_bytes(receipt, after)
             build_browser.build(portfolio)
         except Exception:
             os.replace(trash, niche)
+            for receipt, before, _after in receipts:
+                _atomic_bytes(receipt, before)
             _restore_views(views)
             raise
         return {'id': meta['id'], 'path': original, 'trash_path': trash.relative_to(repo).as_posix(),
@@ -575,13 +640,18 @@ def delete_project(repo, selection, *, expected_sha256: str | None = None, accou
         trash = trash_root / (stamp + '-' + uuid.uuid4().hex[:8] + '-' + folder.name)
         views = _view_snapshot(portfolio)
         original = project.relative_to(repo).as_posix()
+        retained = _relocated_receipt(repo, project, trash / 'project.md', meta, original_bytes)
         if project.read_bytes() != original_bytes:
             raise ValueError('The project changed during deletion. Review it and try again.')
         os.replace(folder, trash)
         try:
+            if retained is not None:
+                _atomic_bytes(retained[0], retained[2])
             build_browser.build(portfolio)
         except Exception:
             os.replace(trash, folder)
+            if retained is not None:
+                _atomic_bytes(retained[0], retained[1])
             _restore_views(views)
             raise
         return {'id': meta['id'], 'title': meta['title'],

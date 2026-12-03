@@ -11,6 +11,36 @@ subfranchises. Their estimates and instructions stay in local controller storage
 Private project completion records child outcomes and relocates continuing franchises
 in the same transaction as the completion event.
 
+Structural moves currently stay within the record's existing niche. They can change
+any active project or franchise parent in that niche, including moving back to the
+niche root, while preserving stable IDs and independent franchise ownership.
+Cross-niche transfer is not implemented. A niche containing a franchise cannot be
+deleted, including when the franchise is paused or discontinued; keep that niche
+so its private records remain accessible. Completing finite setup does not require
+an ongoing descendant franchise to finish. Active descendants retain their records,
+files, conversations and deadlines when an enclosing temporary project is absorbed.
+
+Standalone completion receipts retain the entire completed public record, original
+scope and planning metadata, evidence and deliverable references. Reopening retains
+the previous receipt in immutable completion history. Deleting a finished project's
+folder or its niche moves deliverables to local recovery storage and updates those
+references; the original source path remains in the receipt as history.
+
+If standalone completion or reopening is interrupted, run
+`python -m portfolio_manager.project_lifecycle recover-completion --project "PATH/TO/project.md"`.
+Recovery checks the saved record and receipt hashes before finishing the exact
+prepared local update. It refuses to overwrite subsequent edits and never repeats
+an external publication. Franchise-owned work continues to use
+`recover-account-completion --project-id PROJECT-ID` with `--account-state` when
+the controller uses an alternate private state folder. Private assignment completion
+recovers its file move when the controller starts.
+
+Every new private assignment or contract delivery receives a due date. If the
+incoming work has no date, the app uses the configured project window as a planning
+deadline and labels its source as planning, rather than claiming an employer supplied
+it. Owner-selected, assignment-supplied and migrated dates retain their provenance;
+the deadline uses UTC calendar dates and cannot be cleared from an active project.
+
 FREE CANDY (BOOK-001) remains a standalone project. The migration assigns a planning
 deadline of December 24, 2026 without changing its publishing phase or evidence.
 The four other active project folders were moved to local recovery under

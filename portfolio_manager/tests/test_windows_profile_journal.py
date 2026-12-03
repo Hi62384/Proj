@@ -1,13 +1,16 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 import subprocess
 import sys
 
-from portfolio_manager.tests.windows_profile_journal import ProfileJournal
+if os.name == 'nt':
+    from portfolio_manager.tests.windows_profile_journal import ProfileJournal
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows profile journal locks are required')
 class ProfileJournalTests(unittest.TestCase):
     def test_records_pending_creation_and_confirmed_ownership(self):
         with tempfile.TemporaryDirectory() as folder:

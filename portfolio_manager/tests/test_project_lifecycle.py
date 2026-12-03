@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from business_portfolio.tools.build_browser import parse_project
-from portfolio_manager.project_lifecycle import set_phase, read_completions, project_phase
+from portfolio_manager.project_lifecycle import set_phase, read_completions, project_phase, recover_completion
 from portfolio_manager.tests.test_runner import _record
 
 
@@ -149,6 +149,10 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertEqual(read_completions(self.repo), [])
 
     def test_completion_survives_original_file_deletion(self):
+        meta, body = parse_project(self.path.read_text())
+        meta.update(due_date='2030-04-09', deadline_timezone='UTC', platform_tags=['Godot'])
+        body += '\nDetailed research finding and verified execution evidence.\n'
+        self.write(meta, body)
         result = self.complete()
         self.assertEqual(result["project_phase"], "complete")
         receipt = read_completions(self.repo)[0]
@@ -156,6 +160,15 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertEqual(receipt["marketing_links"], ["https://example.org/promo"])
         self.path.unlink()
         self.assertEqual(len(read_completions(self.repo)), 1)
+        saved = read_completions(self.repo)[0]
+        final_meta, final_body = parse_project(saved['completed_record'])
+        self.assertIn('Detailed research finding', final_body)
+        self.assertEqual(final_meta['project_phase'], 'complete')
+        self.assertEqual(saved['niche_id'], meta['niche_id'])
+        self.assertEqual(saved['niche_path'], meta['niche_path'])
+        self.assertEqual(saved['due_date'], '2030-04-09')
+        self.assertEqual(saved['platform_tags'], ['Godot'])
+        self.assertEqual(final_meta['phase_history'][-1]['evidence'], 'Fictional placements independently checked.')
 
     def test_completion_receipt_preserves_parent_identity(self):
         _record(self.repo, 'DEMO-100')
@@ -165,11 +178,67 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.complete()
         self.assertEqual(read_completions(self.repo)[0]['parent_project'], 'DEMO-100')
 
+    def test_interrupted_completion_replays_only_its_exact_prepared_record(self):
+        self.advance_to(4)
+        original = self.path.read_bytes()
+        self.complete()
+        completed = self.path.read_bytes()
+        # Model process termination after the receipt commit but before the record.
+        self.path.write_bytes(original)
+        result = recover_completion(self.repo, self.selection)
+        self.assertTrue(result['recovered'])
+        self.assertEqual(self.path.read_bytes(), completed)
+        self.assertFalse(recover_completion(self.repo, self.selection)['recovered'])
+        self.path.write_bytes(original + b'\nNew owner work\n')
+        with self.assertRaisesRegex(ValueError, 'will not overwrite'):
+            recover_completion(self.repo, self.selection)
+        self.assertTrue(self.path.read_bytes().endswith(b'New owner work\n'))
+
+    def test_interrupted_reopen_removes_only_the_archived_stale_receipt(self):
+        self.complete()
+        receipt_path = Path(read_completions(self.repo)[0]['path'])
+        old_receipt = receipt_path.read_bytes()
+        set_phase(self.repo, self.selection, 'working_phase_2')
+        reopened = self.path.read_bytes()
+        # Model termination between the reopened record write and receipt removal.
+        receipt_path.write_bytes(old_receipt)
+        result = recover_completion(self.repo, self.selection)
+        self.assertTrue(result['recovered'])
+        self.assertEqual(result['project_phase'], 'working_phase_2')
+        self.assertEqual(self.path.read_bytes(), reopened)
+        self.assertFalse(receipt_path.exists())
+
+    def test_linked_completion_directory_cannot_read_or_write_outside_the_portfolio(self):
+        self.advance_to(4)
+        original = self.path.read_bytes()
+        outside = self.repo / 'unrelated'
+        outside.mkdir()
+        completion = self.repo / 'business_portfolio/completed_projects'
+        try:
+            completion.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('Directory links unavailable')
+        (outside / 'OTHER-001.json').write_text(json.dumps(
+            {'id': 'OTHER-001', 'title': 'Unrelated record', 'project_phase': 'complete'}))
+        self.assertEqual(read_completions(self.repo), [])
+        with self.assertRaisesRegex(ValueError, 'storage is unsafe'):
+            self.complete()
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(len(list(outside.iterdir())), 1)
+
     def test_completed_project_can_be_reopened_and_receipt_revoked(self):
         self.complete()
+        original_receipt = Path(read_completions(self.repo)[0]['path']).read_bytes()
         set_phase(self.repo, self.selection, "working_phase_2")
         self.assertFalse(read_completions(self.repo))
-        self.assertEqual(project_phase(parse_project(self.path.read_text())[0]), "working_phase_2")
+        reopened, _ = parse_project(self.path.read_text())
+        self.assertEqual(project_phase(reopened), "working_phase_2")
+        previous, = reopened['completion_history']
+        self.assertEqual((self.repo / previous['path']).read_bytes(), original_receipt)
+        self.complete()
+        finished = read_completions(self.repo)[0]
+        self.assertEqual(finished['completion_history'], [previous])
+        self.assertEqual((self.repo / previous['path']).read_bytes(), original_receipt)
 
     def test_reopening_refuses_receipt_for_different_record(self):
         self.complete()

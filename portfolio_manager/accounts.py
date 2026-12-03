@@ -1,7 +1,6 @@
 """Local ongoing account records and append-only account history."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 from uuid import uuid4
@@ -67,13 +66,15 @@ class Accounts:
         tags = normalize_platform_tags(platforms)
         ident = 'account-' + uuid4().hex
         from .project_management import _single_writer
-        lock = (_single_writer(self.coordinator.repo / 'business_portfolio')
-                if parent_id is not None else nullcontext())
-        with lock, self.coordinator._database(write=True) as db:
+        # Root franchises must participate in the same catalog writer lock as
+        # niche deletion, otherwise a stale selection can create an orphan.
+        with _single_writer(self.coordinator.repo / 'business_portfolio'), self.coordinator._database(write=True) as db:
+            projects, niches = self.coordinator._catalog()
+            if not any(niche['id'] == niche_id for niche in niches):
+                raise ValueError('Select an active niche for this franchise.')
             if parent_id is not None:
                 from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
                 from business_portfolio.tools.project_workflow import phase_of
-                projects = self.coordinator._catalog()[0]
                 if parent_id in projects and phase_of(projects[parent_id]) == 'complete':
                     raise ValueError('Select an active parent project.')
                 if parent_id in projects:
@@ -176,6 +177,13 @@ class Accounts:
                 """SELECT payload FROM income_account_history
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
+
+    def history_revision(self, ident):
+        """Cheap change marker for append-only retained history across windows."""
+        with self.coordinator._database() as db:
+            row = db.execute('''SELECT COUNT(*) AS count, MAX(rowid) AS latest
+                                FROM income_account_history WHERE account_id=?''', (ident,)).fetchone()
+            return row['count'], row['latest']
 
     def project_child_outcomes(self, parent_id):
         with self.coordinator._database() as db:

@@ -13,6 +13,40 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateProjectTests(unittest.TestCase):
+    def test_missing_assignment_deadline_uses_configured_planning_date_and_cannot_be_cleared(self):
+        from datetime import datetime, timedelta, timezone
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            (repo / 'business_portfolio/.research_prompt_days').write_text('9', encoding='utf-8')
+            host = ManagerHost(repo, root / 'state')
+            self.addCleanup(host.close)
+            owner = host.income_accounts.create('N-demo', 'Fixture')
+            original = _message(ORIGINAL, 'private-source', '1:1')
+            host.communications.fetcher = lambda *args: [original]
+            host.communications.check(owner, 'mail.example.test', 'owner@example.test',
+                                      'INBOX', 'synthetic').result(timeout=5)
+            ident = host.communications.save_assignment(owner, original[0], 'Undated assignment', '',
+                                                        create_project=True)
+            current = host.private_projects.get(ident)
+            expected = (datetime.now(timezone.utc).date() + timedelta(days=9)).isoformat()
+            self.assertEqual(current['due_date'], expected)
+            self.assertEqual(current['deadline_source'], 'planning')
+            self.assertEqual(current['deadline_timezone'], 'UTC')
+            self.assertIsNone(current['latest_due'])
+            child = host.private_projects.create_child(ident, 'Planned follow-up')
+            self.assertEqual(host.private_projects.get(child)['due_date'], expected)
+            self.assertEqual(host.private_projects.get(child)['deadline_source'], 'planning')
+            with self.assertRaisesRegex(ValueError, 'cannot be cleared'):
+                host.private_projects.save(ident, revision=0, title=current['title'], due='',
+                                           state='planned', notes='Still waiting for external date')
+            self.assertEqual(host.private_projects.get(ident)['revision'], 0)
+            host.private_projects.save(ident, revision=0, title=current['title'], due='2030-05-01',
+                                       state='planned', notes='Owner planning date')
+            self.assertEqual(host.private_projects.get(ident)['deadline_source'], 'owner')
+
     def test_private_subprojects_and_franchises_survive_parent_completion(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

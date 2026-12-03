@@ -1,0 +1,76 @@
+"""Narrow workspace tabs keep review and private-work actions on screen."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+try:
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication, QPushButton
+    from portfolio_manager.workspace_window import WorkspaceWindow
+except ModuleNotFoundError:
+    QApplication = None
+
+from portfolio_manager.integration import ManagerHost
+from portfolio_manager.tests.test_runner import _record
+
+
+@unittest.skipUnless(QApplication, 'PySide6 is required')
+class NarrowWorkspaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_messages_and_private_project_fit_without_horizontal_scrolling(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-001')
+            host = ManagerHost(repo, root / 'state')
+            window = None
+            try:
+                account = host.income_accounts.create('N-demo', 'Science Shorts')
+                with host.coordinator._database(write=True) as db:
+                    private = host.private_projects._insert(db, account, None, 'Prepare customer draft',
+                                                            '2030-01-01', 'owner-created')
+                    db.execute('INSERT INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)',
+                               (account, 'message', 'thread', 'Collaboration proposal: educational video series',
+                                'studio@example.invalid', '2026-12-03', 'Fictional request for a creative outline.',
+                                '2026-12-03', 0))
+                window = WorkspaceWindow(host, host.workspace('a' * 32, {}),
+                    on_emergency=lambda: None, on_stop_all=lambda: None, on_access=lambda: None,
+                    on_close=lambda _: None, on_resume=lambda: None)
+                window._sync.stop()
+                window._entry_future.result(timeout=10)
+                window.sync()
+                window._sync_account_tree()
+                window.show()
+                for selection, tab in ((account.replace('-', ':', 1), 'communications'),
+                                       ('private-project:' + private, 'overview')):
+                    self.assertTrue(window.select(selection))
+                    window._open_detail_tab(tab)
+                    window.resize(900, 650)
+                    for _ in range(3):
+                        self.app.processEvents()
+                    page = window._detail_pages[tab]
+                    with self.subTest(tab=tab):
+                        self.assertEqual((window.width(), window.height()), (900, 650))
+                        self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+                        for button in page.findChildren(QPushButton):
+                            if button.isVisible():
+                                self.assertGreaterEqual(button.height(), 26, button.text())
+                                self.assertGreaterEqual(button.width(), button.minimumSizeHint().width(),
+                                                        button.text())
+                self.assertIn('Owner-created private project', window.private_project_panel.source.text())
+            finally:
+                if window is not None:
+                    window.close()
+                    window._pool.shutdown(wait=True, cancel_futures=True)
+                    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                    self.app.processEvents()
+                host.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -16,14 +16,54 @@ from PySide6.QtWidgets import QApplication
 
 
 class AccountNotesTests(unittest.TestCase):
+    def test_profile_and_private_completion_are_available_for_owner_review(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            host = ManagerHost(repo, root / 'private')
+            try:
+                account = host.income_accounts.create('N-demo', 'Science channel',
+                    purpose='Original science videos', platforms=['YouTube', 'TikTok'])
+                evidence = build_evidence(host, account)
+                self.assertEqual(evidence['profile'], dict(title='Science channel', purpose='Original science videos',
+                    status='planning', platforms=['YouTube', 'TikTok']))
+                for invalid in ({**evidence['profile'], 'purpose': 'sk-' + 'a' * 30},
+                                {**evidence['profile'], 'platforms': ['YouTube', 'youtube']},
+                                {**evidence['profile'], 'status': 'complete'}):
+                    with self.assertRaises(ValueError):
+                        checked_evidence({'profile': invalid})
+                with host.coordinator._database(write=True) as db:
+                    project = host.private_projects._insert(db, account, None, 'Private deliverable',
+                                                            '2030-01-01', 'owner-created')
+                def save(state, notes):
+                    current = host.private_projects.get(project)
+                    host.private_projects.save(project, revision=current['revision'], title=current['title'],
+                        due=current['due_date'], state=state, notes=notes)
+                save('complete', 'Verified delivery details')
+                evidence = build_evidence(host, account)
+                self.assertEqual(evidence['history']['completed_projects'], 1)
+                self.assertEqual(evidence['completed_work']['items'], [dict(id=project,
+                    title='Private deliverable', description='Verified delivery details')])
+                save('working', 'Reopened for revision')
+                self.assertEqual(build_evidence(host, account)['history']['completed_projects'], 0)
+                save('complete', 'Revised delivery accepted')
+                evidence = build_evidence(host, account)
+                self.assertEqual(evidence['history']['completed_projects'], 1)
+                self.assertEqual(evidence['completed_work']['items'][0]['description'], 'Revised delivery accepted')
+                secret = host.income_accounts.create('N-demo', 'Private profile', purpose='sk-' + 'a' * 30)
+                self.assertNotIn('profile', build_evidence(host, secret))
+            finally:
+                host.close()
+
     def test_revisions_are_private_account_scoped_and_reject_stale_edits(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             repo = root / 'repo'
             _record(repo, 'FAKE-001')
             accounts = Accounts(Coordinator(repo, root / 'private' / 'coordinator.sqlite3'))
-            first = accounts.create('niche', 'First')
-            second = accounts.create('niche', 'Second')
+            first = accounts.create('N-demo', 'First')
+            second = accounts.create('N-demo', 'Second')
             notes = AccountNotes(accounts)
             ident = notes.save(first, category='Strategy', body='Original plan')
             notes.save(first, note=ident, expected=1, category='Strategy', body='Revised plan')

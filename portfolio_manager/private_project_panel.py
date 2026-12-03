@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
@@ -43,6 +43,9 @@ class PrivateProjectPanel(QWidget):
         self.due = QLineEdit()
         self.due.setPlaceholderText('YYYY-MM-DD')
         form.addRow('Due date', self.due)
+        self.deadline_origin = QLabel()
+        self.deadline_origin.setWordWrap(True)
+        form.addRow('', self.deadline_origin)
         self.state = QComboBox()
         for key, label in STATES.items():
             self.state.addItem(label, key)
@@ -61,32 +64,32 @@ class PrivateProjectPanel(QWidget):
         self.notes.setAccessibleName('Private project notes and evidence')
         self.notes.setPlaceholderText('Tasks, progress, delivery evidence, and next step')
         layout.addWidget(self.notes, 1)
-        actions = QHBoxLayout()
+        actions = QGridLayout()
         layout.addLayout(actions)
         self.accept_source = QPushButton('Acknowledge assignment update')
         self.accept_source.clicked.connect(lambda: self._save(accept=True))
-        actions.addWidget(self.accept_source)
+        actions.addWidget(self.accept_source, 0, 0)
         self.delivery_acceptance = QPushButton('Record customer acceptance…')
         self.delivery_acceptance.clicked.connect(self._record_delivery_acceptance)
         self.delivery_acceptance.hide()
-        actions.addWidget(self.delivery_acceptance)
+        actions.addWidget(self.delivery_acceptance, 0, 1)
         self.save = QPushButton('Save private work')
         self.save.clicked.connect(self._save)
-        actions.addWidget(self.save)
+        actions.addWidget(self.save, 1, 0)
         reload = QPushButton('Reload saved project')
         reload.clicked.connect(self.reload)
-        actions.addWidget(reload)
+        actions.addWidget(reload, 1, 1)
         self.files = QPushButton('Open private files')
         self.files.clicked.connect(self._open_files)
         layout.addWidget(self.files)
-        draft_actions = QHBoxLayout()
-        self.start_draft = QPushButton('Prepare private draft with Codex…')
+        draft_actions = QGridLayout()
+        self.start_draft = QPushButton('Prepare draft with Codex…')
         self.start_draft.clicked.connect(self._start_draft)
-        self.continue_draft = QPushButton('Draft from a private file…')
+        self.continue_draft = QPushButton('Draft from file…')
         self.continue_draft.clicked.connect(lambda: self._start_from_file())
-        self.start_files = QPushButton('Prepare private files with Codex…')
+        self.start_files = QPushButton('Prepare files with Codex…')
         self.start_files.clicked.connect(lambda: self._start_draft(mode='files'))
-        self.start_files_from_file = QPushButton('Prepare files from a private file…')
+        self.start_files_from_file = QPushButton('Prepare files from file…')
         self.start_files_from_file.clicked.connect(lambda: self._start_from_file(mode='files'))
         self.replace_private_file = QPushButton('Update a private file with Codex…')
         self.replace_private_file.clicked.connect(self._replace_private_file)
@@ -101,13 +104,13 @@ class PrivateProjectPanel(QWidget):
         self.resume_draft.clicked.connect(self._resume_draft)
         self.stop_draft = QPushButton('Stop draft')
         self.stop_draft.clicked.connect(self._stop_draft)
-        for button in (self.start_draft, self.continue_draft, self.resume_draft, self.stop_draft):
-            draft_actions.addWidget(button)
+        for index, button in enumerate((self.start_draft, self.continue_draft, self.resume_draft, self.stop_draft)):
+            draft_actions.addWidget(button, index // 2, index % 2)
         layout.addLayout(draft_actions)
-        files_actions = QHBoxLayout()
-        files_actions.addWidget(self.start_files)
-        files_actions.addWidget(self.start_files_from_file)
-        files_actions.addWidget(self.replace_private_file)
+        files_actions = QGridLayout()
+        files_actions.addWidget(self.start_files, 0, 0)
+        files_actions.addWidget(self.start_files_from_file, 0, 1)
+        files_actions.addWidget(self.replace_private_file, 1, 0, 1, 2)
         layout.addLayout(files_actions)
         layout.addWidget(self.check_files)
         layout.addWidget(self.apply_files)
@@ -132,6 +135,7 @@ class PrivateProjectPanel(QWidget):
             self.record = None
             self.title.clear()
             self.due.clear()
+            self.deadline_origin.clear()
             self.notes.clear()
             self.source.clear()
             self.delivery_info.clear()
@@ -153,6 +157,10 @@ class PrivateProjectPanel(QWidget):
         self.record = record
         self.title.setText(record['title'])
         self.due.setText(record['due_date'] or '')
+        source = {'planning': 'Planning deadline', 'assignment': 'Assignment deadline',
+                  'owner': 'Owner-set deadline', 'recorded': 'Previously recorded deadline'}.get(
+                      record.get('deadline_source'), 'Deadline')
+        self.deadline_origin.setText(source + ' · ' + record.get('deadline_timezone', 'UTC'))
         self.state.setCurrentIndex(self.state.findData(record['state']))
         estimate = record['progress_percent']
         self.progress.setValue(-1 if estimate is None else estimate)
@@ -406,6 +414,10 @@ class PrivateProjectPanel(QWidget):
             if delivery['feedback']:
                 parts.extend(('', 'Customer feedback', delivery['feedback']))
             self.delivery_info.setPlainText('\n'.join(parts))
+            return
+        if record.get('source_version') == 'owner-created':
+            self.accept_source.hide()
+            self.source.setText('Owner-created private project. Stored in the private controller database.')
             return
         changed = record['source_version'] != record['latest_version']
         self.source.setText(f"Updated assignment: {record['latest_title']}\n"

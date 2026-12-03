@@ -1,5 +1,5 @@
 """Inline account and project conversations."""
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
@@ -7,6 +7,8 @@ from .conversations import PURPOSES
 
 
 class ConversationPanel(QWidget):
+    conversation_opened = Signal()
+
     def __init__(self, conversations):
         super().__init__()
         self.conversations = conversations
@@ -205,6 +207,10 @@ class ConversationPanel(QWidget):
                 ident = self.conversations.create(self.selection, 'Management', title=title)
             self.toggle.setChecked(True)
             self._reload(ident)
+            # The workspace may display this panel in a different tab. Notify
+            # it for every programmatic opening, including an already-open
+            # panel, so the reply or send error is visible to the owner.
+            self.conversation_opened.emit()
             self.conversations.send(ident, self.scope, instructions + '\n\n' + excerpt)
             self.status.clear()
             self.refresh()

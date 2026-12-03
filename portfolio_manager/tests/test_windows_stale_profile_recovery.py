@@ -3,10 +3,12 @@ import tempfile
 import unittest
 import os
 
-from portfolio_manager.tests.windows_profile_journal import ProfileJournal
-from portfolio_manager.tests.windows_stale_profile_recovery import inspect_record, windows_owner_state
+if os.name == 'nt':
+    from portfolio_manager.tests.windows_profile_journal import ProfileJournal
+    from portfolio_manager.tests.windows_stale_profile_recovery import inspect_record, windows_owner_state
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows profile ownership and locks are required')
 class StaleRecordInspectionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='portfolio-stale-record-')

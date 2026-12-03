@@ -15,6 +15,18 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class AccountTests(unittest.TestCase):
+    def test_root_franchise_rejects_stale_niche_and_serializes_with_catalog_changes(self):
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            _record(repo, 'DEMO-099')
+            accounts = Accounts(Coordinator(repo))
+            with self.assertRaisesRegex(ValueError, 'active niche'):
+                accounts.create('N-missing', 'Would be invisible')
+            with _single_writer(repo / 'business_portfolio'):
+                with self.assertRaisesRegex(ValueError, 'another chat'):
+                    accounts.create('N-demo', 'Concurrent deletion')
+            self.assertEqual(accounts.list(), [])
+
     def test_moving_franchise_preserves_identity_and_rejects_a_cycle(self):
         with TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -83,6 +95,82 @@ class AccountTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Choose planning'):
                 accounts.update_status(ident, 'deleted', expected='planning')
 
+    def test_mixed_descendants_keep_identity_files_and_conversations_after_ancestor_completion(self):
+        import hashlib
+        from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+        from portfolio_manager.conversations import Conversations
+        from portfolio_manager.project_management import delete_project, set_continuing_project
+
+        with TemporaryDirectory() as temp:
+            repo = Path(temp) / 'repo'
+            _record(repo, 'DEMO-099')
+            template = repo / 'business_portfolio/tools/browser_template.html'
+            template.parent.mkdir()
+            template.write_bytes(
+                (Path(__file__).resolve().parents[2] / 'business_portfolio/tools/browser_template.html').read_bytes())
+            coordinator = Coordinator(repo, Path(temp) / 'private/coordinator.sqlite3')
+            accounts = Accounts(coordinator)
+            niche = 'business_portfolio/niches/demo'
+            root = create_project(repo, niche, 'Set up operation')
+            owner = accounts.create('N-demo', 'Operation', parent_id=root['id'])
+            setup = create_project(repo, niche, 'Set up subsidiary', accounts=accounts, account_id=owner)
+            branch = accounts.create('N-demo', 'Subsidiary', parent_id=setup['id'])
+            child = create_project(repo, niche, 'Active deliverable', accounts=accounts, account_id=branch)
+            grandchild = create_project(repo, niche, 'Nested deliverable', accounts=accounts, parent_project=child['id'])
+            nested = accounts.create('N-demo', 'Nested operation', parent_id=grandchild['id'])
+            leaf = create_project(repo, niche, 'Ongoing work', accounts=accounts, account_id=nested)
+            continuing = create_project(repo, niche, 'Follow-up', accounts=accounts, parent_project=setup['id'])
+            continuing_path = repo / continuing['path']
+            set_continuing_project(repo, continuing_path, True,
+                expected_sha256=hashlib.sha256(continuing_path.read_bytes()).hexdigest())
+            continuing_franchise = accounts.create('N-demo', 'Follow-up operation', parent_id=continuing['id'])
+            survivors = (child, grandchild, leaf, continuing)
+            original = {}
+            for row in survivors:
+                path = repo / row['path']
+                (path.parent / 'work/artifact.txt').write_text(row['id'], encoding='utf-8')
+                original[row['id']] = path.read_bytes()
+            chats = Conversations(coordinator, lambda *args: {'summary': 'Unused fixture'})
+            self.addCleanup(chats.executor.shutdown, wait=True)
+            self.addCleanup(chats.close)
+            chat_id = chats.create(leaf['path'], 'Execution planning', 'Retained conversation')
+            for row in (setup, root):
+                path = repo / row['path']
+                meta, body = parse_project(path.read_text(encoding='utf-8'))
+                meta.update(project_phase='working_phase_4', draft=False)
+                path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+                set_phase(repo, row['path'], 'complete', actor='codex', accounts=accounts,
+                    evidence='Finite setup acceptance checks passed in fixture', description='Verified setup',
+                    sale_urls=['https://example.test/access'], marketing_urls=['https://example.test/promo'])
+            self.assertFalse((repo / setup['path']).exists())
+            self.assertEqual(accounts.get(branch)['parent_id'], owner)
+            self.assertEqual(accounts.get(continuing_franchise)['parent_id'], continuing['id'])
+            self.assertEqual(accounts.get(nested)['parent_id'], grandchild['id'])
+            records, _ = coordinator._catalog()
+            hierarchy = FranchiseHierarchy(records.values(), accounts.list())
+            self.assertIsNone(hierarchy.owning_franchise(root['id']))
+            self.assertEqual(records[root['id']]['project_phase'], 'complete')
+            self.assertEqual(hierarchy.owning_franchise(child['id']), branch)
+            self.assertEqual(hierarchy.owning_franchise(grandchild['id']), branch)
+            self.assertEqual(hierarchy.owning_franchise(leaf['id']), nested)
+            self.assertEqual(hierarchy.owning_franchise(continuing['id']), owner)
+            for row in survivors:
+                path = repo / row['path']
+                self.assertEqual((path.parent / 'work/artifact.txt').read_text(), row['id'])
+                before, _ = parse_project(original[row['id']].decode('utf-8'))
+                self.assertEqual(records[row['id']]['due_date'], before['due_date'])
+                if row != continuing:
+                    self.assertEqual(path.read_bytes(), original[row['id']])
+            self.assertEqual(chats.list('project:' + leaf['id'])[0]['id'], chat_id)
+            self.assertEqual({row['id'] for row in read_completions(repo)}, {root['id']})
+            self.assertEqual({row['id'] for row in accounts.completed_projects(owner)}, {setup['id']})
+            with self.assertRaisesRegex(ValueError, 'Move the subfranchises'):
+                delete_project(repo, root['path'], accounts=accounts)
+            with self.assertRaisesRegex(ValueError, 'active parent project'):
+                create_project(repo, niche, 'New task', parent_project=root['id'], accounts=accounts)
+            with self.assertRaisesRegex(ValueError, 'active parent project'):
+                accounts.create('N-demo', 'New operation', parent_id=root['id'])
+
     def test_account_planning_and_history_survive_reopen(self):
         with TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -150,6 +238,9 @@ class AccountTests(unittest.TestCase):
             self.assertFalse(artifact.exists())
             self.assertEqual(accounts.get(franchise)['parent_id'], parent['id'])
             self.assertEqual((Path(result['recovery']) / 'work/artifact.txt').read_text(), 'Completed deliverable')
+            child_receipt, = accounts.completed_projects(first)
+            self.assertEqual((repo / child_receipt['artifact_directory'] / 'artifact.txt').read_text(),
+                             'Completed deliverable')
             self.assertEqual(read_completions(repo), [])
             with patch('portfolio_manager.account_completion._move_to_recovery', side_effect=OSError('Interrupted move')):
                 with self.assertRaisesRegex(OSError, 'Interrupted'):

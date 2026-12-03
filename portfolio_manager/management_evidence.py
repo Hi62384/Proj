@@ -5,6 +5,7 @@ from .content_history import METRICS
 
 
 FIELDS = {
+    'profile': {'title': str, 'purpose': str, 'status': str, 'platforms': list},
     'notes': {'items': list},
     'completed_work': {'items': list},
     'open_work': {'items': list, 'omitted': int},
@@ -32,7 +33,23 @@ def checked_evidence(value):
             raise ValueError('The account evidence is incomplete.')
         for key, rule in schema.items():
             item = entries[key]
-            if rule is bool:
+            if section == 'profile':
+                from .accounts import ACCOUNT_STATUSES, normalize_platform_tags
+                from .runner import SENSITIVE_TEXT
+                if key == 'platforms':
+                    try:
+                        valid = (isinstance(item, list) and normalize_platform_tags(item) == item
+                                 and all(not SENSITIVE_TEXT.search(tag) for tag in item))
+                    except ValueError:
+                        valid = False
+                elif key == 'status':
+                    valid = isinstance(item, str) and item in ACCOUNT_STATUSES
+                else:
+                    limit = 180 if key == 'title' else 10_000
+                    valid = (isinstance(item, str) and len(item) <= limit
+                             and (key != 'title' or bool(item.strip()))
+                             and not SENSITIVE_TEXT.search(item))
+            elif rule is bool:
                 valid = type(item) is bool
             elif rule is int:
                 valid = type(item) is int and 0 <= item <= 10_000_000
@@ -88,13 +105,12 @@ def checked_evidence(value):
 
 
 def build_evidence(host, account):
-    if not host.income_accounts.get(account):
+    profile = host.income_accounts.get(account)
+    if not profile:
         raise ValueError('The selected account is unavailable.')
     if host.coordinator.db_path.is_relative_to(host.coordinator.repo):
         return {}
     with host.coordinator._database() as db:
-        completed = db.execute("""SELECT COUNT(*) FROM income_account_history
-            WHERE account_id=? AND kind='project_completed'""", (account,)).fetchone()[0]
         unread = db.execute('SELECT COUNT(*) FROM income_messages WHERE account_id=? AND reviewed=0',
                             (account,)).fetchone()[0]
         today = datetime.now(timezone.utc).date().isoformat()
@@ -107,7 +123,17 @@ def build_evidence(host, account):
         open_projects = [dict(row) for row in db.execute('''SELECT title, state, due_date
             FROM private_account_projects WHERE account_id=? AND state != 'complete'
             ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date, title COLLATE NOCASE, id''', (account,))]
-    evidence = {'history': {'completed_projects': completed}}
+    public_outcomes = host.income_accounts.completed_projects(account)
+    private_outcomes = host.income_accounts.completed_private_projects(account)
+    evidence = {'history': {'completed_projects': len(public_outcomes) + len(private_outcomes)}}
+    # This is a disclosure option, not automatically shared account context.
+    # Keep the exact profile snapshot visible for review before either AI pass.
+    reviewed_profile = {key: profile[key] for key in ('title', 'purpose', 'status', 'platforms')}
+    try:
+        evidence.update(checked_evidence({'profile': reviewed_profile}))
+    except ValueError:
+        # Never offer an obvious credential or malformed profile for disclosure.
+        pass
     evidence['commitments'] = {'unreviewed_messages': unread, 'open_private_projects': projects['open_count'],
                                'overdue_private_projects': projects['overdue_count'] or 0,
                                'assignments_without_project': unlinked}
@@ -125,7 +151,10 @@ def build_evidence(host, account):
     if open_work:
         evidence['open_work'] = {'items': open_work[:20], 'omitted': len(open_projects) - min(len(open_work), 20)}
     completed_work = []
-    for row in host.income_accounts.completed_projects(account):
+    outcomes = [*public_outcomes,
+                *[dict(row, description=row.get('notes', '')) for row in private_outcomes]]
+    outcomes.sort(key=lambda row: row.get('completed_at', '') if isinstance(row, dict) else '', reverse=True)
+    for row in outcomes:
         if not isinstance(row, dict):
             continue
         project = {key: row.get(key) for key in ('id', 'title', 'description')}

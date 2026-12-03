@@ -903,13 +903,15 @@ class WorkspaceWindowTests(unittest.TestCase):
 
     def test_working_project_progress_weights_phases_and_handles_missing_estimates(self):
         from portfolio_manager.workspace_window import overall_project_progress
-        for phase, estimate, expected in ((1, 40, 10), (2, 50, 38), (3, 80, 70), (4, 100, 100)):
+        for phase, estimate, expected in ((1, 40, 10), (2, 50, 38), (3, 80, 70), (4, 100, 99)):
             meta = {'workflow_version': 3, 'project_phase': f'working_phase_{phase}'}
             body = f'Phase {phase} completion estimate: 10% (best guess)\nPhase {phase} completion estimate: {estimate}% (best guess)'
             with self.subTest(phase=phase):
                 self.assertEqual(overall_project_progress(meta, body), (expected, True))
                 self.assertEqual(overall_project_progress(meta, ''), ((phase - 1) * 25, False))
         self.assertEqual(overall_project_progress({'workflow_version': 3, 'project_phase': 'complete'}, ''), (100, True))
+        self.assertEqual(overall_project_progress({'workflow_version': 3, 'project_phase': 'working_phase_4'},
+                                                  'Phase 4 completion estimate: 100%'), (99, True))
         migrated = {'workflow_version': 3, 'project_phase': 'working_phase_2', 'workflow_v3_migration': { 'old': 2 }}
         self.assertEqual(overall_project_progress(migrated, 'Phase 2 completion estimate: 90%\n## Four-phase workflow migration\nNo new estimate.'), (25, False))
         self.assertEqual(overall_project_progress(migrated, 'Phase 2 completion estimate: 90%\n## Four-phase workflow migration\nPhase 2 completion estimate: 20%'), (30, True))

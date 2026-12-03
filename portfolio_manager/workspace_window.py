@@ -156,7 +156,7 @@ def overall_project_progress(meta, body):
         return 100, True
     number = int(phase[-1])
     estimate = progress_estimate(meta, body)
-    return round((number - 1) * 25 + (int(estimate) / 4 if estimate is not None else 0)), estimate is not None
+    return min(99, round((number - 1) * 25 + (int(estimate) / 4 if estimate is not None else 0))), estimate is not None
 
 
 def tree_parent(name):

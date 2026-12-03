@@ -487,6 +487,23 @@ class DispatchTests(unittest.TestCase):
         supervisor._run_turn(worker['id'], second, threading.Event())
         self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'blocked')
 
+    def test_timeout_retries_when_one_of_multiple_drafts_changes(self):
+        class MultiDraft:
+            count = 0
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                self.count += 1
+                _call(workspace, 'write', 'result.md', 'Stable summary\n', 'new')
+                _call(workspace, 'write', 'draft.txt', f'Version {self.count}\n', 'new')
+                cancelled.wait(4)
+                raise InterruptedError('Timed out')
+        worker = self.coordinator.register('demo', kind='background')
+        supervisor = self._supervisor(MultiDraft(), turn_timeout=.2)
+        for _ in range(2):
+            claim = self.coordinator.claim(worker['id'], project_id='FAKE-001')
+            self.assertIsNotNone(claim)
+            supervisor._run_turn(worker['id'], claim, threading.Event())
+        self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'queued')
+
     def test_timeout_stops_when_draft_returns_to_earlier_version(self):
         class Alternating:
             count = 0

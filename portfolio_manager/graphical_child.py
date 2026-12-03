@@ -24,6 +24,8 @@ APPLICATIONS = {
 }
 BLENDER_RENDER = """import bpy
 s = bpy.context.scene
+if s.camera is None:
+    raise RuntimeError('The scene has no active camera. Add one before rendering a still preview.')
 s.render.engine = 'CYCLES'
 s.cycles.device = 'CPU'
 s.cycles.samples = 4

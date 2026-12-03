@@ -8,7 +8,7 @@ from socket import SHUT_RDWR
 from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from apps.codex_desktop_assistant.assistant.permissions import Denied, origin
@@ -28,6 +28,18 @@ def account_download_folder(directory):
 
 def download_link(url, allowed_origin):
     return (same_origin_url(url, allowed_origin) and network_intent('GET', url).kind == 'read')
+
+
+def agent_read_link(url, label, allowed_origin):
+    """Reject obvious state-changing links; arbitrary sites can still mutate on GET."""
+    from apps.codex_desktop_assistant.assistant.action_policy import commit_label
+    if not download_link(url, allowed_origin) or not isinstance(label, str) or commit_label(label).required:
+        return False
+    for segment in urlsplit(url).path.split('/'):
+        words = re.sub(r'([a-z])([A-Z])', r'\1 \2', unquote(segment)).replace('_', ' ').replace('-', ' ')
+        if commit_label(words).required or re.search(r'\b(?:logout|log out|signout|sign out)\b', words, re.I):
+            return False
+    return not re.search(r'\b(?:logout|log out|signout|sign out)\b', label, re.I)
 
 
 def same_origin_url(url, allowed_origin):

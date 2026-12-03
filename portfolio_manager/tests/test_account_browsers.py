@@ -121,6 +121,72 @@ class BrowserSite(BaseHTTPRequestHandler):
 @unittest.skipUnless(find_spec('playwright') and os.environ.get('PM_TEST_CHROMIUM') == '1',
                      'Explicit local Playwright fixture opt-in is required')
 class RealAccountBrowserTests(unittest.TestCase):
+    def test_agent_sharing_is_scoped_revocable_and_ends_on_form_preparation(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            record = _record(repo, 'FAKE-001')
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            accounts = Accounts(coordinator)
+            first = accounts.create('N-demo', 'First account')
+            second = accounts.create('N-demo', 'Second account')
+            record.write_text(record.read_text(encoding='utf-8').replace(
+                '"parent_project": null', f'"parent_project": null,\n  "account_id": "{first}"'), encoding='utf-8')
+            browsers = AccountBrowsers(accounts)
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests = []
+                server = Thread(target=site.serve_forever, daemon=True); server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+                try:
+                    browsers.navigate(first, address + '/save-session').result(timeout=45)
+                    browsers.navigate(second, address + '/').result(timeout=45)
+                    browsers.share_with_agent(first, True)
+                    token = browsers.agent_share_token(first)
+                    self.assertTrue(token)
+                    self.assertIsNone(browsers.agent_share_token(second))
+                    from portfolio_manager.worker_browser import WorkerBrowser
+                    worker = WorkerBrowser(coordinator, browsers)
+                    self.assertEqual(worker.available('FAKE-001'), (first, token))
+                    page = worker.command('FAKE-001', first, token,
+                        {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
+                    self.assertNotIn('controls', page)
+                    link = next(row for row in page['links'] if row['label'] == 'View page')
+                    followed = worker.command('FAKE-001', first, token,
+                        {'operation': 'follow', 'observation': page['observation'], 'element': link['element']}, Event())
+                    self.assertEqual(followed['url'], address + '/view')
+                    session = browsers._sessions[first]
+                    session.executor.submit(lambda: session.browser.page.evaluate(
+                        "() => { const a=document.createElement('a'); a.href='/safe-looking'; a.textContent='Delete'; document.body.append(a); }")).result(timeout=10)
+                    raw_page = browsers.read(first, 'inspect').result(timeout=20)
+                    dangerous = next(row for row in raw_page['download_links'] if row['label'] == 'Delete')
+                    with self.assertRaisesRegex(ValueError, 'may perform an action'):
+                        worker.command('FAKE-001', first, token,
+                            {'operation': 'follow', 'observation': raw_page['observation'],
+                             'element': dangerous['element']}, Event())
+                    self.assertFalse(any(path == '/safe-looking' for path, _ in site.requests))
+                    browsers.share_with_agent(first, False)
+                    self.assertIsNone(browsers.agent_share_token(first))
+                    browsers.share_with_agent(first, True)
+                    replacement = browsers.agent_share_token(first)
+                    self.assertNotEqual(replacement, token)
+                    with self.assertRaisesRegex(ValueError, 'no longer shared'):
+                        browsers.agent_command(first, token, 'inspect')
+                    token = replacement
+                    browsers.navigate(first, address + '/').result(timeout=20)
+                    self.assertIsNone(browsers.agent_share_token(first))
+                    browsers.share_with_agent(first, True)
+                    token = browsers.agent_share_token(first)
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    field = next(row for row in page['controls'] if row['type'] == 'text')
+                    browsers.prepare(first, page['observation'], field['element'], operation='fill', value='Private draft').result(timeout=20)
+                    self.assertIsNone(browsers.agent_share_token(first))
+                    with self.assertRaisesRegex(ValueError, 'no longer shared'):
+                        browsers.agent_command(first, token, 'inspect')
+                    self.assertNotIn(('/draft-write', 'POST'), site.requests)
+                finally:
+                    browsers.stop_all()
+                    self._await_closed(browsers, first); self._await_closed(browsers, second)
+                    site.shutdown(); server.join(timeout=3)
+
     def test_follow_inspected_link_is_account_scoped_and_rejects_stale_observation(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

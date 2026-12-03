@@ -5,13 +5,14 @@ import re
 import sqlite3
 from threading import RLock
 from time import monotonic
+from uuid import uuid4
 
 from apps.codex_desktop_assistant.assistant.browser import Browser, display_url
 from apps.codex_desktop_assistant.assistant.permissions import Denied, Permissions, origin
 from apps.codex_desktop_assistant.assistant.web_policy import safe_text
 
 from .coordinator import _safe_path
-from .browser_downloads import account_download_folder, download_link, save_attachment
+from .browser_downloads import account_download_folder, agent_read_link, download_link, save_attachment
 from .browser_uploads import StagedUpload, upload_history, upload_target
 
 
@@ -71,6 +72,10 @@ class ReadOnlyNetworkBrowser(Browser):
         url = self.download_links.get(command['element'])
         if not url or target.evaluate('e => e.href') != url or not download_link(url, origin(self.page.url)):
             raise Denied('The selected link changed or is not a permitted read. Inspect the page again.')
+        if command.get('agent_guard'):
+            label = target.evaluate("e => e.getAttribute('aria-label') || e.innerText || e.name || ''")
+            if not agent_read_link(url, label, origin(self.page.url)):
+                raise Denied('This link may perform an action and cannot be opened by the project worker.')
         return self.call({'operation': 'navigate', 'url': url})
 
     def stage_attachment(self, command):
@@ -170,6 +175,9 @@ class AccountBrowserSession:
     ready: Future | None = None
     lease: sqlite3.Connection | None = None
     upload_targets: tuple = ()
+    agent_origin: str | None = None
+    agent_token: str | None = None
+    page_origin: str | None = None
 
 
 class AccountBrowsers:
@@ -247,11 +255,14 @@ class AccountBrowsers:
         return RuntimeError('The account browser could not complete the action (' + type(error).__name__ + ').')
 
     @staticmethod
-    def _run(session, command, *, url=None):
+    def _run(session, command, *, url=None, agent_token=None):
         permissions, browser = session.permissions, session.browser
         if permissions.halted.is_set():
             raise Denied('The account browser was stopped.')
         action = command['operation']
+        if agent_token is not None and (session.agent_token != agent_token or session.browser.preparing
+                                        or session.page_origin != session.agent_origin):
+            raise Denied('This account browser is no longer shared with its project worker.')
         if browser.preparing and action in {'navigate', 'follow_link', 'reload', 'back', 'forward'}:
             raise ValueError('Close the account browser to discard the prepared form before continuing navigation.')
         if url is not None:
@@ -267,12 +278,15 @@ class AccountBrowsers:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
+            if agent_token is not None and action == 'follow_link':
+                command = {**command, 'agent_guard': True}
             direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link, 'stage_upload': browser.stage_attachment,
                       'send_upload': browser.send_attachment, 'worker_stage_upload': browser.prepare_worker_upload}
             if action in {'navigate', 'inspect', 'reload', 'back', 'forward', 'fill', 'check', 'select',
                           'download_link', 'follow_link', 'send_upload'}:
                 session.upload_targets = ()
             result = direct[action](command) if action in direct else browser.call(command)
+            session.page_origin = origin(browser.page.url) if browser.page and browser.page.url.startswith(('http://', 'https://')) else None
             if isinstance(result, dict) and 'upload_targets' in result:
                 session.upload_targets = tuple((item['destination'], item['field'], item['label'][:80])
                                                for item in result['upload_targets']
@@ -334,6 +348,38 @@ class AccountBrowsers:
             raise ValueError('Choose a link from the current account page.')
         return self._submit(account, {'operation': 'follow_link', 'observation': observation, 'element': element})
 
+    def share_with_agent(self, account, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('Choose whether to share this account page.')
+        with self._lock:
+            session = self._sessions.get(account)
+            if not session or self.status(account) != 'open' or session.ready is not None:
+                raise ValueError('Open an account page before sharing it.')
+            if enabled and (session.browser.preparing or not session.page_origin):
+                raise ValueError('Close the prepared form before sharing an account page.')
+            session.agent_origin = session.page_origin if enabled else None
+            session.agent_token = uuid4().hex if enabled else None
+
+    def agent_share_token(self, account):
+        with self._lock:
+            session = self._sessions.get(account)
+            if (not session or session.closing is not None or session.ready is not None or
+                    not session.agent_token or session.browser.preparing or not session.page_origin):
+                return None
+            return session.agent_token if session.page_origin == session.agent_origin else None
+
+    def agent_command(self, account, token, operation, *, observation='', element=0):
+        with self._lock:
+            if not token or self.agent_share_token(account) != token:
+                raise ValueError('This account browser is no longer shared with its project worker.')
+            if operation == 'inspect':
+                command = {'operation': 'inspect'}
+            elif operation == 'follow' and isinstance(observation, str) and type(element) is int:
+                command = {'operation': 'follow_link', 'observation': observation, 'element': element}
+            else:
+                raise ValueError('Choose an inspected account link or inspect the page.')
+            return self._submit(account, command, agent_token=token)
+
     def download_folder(self, account):
         if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
                 or self.accounts.get(account) is None):
@@ -389,7 +435,7 @@ class AccountBrowsers:
             field = {'text': value}
         return self._submit(account, {'operation': operation, 'element': element, 'observation': observation, **field})
 
-    def _submit(self, account, command, *, url=None, manual=False):
+    def _submit(self, account, command, *, url=None, manual=False, agent_token=None):
         with self._lock:
             control = self.coordinator.control()
             if self._closed or control['stopped'] or control['emergency']:
@@ -397,12 +443,16 @@ class AccountBrowsers:
             self._collect_closed()
             session = self._sessions.get(account)
             if session is not None:
+                if agent_token is not None and self.agent_share_token(account) != agent_token:
+                    raise ValueError('This account browser is no longer shared with its project worker.')
                 if session.closing is not None:
                     raise ValueError('This account browser is still closing.')
                 if session.ready is not None:
                     raise ValueError('Close the manual sign-in window before using this account browser.')
                 if manual:
                     raise ValueError('Close the background browser before opening manual sign-in.')
+                if agent_token is None and command and command['operation'] in {'navigate', 'fill', 'check', 'select'}:
+                    session.agent_origin = session.agent_token = None
             if session is None:
                 if url is None:
                     raise ValueError('Open a page in this account browser first.')
@@ -419,7 +469,7 @@ class AccountBrowsers:
                 session.ready = Future()
                 session.action = session.executor.submit(self._run_manual, session, url)
                 return session.ready
-            session.action = session.executor.submit(self._run, session, command, url=url)
+            session.action = session.executor.submit(self._run, session, command, url=url, agent_token=agent_token)
             return session.action
 
     def status(self, account):

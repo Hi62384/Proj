@@ -2,9 +2,9 @@
 from concurrent.futures import CancelledError
 import sqlite3
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy,
                                QVBoxLayout, QWidget)
 
@@ -66,6 +66,13 @@ class AccountBrowserPanel(QWidget):
         self.show_uploads = menu.addAction('Upload history…', self._upload_history)
         self.navigation.setMenu(menu)
         actions.addWidget(self.navigation)
+        self.agent_share = QCheckBox('Share this site with its project workers')
+        self.agent_share.setToolTip('Shared page text and link labels may be sent to hosted Codex. '
+                                    'Workers can inspect and follow GET links on this origin; known action URLs are blocked, '
+                                    'but a site can still attach side effects to a GET. Forms and POST submissions remain blocked. '
+                                    'Share before starting a worker or its next turn.')
+        self.agent_share.toggled.connect(self._share_agent)
+        content.addWidget(self.agent_share)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -131,6 +138,14 @@ class AccountBrowserPanel(QWidget):
 
     def _navigate(self):
         self._start(self.browsers.navigate, self.url.text())
+
+    def _share_agent(self, enabled):
+        try:
+            self.browsers.share_with_agent(self.account, enabled)
+        except (ValueError, RuntimeError, OSError) as error:
+            self.status.setText(str(error)[:400])
+            with QSignalBlocker(self.agent_share):
+                self.agent_share.setChecked(bool(self.browsers.agent_share_token(self.account)))
 
     def _sign_in(self):
         self._start(self.browsers.sign_in, self.url.text())
@@ -337,6 +352,9 @@ class AccountBrowserPanel(QWidget):
                 self._clear_page()
                 self.status.setText(str(error)[:400] or 'Browser action stopped.')
         self.open_page.setEnabled(status in {'open', 'closed', 'idle'})
+        self.agent_share.setEnabled(status == 'open')
+        with QSignalBlocker(self.agent_share):
+            self.agent_share.setChecked(bool(self.browsers.agent_share_token(self.account)))
         self.inspect.setEnabled(status == 'open')
         self.screenshot.setEnabled(status == 'open')
         for action in self.navigation_actions:

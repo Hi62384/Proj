@@ -22,6 +22,7 @@ from portfolio_autopilot.codex_relay.workspace import Workspace
 from .development import BubblewrapVerifier, DevelopmentScope, DevelopmentWorkspace
 from .worker_uploads import ACTION as UPLOAD_ACTION, TOOL as UPLOAD_TOOL, TOOL_NAME as UPLOAD_TOOL_NAME, WorkerUploads
 from .worker_graphical import TOOL as GRAPHICAL_TOOL, TOOL_NAME as GRAPHICAL_TOOL_NAME, command as graphical_command
+from .worker_browser import TOOL as BROWSER_TOOL, TOOL_NAME as BROWSER_TOOL_NAME, WorkerBrowser
 
 
 DRAFTS = frozenset({'result.md', 'draft.py', 'draft.json', 'draft.txt', 'draft.csv'})
@@ -332,6 +333,8 @@ class OfficialExecutor:
         }, ensure_ascii=False)
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt += '\nAn owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
+        if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
+            prompt += '\nAn owner-shared account site is available through portfolio_account_browser for read-only inspection.'
         # Candidate paths do not need filesystem grants or model-visible command access.
         restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
@@ -359,6 +362,8 @@ class OfficialExecutor:
         prompt_data = json.loads(prompt)
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt_data['scope'] += ' An owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
+        if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
+            prompt_data['scope'] += ' An owner-shared account site is available through portfolio_account_browser for read-only inspection.'
         restored = sorted(name for name in workspace.scope.edit_paths
                           if (workspace.root / name).is_file()
                           and (workspace.original.get(name) == 'new' or
@@ -418,6 +423,7 @@ class Supervisor:
         self.resources = resources
         self.finances = finances
         self.uploads = WorkerUploads(coordinator, account_browsers, DRAFTS) if account_browsers else None
+        self.browser = WorkerBrowser(coordinator, account_browsers) if account_browsers else None
         self.graphical = graphical
         self._lock = threading.RLock()
         self._running = {}
@@ -614,6 +620,11 @@ class Supervisor:
             if self.graphical and self.graphical.shared_with_agent(claim['project_id']):
                 handlers[GRAPHICAL_TOOL_NAME] = (GRAPHICAL_TOOL, lambda args: graphical_command(
                     self.graphical, claim['project_id'], args, cancelled, workspace.run_dir))
+            shared_browser = self.browser.available(claim['project_id']) if self.browser else None
+            if shared_browser:
+                shared_account, token = shared_browser
+                handlers[BROWSER_TOOL_NAME] = (BROWSER_TOOL, lambda args: self.browser.command(
+                    claim['project_id'], shared_account, token, args, cancelled))
             if handlers:
                 workspace.extra_tools = {name: spec for name, (spec, _) in handlers.items()}
                 workspace.call_extra = lambda name, args: handlers[name][1](args)

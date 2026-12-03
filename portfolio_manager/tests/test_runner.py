@@ -387,6 +387,43 @@ class DispatchTests(unittest.TestCase):
             self.assertTrue(supervisor._run_turn(worker['id'], claim, threading.Event()))
         self.assertEqual(display.calls, [('FAKE-001', 'screenshot', {})])
 
+    def test_worker_receives_only_its_shared_account_browser(self):
+        from concurrent.futures import Future
+        from portfolio_manager.accounts import Accounts
+        from portfolio_manager.worker_browser import TOOL_NAME
+        temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
+        self.coordinator = Coordinator(self.repo, Path(temporary.name) / 'state.sqlite3', lease_seconds=3)
+        account = Accounts(self.coordinator).create('N-demo', 'Fixture')
+        path = self.repo / 'business_portfolio/niches/demo/projects/fake-001.md'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            '"parent_project": null', f'"parent_project": null,\n  "account_id": "{account}"'), encoding='utf-8')
+        class Browser:
+            def agent_share_token(self, owner):
+                return 'shared' if owner == account else None
+            def status(self, owner):
+                return 'open'
+            def worker_upload_targets(self, owner):
+                return ()
+            def agent_command(self, owner, token, operation, **kwargs):
+                future = Future()
+                future.set_result({'title': 'Fixture page', 'text': 'Visible fixture', 'observation': 'obs'})
+                return future
+        class Executor(FictionalTurns):
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                if claim['project_id'] == 'FAKE-001':
+                    assert TOOL_NAME in workspace.extra_tools
+                    page = workspace.call_extra(TOOL_NAME, {'operation': 'inspect', 'observation': '', 'element': 0})
+                    assert page['text'] == 'Visible fixture'
+                else:
+                    assert TOOL_NAME not in workspace.extra_tools
+                _call(workspace, 'write', 'result.md', 'Prepared fixture', 'new')
+                return {'kind': 'result', 'summary': 'Prepared', 'question': '', 'tests': []}
+        worker = self.coordinator.register('demo', kind='background')
+        supervisor = self._supervisor(Executor({}), account_browsers=Browser())
+        for project in ('FAKE-001', 'FAKE-002'):
+            claim = self.coordinator.claim(worker['id'], project_id=project)
+            self.assertTrue(supervisor._run_turn(worker['id'], claim, threading.Event()))
+
     def test_worker_exits_after_coordinator_pauses_it_and_can_restart(self):
         worker = self.coordinator.register('demo', kind='background')
         supervisor = self._supervisor(FictionalTurns({}))

@@ -1135,6 +1135,10 @@ class WorkspaceWindowTests(unittest.TestCase):
                 status.return_value = 'open'
                 panel.refresh()
                 self.assertEqual(panel.page_text.toPlainText(), 'First account preview')
+                with patch.object(window.host.account_browsers, 'share_with_agent') as share:
+                    self.assertFalse(panel.agent_share.isChecked())
+                    panel.agent_share.setChecked(True)
+                    share.assert_called_once_with(first, True)
                 with patch('portfolio_manager.account_browser_panel.QInputDialog.getItem') as choose, patch.object(
                         window.host.account_browsers, 'follow_link') as follow:
                     choose.return_value = ('1. Receipt · https://example.invalid/receipt', False)

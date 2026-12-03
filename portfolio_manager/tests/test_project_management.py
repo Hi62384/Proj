@@ -32,7 +32,7 @@ class ProjectManagementTests(unittest.TestCase):
         self.assertEqual(first['title'], 'Empty project')
         self.assertNotIn('/projects/', first['path'])
         path = self.repo / first['path']
-        meta, body = build_browser.parse_project(path.read_text())
+        meta, body = build_browser.parse_project(path.read_text(encoding='utf-8'))
         self.assertEqual(meta['project_phase'], 'working_phase_1')
         self.assertEqual(meta['source_ids'], [])
         self.assertTrue(meta['draft'])
@@ -146,13 +146,13 @@ class ProjectManagementTests(unittest.TestCase):
         victim = create_project(self.repo, self.selection)
         record = self.repo / victim['path']
         original = record.read_bytes()
-        meta, body = build_browser.parse_project(self.existing.read_text())
+        meta, body = build_browser.parse_project(self.existing.read_text(encoding='utf-8'))
         meta['related_projects'] = [victim['id']]
-        self.existing.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+        self.existing.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'still reference'):
             delete_project(self.repo, victim['path'])
         meta['related_projects'] = []
-        self.existing.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+        self.existing.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
         before_index = (self.portfolio / 'PROJECT_INDEX.json').read_bytes()
         before_browser = (self.portfolio / 'PROJECT_BROWSER.html').read_bytes()
         build = build_browser.build
@@ -188,10 +188,10 @@ class ProjectManagementTests(unittest.TestCase):
     def test_delete_rejects_cross_niche_project_references(self):
         child = create_niche(self.repo, self.selection, 'Linked niche')
         project = create_project(self.repo, child['path'])
-        raw = self.existing.read_text()
+        raw = self.existing.read_text(encoding='utf-8')
         meta, body = build_browser.parse_project(raw)
         meta['related_projects'] = [project['id']]
-        self.existing.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+        self.existing.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'still reference'):
             delete_niche(self.repo, child['path'])
         self.assertTrue((self.repo / child['path']).is_dir())

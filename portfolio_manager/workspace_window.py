@@ -736,9 +736,12 @@ class WorkspaceWindow(QMainWindow):
         self.edit_deadline = QPushButton('Edit deadline')
         self.edit_deadline.clicked.connect(self._edit_project_deadline)
         planning.addWidget(self.edit_deadline)
-        self.new_child_project = QPushButton('New nested project')
+        self.new_child_project = QPushButton('Create Subproject')
         self.new_child_project.clicked.connect(lambda: self._new_project(nested=True))
         planning.addWidget(self.new_child_project)
+        self.new_child_franchise = QPushButton('Create Subfranchise')
+        self.new_child_franchise.clicked.connect(self._new_income_account)
+        planning.addWidget(self.new_child_franchise)
         details.addWidget(self.project_planning)
         self.deadline_rationale = QLabel()
         self.deadline_rationale.setTextFormat(Qt.TextFormat.PlainText)
@@ -752,15 +755,18 @@ class WorkspaceWindow(QMainWindow):
         self.edit_project_priority.clicked.connect(self._edit_priority)
         self.edit_project_effort = QPushButton('Edit effort…')
         self.edit_project_effort.clicked.connect(self._edit_effort)
+        self.move_project_button = QPushButton('Move Project…')
+        self.move_project_button.clicked.connect(self._move_project)
         project_classification = QHBoxLayout()
         project_classification.addWidget(self.edit_project_platforms, 1)
         project_classification.addWidget(self.edit_project_priority)
         project_classification.addWidget(self.edit_project_effort)
+        project_classification.addWidget(self.move_project_button)
         details.addLayout(project_classification)
         self.niche_tools = QWidget()
         niche_layout = QHBoxLayout(self.niche_tools)
         niche_layout.setContentsMargins(0, 0, 0, 0)
-        self.new_project = QPushButton('New project')
+        self.new_project = QPushButton('Create Project')
         self.new_project.clicked.connect(self._new_project)
         self.new_niche = QPushButton('New niche folder')
         self.new_niche.clicked.connect(self._new_niche)
@@ -773,7 +779,7 @@ class WorkspaceWindow(QMainWindow):
         accounts_layout = QFormLayout(self.niche_accounts)
         self.account_choice = QComboBox()
         self.account_choice.setAccessibleName('Ongoing accounts in this niche')
-        accounts_layout.addRow('Ongoing accounts', self.account_choice)
+        accounts_layout.addRow('Franchises', self.account_choice)
         self.account_history = QPlainTextEdit()
         self.account_history.setAccessibleName('Selected account history')
         self.account_history.setReadOnly(True)
@@ -786,7 +792,7 @@ class WorkspaceWindow(QMainWindow):
         self.completed_private.clicked.connect(self._open_completed_private_project)
         accounts_layout.addRow(self.completed_private)
         self.account_choice.currentIndexChanged.connect(self._show_income_account)
-        self.new_account_project = QPushButton('New project for this account')
+        self.new_account_project = QPushButton('Create Subproject')
         self.new_account_project.clicked.connect(lambda: self._new_project(for_account=True))
         self.account_choice.currentIndexChanged.connect(
             lambda: self.new_account_project.setEnabled(self.account_choice.currentData() is not None))
@@ -798,13 +804,24 @@ class WorkspaceWindow(QMainWindow):
         self.edit_account_status = QPushButton('Change account status…')
         self.edit_account_status.clicked.connect(self._edit_account_status)
         accounts_layout.addRow(self.edit_account_status)
+        self.move_franchise = QPushButton('Move Franchise…')
+        self.move_franchise.clicked.connect(self._move_franchise)
+        accounts_layout.addRow(self.move_franchise)
         self.account_notes = QPushButton('Private account notes…')
         self.account_notes.clicked.connect(self._open_account_notes)
         accounts_layout.addRow(self.account_notes)
-        self.new_account = QPushButton('New ongoing account')
+        self.new_account = QPushButton('Create Franchise')
         self.new_account.clicked.connect(self._new_income_account)
         accounts_layout.addRow(self.new_account)
         details.addWidget(self.niche_accounts)
+        self.creation_fields = QWidget()
+        creation_form = QFormLayout(self.creation_fields)
+        self.creation_name = QLineEdit()
+        self.creation_idea = QPlainTextEdit()
+        self.creation_idea.setMaximumHeight(75)
+        creation_form.addRow('New record name', self.creation_name)
+        creation_form.addRow('Initial idea (optional)', self.creation_idea)
+        details.addWidget(self.creation_fields)
         self.schedule_reviews = QPushButton('Scheduled reviews…')
         self.schedule_reviews.clicked.connect(self._edit_schedules)
         self.schedule_reviews.hide()
@@ -861,7 +878,7 @@ class WorkspaceWindow(QMainWindow):
         research_actions = QHBoxLayout()
         self.start_research = QPushButton('Start integrated research')
         self.start_research.clicked.connect(self._start_integrated_research)
-        self.manage_account_research = QPushButton('Manage account')
+        self.manage_account_research = QPushButton('Manage Franchise')
         self.manage_account_research.clicked.connect(self._manage_account)
         self.resume_research = QPushButton('Resume research')
         self.resume_research.clicked.connect(lambda: self._research_control('resume'))
@@ -2138,12 +2155,19 @@ class WorkspaceWindow(QMainWindow):
         self.niche_tools.setVisible(bool(niche))
         self.niche_accounts.setVisible(bool(niche or account_id))
         self.schedule_reviews.setVisible(bool(account_id))
-        self.new_account.setVisible(bool(niche))
+        self.new_account.setVisible(bool(niche or account_id))
+        self.new_account.setText('Create Subfranchise' if account_id else 'Create Franchise')
         active = current is not None and current[3] != 'complete'
+        self.creation_fields.setVisible(bool(niche or account_id or active))
+        if getattr(self, '_creation_field_scope', None) != selection:
+            self._creation_field_scope = selection
+            self.creation_name.clear()
+            self.creation_idea.clear()
         self.project_planning.setVisible(active)
         self.edit_project_platforms.setVisible(active)
         self.edit_project_priority.setVisible(active)
         self.edit_project_effort.setVisible(active)
+        self.move_project_button.setVisible(active)
         if active:
             priority = current[2].get('priority')
             self.edit_project_priority.setText(f'Priority {priority}…' if priority else 'Edit priority…')
@@ -2606,7 +2630,7 @@ class WorkspaceWindow(QMainWindow):
             rows = self.host.income_accounts.list(niche['id'])
         self.account_choice.clear()
         if not rows:
-            self.account_choice.addItem('No ongoing accounts')
+            self.account_choice.addItem('No franchises')
         for row in rows:
             self.account_choice.addItem(f"{row['title']} · {row['status']}", row['id'])
 
@@ -2626,6 +2650,55 @@ class WorkspaceWindow(QMainWindow):
                 self._root_node()
                 self._focus_tree(self.workspace_state['selection'])
 
+    def _relocation_choices(self, niche, ident):
+        projects, _ = self._working_record_catalog()
+        choices = {'Niche root': None}
+        choices.update({f"{row['title']} ({row['id']})": row['id']
+                        for row in self.host.income_accounts.list(niche) if row['id'] != ident})
+        from business_portfolio.tools.project_workflow import phase_of
+        choices.update({f"{row['title']} ({row['id']})": row['id'] for row in projects.values()
+                        if row['id'] != ident and row['niche_id'] == niche and phase_of(row) != 'complete'})
+        return choices
+
+    def _move_project(self):
+        current = self._current_project()
+        if not current or current[3] == 'complete' or self._project_field_edit is not None:
+            return
+        path, _, meta, _ = current
+        selection = self.workspace_state['selection']
+        try:
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+            return
+        choices = self._relocation_choices(meta['niche_id'], meta['id'])
+        choice, accepted = QInputDialog.getItem(self, 'Move Project', 'New parent', list(choices), editable=False)
+        if not accepted or self.workspace_state['selection'] != selection:
+            return
+        from .project_management import move_project
+        self._project_field_edit = self._creation_pool.submit(
+            move_project, self.repo, path, choices[choice],
+            accounts=self.host.income_accounts, expected_sha256=expected)
+
+    def _move_franchise(self):
+        accounts = self.host.income_accounts
+        ident = self.account_choice.currentData()
+        account = accounts.get(ident) if ident else None
+        if not account:
+            return
+        choices = self._relocation_choices(account['niche_id'], ident)
+        choice, accepted = QInputDialog.getItem(self, 'Move Franchise', 'New parent', list(choices), editable=False)
+        if not accepted or self.account_choice.currentData() != ident:
+            return
+        try:
+            if accounts.move(ident, choices[choice], expected_parent=account['parent_id']):
+                self._sync_account_tree()
+                self._refresh_work_filter()
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
     def _open_private_project(self, ident):
         self._sync_account_tree()
         self.select('private-project:' + ident)
@@ -2640,6 +2713,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_history.setVisible(account is not None)
         self.edit_account_platforms.setEnabled(account is not None)
         self.edit_account_status.setEnabled(account is not None)
+        self.move_franchise.setEnabled(account is not None)
         self.account_notes.setEnabled(account is not None and self.host.account_notes.available)
         self.completed_private.setEnabled(account is not None and self.host.private_projects.available)
         if account is None:
@@ -2906,15 +2980,35 @@ class WorkspaceWindow(QMainWindow):
     def _new_income_account(self):
         from .project_management import _niche
         selection = self.workspace_state['selection']
-        title, accepted = QInputDialog.getText(self, 'New ongoing account', 'Account name:')
-        if not accepted:
-            return
+        title = self.creation_name.text().strip()
+        if not title:
+            title, accepted = QInputDialog.getText(self, 'Create Franchise', 'Franchise name:')
+            if not accepted or self.workspace_state['selection'] != selection:
+                return
         try:
-            _, niche = _niche(self.repo, selection)
-            ident = self.host.income_accounts.create(niche['id'], title)
+            parent_id = account_selection_id(selection)
+            current = self._current_project(selection) if not parent_id else None
+            if parent_id:
+                parent = self.host.income_accounts.get(parent_id)
+                if not parent:
+                    raise ValueError('The parent franchise is unavailable.')
+                niche_id = parent['niche_id']
+            elif current:
+                if current[3] == 'complete':
+                    raise ValueError('Reopen the finished project before adding a subfranchise.')
+                parent_id = current[2]['id']
+                niche_id = current[2]['niche_id']
+            else:
+                _, niche = _niche(self.repo, selection)
+                niche_id = niche['id']
+            ident = self.host.income_accounts.create(niche_id, title, self.creation_idea.toPlainText(),
+                                                    parent_id=parent_id)
             self._sync_account_tree()
-            self._refresh_income_accounts(selection)
-            self.account_choice.setCurrentIndex(self.account_choice.findData(ident))
+            if parent_id:
+                self.select(ident.replace('-', ':', 1))
+            else:
+                self._refresh_income_accounts(selection)
+                self.account_choice.setCurrentIndex(self.account_choice.findData(ident))
         except (OSError, ValueError, sqlite3.Error) as error:
             self.notice.setText('Could not create account: ' + str(error)[:400])
             self.notice.show()
@@ -2941,6 +3035,10 @@ class WorkspaceWindow(QMainWindow):
         try:
             from .project_management import create_project
             options = {'parent_project': current[2]['id']} if current else {}
+            if self.creation_name.text().strip():
+                options['title'] = self.creation_name.text().strip()
+            if self.creation_idea.toPlainText().strip():
+                options['instructions'] = self.creation_idea.toPlainText()
             if account_id is not None:
                 options['account_id'] = account_id
             if nested or for_account:
@@ -2990,7 +3088,7 @@ class WorkspaceWindow(QMainWindow):
             return
         try:
             from .project_management import delete_niche
-            outcome = delete_niche(self.repo, selection)
+            outcome = delete_niche(self.repo, selection, accounts=self.host.income_accounts)
             self._refresh_after_edit(PurePosixPath(selection).parent.as_posix())
             self.notice.setText('Niche deleted. Recoverable backup: ' + outcome['trash_path'])
         except (OSError, ValueError, RuntimeError) as error:
@@ -3026,7 +3124,7 @@ class WorkspaceWindow(QMainWindow):
             from .project_management import delete_project
             self.delete_project.setEnabled(False)
             future = self._creation_pool.submit(delete_project, self.repo, selection,
-                                                expected_sha256=expected_sha256)
+                                                expected_sha256=expected_sha256, accounts=self.host.income_accounts)
             self._project_deletion = (selection, path.parent.parent.relative_to(self.repo).as_posix(), future)
             self.notice.setText('Deleting project and preparing its recovery backup…')
         except (OSError, ValueError, RuntimeError) as error:
@@ -3175,6 +3273,9 @@ class WorkspaceWindow(QMainWindow):
                     proof = record['outcome_evidence']
                     rows.append('<h3>Initial scope verification</h3><p>' + html.escape(str(record.get('completion_scope', ''))) + '</p>')
                     rows.append('<p>Sanitized evidence reference: ' + html.escape(str(proof.get('path', ''))) + '</p>')
+                for child in record.get('completed_children', ()):
+                    rows.append('<p><strong>' + html.escape(str(child.get('title', child.get('id', ''))))
+                                + '</strong> · ' + html.escape(str(child.get('description', ''))) + '</p>')
                 rows.append('<p><small>Saved completion record · remains after the work folder is deleted</small></p>')
                 self.completed_detail.setHtml(''.join(rows))
                 self.completed_detail.show()
@@ -3234,6 +3335,17 @@ class WorkspaceWindow(QMainWindow):
                     '', 'Next step:', meta['next_action']]
         if archived:
             overview += ['', 'Review the latest private checkpoint and external state before restoring.']
+        else:
+            from .project_lifecycle import read_completions
+            receipts = read_completions(self.repo)
+            receipts.extend(self.host.income_accounts.project_child_outcomes(meta['id']))
+            children = [child for child in receipts if child.get('parent_project') == meta['id']]
+            if children:
+                overview += ['', 'Completed subprojects']
+                for child in children:
+                    overview.append(f"{child.get('title', child.get('id', ''))}: {child.get('description', '')}")
+                    for field in ('sale_links', 'marketing_links', 'other_links'):
+                        overview.extend(child.get(field, ()))
         self.project_overview.setPlainText('\n'.join(overview))
         work_folder = str(PurePosixPath(selection).parent / 'work') if PurePosixPath(selection).name == 'project.md' else 'Legacy file; migrate to project-folder layout for new work.'
         self.project_files.setPlainText('Project record:\n' + selection +

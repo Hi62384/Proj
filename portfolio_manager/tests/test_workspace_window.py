@@ -101,11 +101,20 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('active', window.account_choice.currentText())
             self.assertIn('Status changed: Planning → Active', window.account_history.toPlainText())
             self._copy_templates(repo)
+            window.creation_name.setText('First episode')
+            window.creation_idea.setPlainText('Compare two original episode formats.')
             window.new_account_project.click()
             window._project_creation[1].result(timeout=10)
             window.sync()
             selected = window._current_project()
             self.assertEqual(selected[2]['account_id'], account['id'])
+            self.assertEqual(selected[2]['title'], 'First episode')
+            self.assertIn('Compare two original episode formats.', selected[1])
+            window.creation_name.setText('Series production')
+            window.new_child_franchise.click()
+            subsidiary, = [row for row in window.host.income_accounts.list('N-demo')
+                           if row['id'] != account['id']]
+            self.assertEqual(subsidiary['parent_id'], selected[2]['id'])
             window._test_close()
 
     def test_account_history_displays_completed_record_and_legacy_entries(self):
@@ -1911,7 +1920,7 @@ class WorkspaceWindowTests(unittest.TestCase):
 
     def _paste_dialog(self, window, text):
         from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QDialogButtonBox, QPlainTextEdit
+        from PySide6.QtWidgets import QDialogButtonBox, QLabel, QPlainTextEdit
         failures = []
         def fill():
             dialog = self.app.activeModalWidget()
@@ -1919,7 +1928,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 dialog.findChild(QPlainTextEdit).setPlainText(text)
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
                 if dialog.isVisible():
-                    failures.append('The pasted text was rejected.')
+                    failures.append(dialog.findChildren(QLabel)[-1].text() or 'The pasted text was rejected.')
                     dialog.reject()
             except Exception as error:
                 failures.append(str(error))
@@ -1992,7 +2001,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             from business_portfolio.tools.build_browser import parse_project
             from portfolio_manager.project_update import snapshot_sha256
             path = repo / selection
-            meta, body = parse_project(path.read_text())
+            meta, body = parse_project(path.read_text(encoding='utf-8'))
             self.assertEqual((meta['title'], meta['project_phase']), ('Empty project', 'working_phase_1'))
             self.assertEqual(window.copy_prompt.text(), 'Copy research prompt')
             self.assertFalse(window.paste_project.isHidden())
@@ -2019,17 +2028,17 @@ class WorkspaceWindowTests(unittest.TestCase):
             # An empty record cannot advance from the phase control.
             self.assertFalse(window.phase_apply.isEnabled())
             window.phase_apply.click()
-            self.assertEqual(parse_project(path.read_text())[0]['project_phase'], 'working_phase_1')
+            self.assertEqual(parse_project(path.read_text(encoding='utf-8'))[0]['project_phase'], 'working_phase_1')
             self.assertEqual(len(window.prompt_menu.actions()), 3)
             self.assertIn('Phase 1b', self.app.clipboard().text())
             from portfolio_manager.tests.test_project_update import VERIFIED_BODY, verified_fields
             meta.update(title='Useful Pathfinding', record_type='software_product', draft=False,
                         delivery_window_days={'minimum': 2, 'maximum': 10},
-                        project_update_base_sha256=snapshot_sha256(path.read_text()),
+                        project_update_base_sha256=snapshot_sha256(path.read_text(encoding='utf-8')),
                         **verified_fields())
             research = '---\n' + json.dumps(meta) + '\n---\n' + VERIFIED_BODY
             self._paste_dialog(window,  '```markdown\n' + research + '\n```')
-            updated, _ = parse_project(path.read_text())
+            updated, _ = parse_project(path.read_text(encoding='utf-8'))
             self.assertEqual(updated['project_phase'], 'working_phase_2')
             self.assertEqual(updated['title'], 'Useful Pathfinding')
             self.assertEqual(updated['workflow_version'], 3)
@@ -2269,25 +2278,25 @@ class WorkspaceWindowTests(unittest.TestCase):
             from business_portfolio.tools.build_browser import parse_project
             from portfolio_manager.project_lifecycle import set_phase, read_completions
             from PySide6.QtWidgets import QMessageBox
-            meta, body = parse_project(path.read_text())
+            meta, body = parse_project(path.read_text(encoding='utf-8'))
             meta.update(draft=False, record_type='software_product', project_phase='working_phase_2')
-            path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+            path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
             window = self._open_window(repo, root / 'state')
             self.assertTrue(window.select(created['path']))
             self.assertTrue(window.phase_apply.isEnabled())
             self.assertEqual(window.phase_apply.text(), 'Manually advance to Phase 3')
             with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No):
                 window.phase_apply.click()
-            self.assertEqual(parse_project(path.read_text())[0]['project_phase'], 'working_phase_2')
+            self.assertEqual(parse_project(path.read_text(encoding='utf-8'))[0]['project_phase'], 'working_phase_2')
             with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
                 window.phase_apply.click()
-            meta, _ = parse_project(path.read_text())
+            meta, _ = parse_project(path.read_text(encoding='utf-8'))
             self.assertEqual(meta['project_phase'], 'working_phase_3')
             self.assertIn('NOT VERIFIED', meta['phase_history'][-1]['evidence'])
             self.assertEqual(window.phase_apply.text(), 'Manually advance to Phase 4')
             with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
                 window.phase_apply.click()
-            self.assertEqual(parse_project(path.read_text())[0]['project_phase'], 'working_phase_4')
+            self.assertEqual(parse_project(path.read_text(encoding='utf-8'))[0]['project_phase'], 'working_phase_4')
             self.assertFalse(window.phase_apply.isEnabled())
             self.assertFalse(read_completions(repo))
             window._test_close()
@@ -2403,7 +2412,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             from business_portfolio.tools.build_browser import parse_project
             meta, body = parse_project(legacy.read_text())
             meta.update(workflow_version=2, project_phase='working_phase_3')
-            path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+            path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
             legacy.unlink()
             owned = folder / 'work/keep.txt'; owned.write_text('owned work')
             self._copy_templates(repo)
@@ -2414,7 +2423,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             window.project_tabs.setCurrentWidget(window.project_record)
             self.app.processEvents()
             from portfolio_manager.project_update import snapshot_sha256
-            meta['project_update_base_sha256'] = snapshot_sha256(path.read_text())
+            meta['project_update_base_sha256'] = snapshot_sha256(path.read_text(encoding='utf-8'))
             update = root / 'updated.md'
             update.write_text('---\n' + json.dumps(meta) + '\n---\n# Revised marketing plan\n'
                               'Specific audiences, appropriate channels and measured initial actions. '
@@ -2431,7 +2440,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                               Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
             self.app.sendEvent(target, drop)
             self.assertTrue(drop.isAccepted(), window.notice.text())
-            self.assertEqual(parse_project(path.read_text())[0]['project_phase'], 'working_phase_1')
+            self.assertEqual(parse_project(path.read_text(encoding='utf-8'))[0]['project_phase'], 'working_phase_1')
             self.assertIn('Revised marketing plan', window.project_record.toPlainText())
             self.assertEqual(owned.read_text(), 'owned work')
             self.assertEqual(window.copy_prompt.text(), 'Copy research prompt')

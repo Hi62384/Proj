@@ -1,5 +1,18 @@
 # Portfolio Manager overhaul checkpoint
 
+The [Franchise architecture requirements](PORTFOLIO_MANAGER_FRANCHISE_REQUIREMENTS.md)
+supersede the earlier account terminology and hierarchy rules in this document.
+Franchises retain their existing account IDs and storage. Structural moves do not
+rename project folders or move conversations. On franchise-owned project completion,
+direct subfranchises move to the nearest surviving parent with the relocation recorded
+in the completion journal. Historical ledger entries retain their original attribution.
+
+FREE CANDY (BOOK-001) remains a standalone project. The migration assigns a planning
+deadline of December 24, 2026 without changing its publishing phase or evidence.
+The four other active project folders were moved to local recovery under
+`business_portfolio/.local/deleted_projects/`. Their tracked versions also remain
+available in Git history.
+
 Verification checkpoint, 2026-12-02: the full Portfolio Manager suite passed 408 tests with 22 skipped using the Windows IPC permissions required by its bridge tests. It emitted the WSL relay sign-in notice; live inference is therefore not established by this run. The business portfolio suite passed 108 tests with two skipped. `build_browser.py --check` and `commercial_checks.py --portfolio business_portfolio` passed. These checks do not establish sales, external permissions, or live AI availability.
 
 Supplemental opt-in checks: seven local Chromium tests passed; the isolated graphical suite passed five tests with the interactive Blender GUI test skipped. The development sandbox suite passed 37 of 38 tests; its Node fixture initially lacked the private runtime. After copying the existing runtime into this checkout and checking its SHA-256, that fixture passed separately after two transient WSL path-resolution timeouts. These checks cover their named fixtures only and do not establish live AI inference or universal application compatibility.

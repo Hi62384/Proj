@@ -73,7 +73,7 @@ class ResearchUpdateTests(unittest.TestCase):
         self.path = self.repo / self.selection
 
     def replacement(self, *, phase=None, change=None, digest=True, body=None):
-        raw = self.path.read_text()
+        raw = self.path.read_text(encoding='utf-8')
         meta, _ = build_browser.parse_project(raw)
         if phase is not None:
             meta['project_phase'] = phase
@@ -89,7 +89,7 @@ class ResearchUpdateTests(unittest.TestCase):
         payload = self.path.parent / 'work/preserved.txt'
         payload.write_text('actual existing work')
         result = replace_project_text(self.repo, self.selection, self.replacement())
-        meta, body = build_browser.parse_project(self.path.read_text())
+        meta, body = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
         self.assertEqual(meta['project_phase'], 'working_phase_1')
         self.assertFalse(meta['draft'])
         self.assertNotIn('This is an empty planning record', body)
@@ -103,7 +103,7 @@ class ResearchUpdateTests(unittest.TestCase):
         artifact.write_bytes(b'preserved work')
         text = self.replacement(change=verified_fields(), body=VERIFIED_BODY)
         result = replace_project_text(self.repo, self.selection, text)
-        meta, body = build_browser.parse_project(self.path.read_text())
+        meta, body = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
         self.assertEqual(meta['workflow_version'], 3)
         self.assertEqual(meta['project_phase'], 'working_phase_2')
         self.assertTrue(result['advanced'])
@@ -118,7 +118,7 @@ class ResearchUpdateTests(unittest.TestCase):
         self.assertEqual(artifact.read_bytes(), b'preserved work')
         with self.assertRaisesRegex(ValueError, 'only in Phase 1'):
             replace_project_text(self.repo, self.selection, text)
-        self.assertEqual(build_browser.parse_project(self.path.read_text())[0]['project_phase'], 'working_phase_2')
+        self.assertEqual(build_browser.parse_project(self.path.read_text(encoding='utf-8'))[0]['project_phase'], 'working_phase_2')
 
     def test_unverified_draft_and_no_go_remain_in_phase_one(self):
         for verdict in ('GO', 'NO_GO', 'RESEARCH_BLOCKED', 'CONDITIONAL_PROOF_ONLY'):
@@ -173,13 +173,13 @@ class ResearchUpdateTests(unittest.TestCase):
         self.assertEqual((root / 'PROJECT_BROWSER.html').read_bytes(), browser)
 
     def test_legacy_research_record_advances_with_original_snapshot(self):
-        meta, body = build_browser.parse_project(self.path.read_text())
+        meta, body = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
         meta.update(workflow_version=2, project_phase='working_phase_3')
-        self.path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+        self.path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
         result = replace_project_text(self.repo, self.selection,
             self.replacement(change=verified_fields(), body=VERIFIED_BODY))
         self.assertTrue(result['advanced'])
-        updated, body = build_browser.parse_project(self.path.read_text())
+        updated, body = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
         self.assertEqual(updated['project_phase'], 'working_phase_2')
         self.assertEqual(updated['workflow_v3_migration']['previous_project_phase'], 'working_phase_3')
         self.assertFalse(updated['workflow_v3_migration']['research_approval_inferred'])
@@ -195,14 +195,14 @@ class ResearchUpdateTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), original)
         window = {'minimum': 2, 'maximum': 10}
         replace_project_text(self.repo, self.selection, self.replacement(change={'delivery_window_days': window}))
-        self.assertEqual(build_browser.parse_project(self.path.read_text())[0]['delivery_window_days'], window)
+        self.assertEqual(build_browser.parse_project(self.path.read_text(encoding='utf-8'))[0]['delivery_window_days'], window)
 
     def test_accepts_outer_fence_crlf_and_external_file(self):
         text = '````markdown\n' + self.replacement() + '\n````\n'
         source = Path(self.tmp.name) / 'update.md'
         source.write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
         replace_project_from_file(self.repo, self.selection, source)
-        self.assertIn('Useful original tool', self.path.read_text())
+        self.assertIn('Useful original tool', self.path.read_text(encoding='utf-8'))
         self.assertEqual(snapshot_sha256('a\r\nb'), snapshot_sha256('a\nb'))
 
     def test_rejects_stale_snapshot_phase_identity_and_permission_changes(self):
@@ -252,9 +252,9 @@ class ResearchUpdateTests(unittest.TestCase):
         self.assertEqual((portfolio / 'PROJECT_BROWSER.html').read_bytes(), browser)
 
     def test_execution_phase_replacements_are_rejected(self):
-        meta, body = build_browser.parse_project(self.path.read_text())
+        meta, body = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
         meta['project_phase'] = 'working_phase_4'
-        self.path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body)
+        self.path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'only in Phase 1'):
             replace_project_text(self.repo, self.selection, self.replacement())
 
@@ -340,7 +340,7 @@ class AdaptiveIncomeWorkflowTests(unittest.TestCase):
                     self.assertEqual(self.path.read_bytes(), original)
                 result = replace_project_text(self.repo, self.selection, self.income_payload())
                 self.assertTrue(result['advanced'])
-                new, _ = build_browser.parse_project(self.path.read_text())
+                new, _ = build_browser.parse_project(self.path.read_text(encoding='utf-8'))
                 self.assertEqual(new['project_phase'], 'working_phase_2')
                 self.assertEqual(new['commercial_validation'], 'unvalidated')
                 self.assertFalse(new['execution_authorized'])
@@ -354,7 +354,7 @@ class AdaptiveIncomeWorkflowTests(unittest.TestCase):
                 for ref in (None, '../project.md', 'work/missing.md', 'work/../project.md'):
                     with self.assertRaises(ValueError):
                         set_phase(self.repo, self.selection, 'complete', outcome_evidence=ref, **options, **links)
-                self.assertEqual(build_browser.parse_project(self.path.read_text())[0]['project_phase'], 'working_phase_4')
+                self.assertEqual(build_browser.parse_project(self.path.read_text(encoding='utf-8'))[0]['project_phase'], 'working_phase_4')
                 proof = self.path.parent / 'work/verification.md'
                 proof.write_text('Fictional sanitized initial execution and review evidence.\n', encoding='utf-8')
                 if model == 'content':

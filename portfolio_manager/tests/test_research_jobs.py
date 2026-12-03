@@ -270,6 +270,32 @@ class ResearchJobTests(unittest.TestCase):
         self.assertIn('combined estimated cost', result['detail'])
         self.assertEqual(len(load_portfolio(self.repo / 'business_portfolio')['records']), 2)
 
+    def test_verified_management_creates_mixed_descendants_and_resumes_without_duplicates(self):
+        from portfolio_manager.discovery import materialize_discovery, validate_discovery
+        accounts = Accounts(self.coordinator)
+        owner = accounts.create('N-demo', 'Parent franchise')
+        source = 'https://example.test/evidence'
+        def plan(title):
+            return dict(title=title, body=VERIFIED_BODY + '\n' + source,
+                        deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                        checks=verified_fields()['research_verification'])
+        report = json.dumps(dict(verdict='GO', report='Verified plan ' + source, candidates=[
+            dict(kind='project', niche='demo', ref='setup', project=plan('Set up franchise')),
+            dict(kind='franchise', niche='demo', parent='setup', ref='franchise',
+                 title='Ongoing operation', purpose='Operate the service', platforms=[], projects=[]),
+            dict(kind='project', niche='demo', parent='franchise', project=plan('First delivery')),
+        ]))
+        request = dict(account_id=owner, niche='demo', budget='100', days=21)
+        _, candidates = validate_discovery(self.repo, report, 'mixed', request, {source},
+                                           bound_account=accounts.get(owner))
+        for _ in range(2):
+            materialize_discovery(self.repo, accounts, candidates, request, lambda: False)
+        rows = {row['title']: row for row in load_portfolio(self.repo / 'business_portfolio')['records']}
+        child, = [row for row in accounts.list() if row['id'] != owner]
+        self.assertEqual(child['parent_id'], rows['Set up franchise']['id'])
+        self.assertEqual(rows['First delivery']['account_id'], child['id'])
+        self.assertFalse(rows['First delivery']['execution_authorized'])
+
     def test_manage_account_creates_only_local_work_owned_by_selected_account(self):
         accounts = Accounts(self.coordinator)
         account_id = accounts.create('N-demo', 'Established account', purpose='A private customer reference')

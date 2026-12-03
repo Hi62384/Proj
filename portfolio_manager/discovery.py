@@ -115,36 +115,49 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
     seen = set()
     cost = Decimal(0)
     validated = []
+    references = {}
     for item in result['candidates']:
-        if not isinstance(item, dict) or item.get('kind') not in ('project', 'account'):
-            raise ValueError('Each discovery candidate must be a project or an account.')
+        if not isinstance(item, dict) or item.get('kind') not in ('project', 'franchise', 'account'):
+            raise ValueError('Each discovery candidate must be a project or a franchise.')
         niche = item.get('niche')
         scope = request['niche']
         if not isinstance(niche, str) or niche not in niches or (
                 scope and niche != scope and not niche.startswith(scope + '/')):
             raise ValueError('A candidate lies outside the selected research scope.')
-        if bound_account and (item['kind'] != 'project' or bound_account['niche_id'] != niches[niche]['id']):
-            raise ValueError('Account research can only add projects in the account’s own niche.')
+        if bound_account and bound_account['niche_id'] != niches[niche]['id']:
+            raise ValueError('Franchise research can only add work in the franchise’s own niche.')
+        ref = item.get('ref')
+        parent = item.get('parent')
+        if ('ref' in item and (not isinstance(ref, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', ref)
+                               or ref in references)):
+            raise ValueError('Each candidate reference must be unique.')
+        if 'parent' in item and (not isinstance(parent, str) or references.get(parent) != niche):
+            raise ValueError('A nested candidate must reference an earlier candidate in the same niche.')
+        fields = set(item) - {'ref', 'parent'}
         if item['kind'] == 'project':
-            if set(item) != {'kind', 'niche', 'project'}:
+            if fields != {'kind', 'niche', 'project'}:
                 raise ValueError('Invalid standalone project fields.')
             account = None
             plans = [item['project']]
         else:
-            if set(item) != {'kind', 'niche', 'title', 'purpose', 'platforms', 'projects'}:
+            if fields != {'kind', 'niche', 'title', 'purpose', 'platforms', 'projects'}:
                 raise ValueError('Invalid ongoing account fields.')
             title = _title(item['title'])
             purpose = item['purpose']
             plans = item['projects']
             if not isinstance(purpose, str) or not 1 <= len(purpose.strip()) <= 10_000 or (
-                    not isinstance(plans, list) or not 1 <= len(plans) <= 8):
-                raise ValueError('An ongoing account needs a purpose and one or more verified starter projects.')
-            key = (niche, title.casefold())
+                    not isinstance(plans, list) or len(plans) > 8):
+                raise ValueError('A franchise needs a purpose and up to eight starter projects.')
+            key = (niche, parent, title.casefold())
             if key in seen:
                 raise ValueError('Discovery repeats an ongoing account.')
             seen.add(key)
             account = (title, purpose, normalize_platform_tags(item['platforms']))
         account_title = account[0] if account else bound_account['title'] if bound_account else ''
+        if account and bound_account:
+            account_title = bound_account['id'] + '/' + account_title
+        if parent:
+            account_title = '/'.join((run_id, parent, account_title))
         projects = [_validate_project(plan, niche, run_id, account_title,
                                       opened, request) for plan in plans]
         for project in projects:
@@ -152,7 +165,9 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
                 raise ValueError('Discovery repeats a project.')
             seen.add(project.key)
             cost += Decimal(project.cost_cad)
-        validated.append((niches[niche], account, projects))
+        if ref is not None:
+            references[ref] = niche
+        validated.append((niches[niche], account, projects, ref, parent))
     if cost > Decimal(request['budget']):
         raise ValueError('The combined estimated cost exceeds the owner’s planning ceiling.')
     return result['report'], validated
@@ -162,15 +177,30 @@ def materialize_discovery(repo, accounts, validated, request, stopped):
     """Commit canonical records one at a time so an interrupted batch can resume."""
     created = []
     account_projects = {}
+    resolved = {}
     if request.get('account_id'):
         _check_private_duplicates(accounts, request['account_id'],
-                                  [project for _, _, projects in validated for project in projects])
-    for niche, account, projects in validated:
+                                  [project for _, account, projects, *_ in validated
+                                   if account is None for project in projects])
+    for niche, account, projects, *placement in validated:
         if stopped():
             raise InterruptedError('Discovery paused before saving the next record.')
         account_id = request.get('account_id')
+        ref, parent_ref = placement or (None, None)
+        parent_project = None
+        if parent_ref:
+            kind, parent_id = resolved[parent_ref]
+            if kind == 'project':
+                parent_project, account_id = parent_id, None
+            else:
+                account_id = parent_id
         if account:
-            account_id = accounts.create(niche['id'], *account, reuse_existing=True)
+            account_id = accounts.create(niche['id'], *account, reuse_existing=True,
+                                         parent_id=parent_project or account_id)
+            if ref:
+                resolved[ref] = ('franchise', account_id)
+            created.append(account_id)
+            parent_project = None
         _check_private_duplicates(accounts, account_id, projects)
         project_ids = []
         for plan in projects:
@@ -179,9 +209,12 @@ def materialize_discovery(repo, accounts, validated, request, stopped):
             _check_private_duplicates(accounts, account_id, [plan])
             project = create_project(repo, 'business_portfolio/niches/' + niche['path'], plan.title,
                                      account_id=account_id, accounts=accounts,
+                                     parent_project=parent_project,
                                      window_days=request['days'], discovery=plan)
             created.append(project['id'] + (' (existing)' if project.get('reused') else ''))
             project_ids.append(project['id'])
+            if ref and not account:
+                resolved[ref] = ('project', project['id'])
         if account_id and projects:
             key = (account_id, projects[0].run_id)
             account_projects.setdefault(key, []).extend(project_ids)

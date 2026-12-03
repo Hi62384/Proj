@@ -1,6 +1,7 @@
 """Local ongoing account records and append-only account history."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 from uuid import uuid4
@@ -55,10 +56,21 @@ class Accounts:
             raise ValueError('Enter an account purpose of up to 10,000 characters.')
         tags = normalize_platform_tags(platforms)
         ident = 'account-' + uuid4().hex
-        projects = self.coordinator._catalog()[0] if parent_id is not None else {}
-        with self.coordinator._database(write=True) as db:
+        from .project_management import _single_writer
+        lock = (_single_writer(self.coordinator.repo / 'business_portfolio')
+                if parent_id is not None else nullcontext())
+        with lock, self.coordinator._database(write=True) as db:
             if parent_id is not None:
                 from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+                from business_portfolio.tools.project_workflow import phase_of
+                projects = self.coordinator._catalog()[0]
+                if parent_id in projects and phase_of(projects[parent_id]) == 'complete':
+                    raise ValueError('Select an active parent project.')
+                if parent_id in projects:
+                    journal = (self.coordinator.repo / 'business_portfolio/.local/account_completions'
+                               / parent_id / 'completion.json')
+                    if journal.exists():
+                        raise ValueError('Resume the parent project completion before adding a subfranchise.')
                 franchises = [dict(row) for row in db.execute('SELECT id, niche_id, parent_id FROM income_accounts')]
                 franchises.append(dict(id=ident, niche_id=niche_id, parent_id=parent_id))
                 FranchiseHierarchy(projects.values(), franchises)
@@ -90,6 +102,33 @@ class Accounts:
         with self.coordinator._database() as db:
             row = db.execute('SELECT * FROM income_accounts WHERE id=?', (ident,)).fetchone()
             return dict(row, platforms=json.loads(row['platforms'])) if row else None
+
+    def move(self, ident, parent_id, *, expected_parent):
+        """Change structural placement without transferring franchise-owned data."""
+        from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+        from business_portfolio.tools.project_workflow import phase_of
+        from .project_management import _single_writer
+
+        portfolio = self.coordinator.repo / 'business_portfolio'
+        with _single_writer(portfolio), self.coordinator._database(write=True) as db:
+            franchises = {row['id']: dict(row) for row in db.execute(
+                'SELECT id, niche_id, parent_id FROM income_accounts')}
+            record = franchises.get(ident)
+            if record is None or record['parent_id'] != expected_parent:
+                raise ValueError('The franchise parent changed. Reload before moving it.')
+            if parent_id == expected_parent:
+                return False
+            projects = self.coordinator._catalog()[0]
+            if parent_id in projects and (phase_of(projects[parent_id]) == 'complete' or
+                    (portfolio / '.local/account_completions' / parent_id / 'completion.json').exists()):
+                raise ValueError('Select an active project with no pending completion.')
+            record['parent_id'] = parent_id
+            FranchiseHierarchy(projects.values(), franchises.values())
+            db.execute('UPDATE income_accounts SET parent_id=? WHERE id=?', (parent_id, ident))
+            payload = json.dumps({'from': expected_parent, 'to': parent_id})
+            db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
+                       (ident, 'move:' + uuid4().hex, 'franchise_relocated', payload, _now()))
+        return True
 
     def update_platforms(self, ident, tags, *, expected):
         new = normalize_platform_tags(tags)
@@ -124,6 +163,14 @@ class Accounts:
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
 
+    def project_child_outcomes(self, parent_id):
+        with self.coordinator._database() as db:
+            return [json.loads(row['payload']) for row in db.execute("""
+                SELECT payload FROM income_account_history
+                WHERE kind='project_completed' AND json_valid(payload)
+                  AND json_extract(payload, '$.parent_project')=?
+                ORDER BY created_at DESC, event_id""", (parent_id,))]
+
     def status_history(self, ident):
         with self.coordinator._database() as db:
             return [dict(json.loads(row['payload']), event_id=row['event_id']) for row in db.execute(
@@ -156,7 +203,7 @@ class Accounts:
                    WHERE history.kind='project_completed' AND json_valid(history.payload)
                    ORDER BY history.created_at DESC, history.event_id""")]
 
-    def record_event(self, account_id, event_id, kind, data):
+    def record_event(self, account_id, event_id, kind, data, *, relocations=()):
         """Replaying an identical event is safe; conflicting content is rejected."""
         payload = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)
         with self.coordinator._database(write=True) as db:
@@ -167,6 +214,11 @@ class Accounts:
                 if (existing['kind'], existing['payload']) != (kind, payload):
                     raise ValueError('This account event ID already has different content.')
                 return False
+            for relocation in relocations:
+                changed = db.execute('UPDATE income_accounts SET parent_id=? WHERE id=? AND parent_id=?',
+                                     (relocation['to'], relocation['id'], relocation['from']))
+                if changed.rowcount != 1:
+                    raise ValueError('A franchise parent changed during completion. Review the recovery journal.')
             db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
                        (account_id, event_id, kind, payload, _now()))
             return True

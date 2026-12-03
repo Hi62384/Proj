@@ -146,11 +146,13 @@ def _reserved_project_ids(portfolio: Path, data: dict) -> set[str]:
 
 
 def create_project(repo, selection, title: str = 'Empty project', *, parent_project=None, window_days=21,
-                   account_id=None, accounts=None, discovery=None) -> dict:
+                   account_id=None, accounts=None, discovery=None, instructions='') -> dict:
     """Create a Phase 1 placeholder directly within the selected niche."""
     repo = Path(repo).resolve(strict=True)
     portfolio = repo / 'business_portfolio'
     title = _title(title)
+    if not isinstance(instructions, str) or len(instructions) > 10_000:
+        raise ValueError('Use at most 10,000 characters for initial project instructions.')
     with _single_writer(portfolio):
         niche, niche_meta = _niche(repo, selection)
         data = build_browser.load_portfolio(portfolio)
@@ -219,7 +221,8 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
                     record_type='empty_project', origin='owner_created', priority='P2',
                     work_state='planned', commercial_validation='unvalidated',
                     evidence_basis='No product or market research has been performed yet.',
-                    source_ids=[], parent_project=parent_project, related_projects=[],
+                    source_ids=[], parent_id=parent_project or account_id,
+                    parent_project=parent_project, related_projects=[],
                     created_date=today.isoformat(), due_date=due.isoformat(), deadline_timezone='UTC',
                     next_action='Run Phase 1a research then Phase 1b verification in the same chat; paste the final verified record to advance to Phase 2.',
                     last_reviewed=_today(), execution_authorized=False, privacy='public',
@@ -304,6 +307,8 @@ Completed: empty planning record created. Remaining: all research and execution.
                 meta['original_discovery_due_date'] = due.isoformat()
                 body += '\n\n## Deadline planning rationale\n\n' + discovery.deadline_rationale + '\n'
             validate_verified_research(meta, meta, body)
+        if instructions.strip():
+            body += '\n\n## Owner-provided initial idea\n\n' + instructions.strip() + '\n'
         views = _view_snapshot(portfolio)
         folder.mkdir()
         try:
@@ -350,6 +355,38 @@ def set_project_effort(repo, selection, hours, *, expected_sha256):
                            {'estimated_effort_hours': value, 'effort_estimate_source': 'owner' if value is not None else None})
 
 
+def move_project(repo, selection, parent_id, *, accounts, expected_sha256):
+    """Move a project logically within its niche while preserving its stable path."""
+    from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+    from business_portfolio.tools.project_workflow import phase_of
+
+    def changes(portfolio, meta):
+        projects = {row['id']: row for row in build_browser.load_portfolio(portfolio)['records']}
+        franchises = accounts.list()
+        parent_project = projects.get(parent_id)
+        if parent_project and phase_of(parent_project) == 'complete':
+            raise ValueError('Select an active project as the new parent.')
+        for ident in (meta['id'], parent_id):
+            if ident in projects and (portfolio / '.local/account_completions' / ident / 'completion.json').exists():
+                raise ValueError('Resume pending completion before moving this project.')
+        franchise_ids = {row['id'] for row in franchises}
+        fields = {'parent_id': parent_id, 'parent_project': parent_id if parent_project else None,
+                  'account_id': parent_id if parent_id in franchise_ids else None}
+        previous = meta.get('parent_id', meta.get('parent_project') or meta.get('account_id'))
+        if previous == parent_id:
+            return {}
+        projects[meta['id']] = dict(meta, **fields)
+        FranchiseHierarchy(projects.values(), franchises)
+        history = meta.get('relocation_history', [])
+        if not isinstance(history, list):
+            raise ValueError('The relocation history is invalid. Review it before moving this project.')
+        fields['relocation_history'] = [*history, {'from': previous, 'to': parent_id,
+                                        'at': datetime.now(timezone.utc).isoformat(timespec='seconds')}]
+        return fields
+
+    _update_project_fields(repo, selection, expected_sha256, changes)
+
+
 def _update_project_fields(repo, selection, expected_sha256, fields):
     from .project_lifecycle import record_path
     repo = Path(repo).resolve(strict=True)
@@ -362,6 +399,10 @@ def _update_project_fields(repo, selection, expected_sha256, fields):
         meta, _ = build_browser.parse_project(original.decode('utf-8'), str(path))
         if meta.get('project_phase') == 'complete':
             raise ValueError('Reopen this finished project before editing its planning fields.')
+        if callable(fields):
+            fields = fields(portfolio, meta)
+            if not fields:
+                return
         if 'due_date' in fields and fields['due_date'] != meta.get('due_date'):
             history = meta.setdefault('deadline_history', [])
             if not isinstance(history, list):
@@ -418,7 +459,7 @@ def create_niche(repo, selection, title: str) -> dict:
         return {'id': meta['id'], 'path': target.relative_to(repo).as_posix(), 'title': title}
 
 
-def delete_niche(repo, selection) -> dict:
+def delete_niche(repo, selection, *, accounts=None) -> dict:
     """Move a selected niche subtree out of the active tree into recovery storage.
 
 The UI confirms the subtree removal before calling this. Existing completion
@@ -430,6 +471,10 @@ receipts and historical archives remain independent and untouched.
         niche, meta = _niche(repo, selection)
         data = build_browser.load_portfolio(portfolio)
         prefix = meta['path'] + '/'
+        removed_niches = {row['id'] for row in data['niches']
+                          if row['path'] == meta['path'] or row['path'].startswith(prefix)}
+        if accounts and any(row['niche_id'] in removed_niches for row in accounts.list()):
+            raise ValueError('Move the franchises out of this niche before deleting it.')
         removed = {row['id'] for row in data['records'] if row['niche_path'] == meta['path'] or row['niche_path'].startswith(prefix)}
         referring = [row['id'] for row in data['records'] if row['id'] not in removed and
                      (row.get('parent_project') in removed or removed.intersection(row.get('related_projects', [])))]
@@ -451,7 +496,7 @@ receipts and historical archives remain independent and untouched.
         return {'id': meta['id'], 'path': original, 'trash_path': trash.relative_to(repo).as_posix(),
                 'project_ids': sorted(removed)}
 
-def delete_project(repo, selection, *, expected_sha256: str | None = None) -> dict:
+def delete_project(repo, selection, *, expected_sha256: str | None = None, accounts=None) -> dict:
     """Move only a selected project directory, with work/, into local recovery."""
     from .project_lifecycle import record_path
     repo = Path(repo).resolve(strict=True)
@@ -470,6 +515,8 @@ def delete_project(repo, selection, *, expected_sha256: str | None = None) -> di
         if expected_sha256 is not None and hashlib.sha256(original_bytes).hexdigest() != expected_sha256:
             raise ValueError('The project changed after confirmation. Review it and try again.')
         meta, _ = build_browser.parse_project(original_bytes.decode('utf-8'), str(project))
+        if accounts and any(row.get('parent_id') == meta['id'] for row in accounts.list(meta['niche_id'])):
+            raise ValueError('Move the subfranchises before deleting their parent project.')
         if (portfolio / '.local/account_completions' / meta['id'] / 'completion.json').exists():
             raise ValueError('Resume the pending account completion before deleting the project.')
         if meta['niche_id'] != niche_meta['id'] or meta['niche_path'] != niche_meta['path']:

@@ -290,6 +290,17 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
             if owner:
                 from .account_completion import complete_locked, installed_accounts
                 accounts = accounts if accounts is not None else installed_accounts(repo)
+                prior_receipts = accounts.completed_projects(owner)
+            else:
+                prior_receipts = read_completions(repo)
+            direct_children = [item for item in prior_receipts if item.get('parent_project') == ident]
+            if direct_children:
+                receipt['completed_children'] = [
+                    {key: item[key] for key in ('id', 'title', 'description', 'completed_at',
+                                                'sale_links', 'marketing_links', 'other_links',
+                                                'outcome_evidence') if key in item}
+                    for item in direct_children]
+            if owner:
                 expected = hashlib.sha256(original_bytes).hexdigest()
                 return complete_locked(repo, path, meta, owner, receipt, updated, accounts,
                                        expected_sha256=expected)

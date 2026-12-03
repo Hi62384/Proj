@@ -324,8 +324,9 @@ class ResearchJobs:
                                                                if project['id'] in owned][:100]
                 directive += (' This is a management review for one existing ongoing account. '
                               'Use its public projects and owner instructions to identify gaps and existing work. '
-                              'Recommend waiting when evidence is insufficient. Propose only kind=project in the exact '
-                              'selected niche. Every new project will be owned by the existing account. '
+                              'Recommend waiting when evidence is insufficient. Propose projects or independently useful '
+                              'subfranchises in the exact selected niche. Direct projects belong to the selected franchise. '
+                              'A subfranchise owns its starter projects and needs its own sustained operating objective. '
                               'Use only the approved account evidence present in the supplied context. '
                               'Individual financial records and communications are unavailable.')
             if request.get('review_only'):
@@ -340,7 +341,10 @@ class ResearchJobs:
                     ' For kind=result, summary MUST be one JSON object (no Markdown fence), with verdict, report, candidates. '
                     'Use verdict GO, NO_GO, RESEARCH_BLOCKED, or CONDITIONAL_PROOF_ONLY. Report is readable Markdown. '
                     'Only GO can have candidates. Each standalone candidate has kind=project, niche (catalog path), project (plan). '
-                    'Each ongoing account has kind=account, niche, title, purpose, platforms (string list), projects (list of starter plans). '
+                    'Each franchise has kind=franchise, niche, title, purpose, platforms (string list), projects (list of starter plans). '
+                    'To nest either kind inside either kind, give the earlier parent candidate a unique ref and give '
+                    'the child candidate a parent field containing that ref. Keep both in the same niche. '
+                    'Do not introduce a franchise unless it has its own ongoing objective, and explain that objective in the report. '
                     'Every plan has title, body (complete Markdown using the applicable Phase 1b verified record headings and direct citations), '
                     'deadline_days (positive integer within the total day limit), deadline_rationale (concise planning explanation), '
                     'estimated_effort_hours (positive number or null when unknown; total initial effort, not calendar time), '

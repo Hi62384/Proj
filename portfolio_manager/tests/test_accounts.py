@@ -10,11 +10,55 @@ from portfolio_manager.account_completion import finish_locked
 from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.finances import Finances, SCALE
 from portfolio_manager.project_lifecycle import _single_writer, read_completions, set_phase
-from portfolio_manager.project_management import create_project
+from portfolio_manager.project_management import create_project, move_project
 from portfolio_manager.tests.test_runner import _record
 
 
 class AccountTests(unittest.TestCase):
+    def test_moving_franchise_preserves_identity_and_rejects_a_cycle(self):
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            _record(repo, 'DEMO-099')
+            accounts = Accounts(Coordinator(repo))
+            parent = accounts.create('N-demo', 'Parent')
+            child = accounts.create('N-demo', 'Child', parent_id=parent)
+            with self.assertRaisesRegex(ValueError, 'Circular'):
+                accounts.move(parent, child, expected_parent=None)
+            self.assertTrue(accounts.move(child, 'DEMO-099', expected_parent=parent))
+            self.assertEqual(accounts.get(child)['parent_id'], 'DEMO-099')
+            self.assertTrue(accounts.move(child, None, expected_parent='DEMO-099'))
+            self.assertEqual(accounts.get(child)['id'], child)
+
+    def test_project_move_changes_effective_owner_and_rejects_mixed_cycle(self):
+        import hashlib
+        from business_portfolio.tools.project_ownership import account_owner
+
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            path = _record(repo, 'DEMO-099')
+            portfolio = repo / 'business_portfolio'
+            template = portfolio / 'tools/browser_template.html'
+            template.parent.mkdir()
+            template.write_bytes(
+                (Path(__file__).resolve().parents[2] / 'business_portfolio/tools/browser_template.html').read_bytes())
+            coordinator = Coordinator(repo)
+            accounts = Accounts(coordinator)
+            owner = accounts.create('N-demo', 'Franchise')
+            child = accounts.create('N-demo', 'Child franchise', parent_id='DEMO-099')
+            def move(parent):
+                return move_project(repo, path, parent, accounts=accounts,
+                                    expected_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, 'Circular'):
+                move(child)
+            move(owner)
+            records, _ = coordinator._catalog()
+            self.assertEqual(account_owner(records['DEMO-099'], records), owner)
+            self.assertEqual(accounts.get(child)['parent_id'], 'DEMO-099')
+            move(None)
+            records, _ = coordinator._catalog()
+            self.assertIsNone(account_owner(records['DEMO-099'], records))
+            self.assertTrue(path.is_file())
+
     def test_account_status_changes_are_audited_and_optimistic(self):
         with TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -74,6 +118,7 @@ class AccountTests(unittest.TestCase):
                 create_project(repo, niche, 'Wrong owner', accounts=accounts, account_id=second,
                                parent_project=parent['id'])
             child = create_project(repo, niche, 'Child', accounts=accounts, parent_project=parent['id'])
+            franchise = accounts.create('N-demo', 'Continuing franchise', parent_id=child['id'])
             ledger = Finances(accounts)
             ledger.record(child['path'], kind='invoice', reference='test-invoice', occurred='2026-01-15', amount='70')
             ledger.record(child['path'], kind='revenue', reference='test-earnings', occurred='2026-01-15', amount='70')
@@ -97,9 +142,11 @@ class AccountTests(unittest.TestCase):
                 result = finish_locked(repo, child['id'], accounts)
                 self.assertEqual(finish_locked(repo, child['id'], accounts), result)
             self.assertFalse(artifact.exists())
+            self.assertEqual(accounts.get(franchise)['parent_id'], parent['id'])
             self.assertEqual((Path(result['recovery']) / 'work/artifact.txt').read_text(), 'Completed deliverable')
             self.assertEqual(read_completions(repo), [])
             set_phase(repo, parent['path'], 'complete', **evidence)
+            self.assertEqual(accounts.get(franchise)['parent_id'], first)
             self.assertEqual({row['id'] for row in accounts.completed_projects(first)}, {parent['id'], child['id']})
             self.assertEqual(accounts.completed_projects(second), [])
             self.assertEqual({row['id'] for row in accounts.all_completed_projects()}, {parent['id'], child['id']})

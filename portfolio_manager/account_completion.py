@@ -51,6 +51,11 @@ def complete_locked(repo, path, meta, owner, receipt, updated, accounts, *, expe
     data = dict(receipt, account_id=owner, parent_project=meta.get('parent_project'),
                 original_sha256=expected_sha256,
                 completed_record=updated)
+    destination = meta.get('parent_project') or owner
+    relocations = [{'id': row['id'], 'from': meta['id'], 'to': destination}
+                   for row in accounts.list(meta['niche_id']) if row.get('parent_id') == meta['id']]
+    if relocations:
+        data['franchise_relocations'] = relocations
     _write(journal, data)
     return finish_locked(repo, meta['id'], accounts)
 
@@ -91,11 +96,15 @@ def finish_locked(repo, project_id, accounts):
         if any(record.get('parent_project') == project_id or project_id in record['related_projects']
                for record in records):
             raise ValueError('Finish nested projects and resolve active references before absorbing this project.')
+        planned = {move['id'] for move in data.get('franchise_relocations', ())}
+        if any(row.get('parent_id') == project_id and row['id'] not in planned for row in accounts.list()):
+            raise ValueError('A subfranchise was added after completion was prepared. Review the recovery journal.')
     if hashlib.sha256(prior.read_bytes()).hexdigest() != data['original_sha256']:
         raise ValueError('The source record changed after the account completion was prepared.')
     # Commit the account outcome before removing the project from the tree.
     # A retry after either commit verifies the same record and event ID.
-    accounts.record_event(data['account_id'], 'completed:' + project_id, 'project_completed', data)
+    accounts.record_event(data['account_id'], 'completed:' + project_id, 'project_completed', data,
+                          relocations=data.get('franchise_relocations', ()))
     if not backup.exists():
         _move_to_recovery(source.parent, backup)
     build_browser.build(portfolio)

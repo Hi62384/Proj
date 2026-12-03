@@ -473,6 +473,7 @@ class Supervisor:
         finished = threading.Event()
         session_ref = None
         timed_out = threading.Event()
+        workspace = None
 
         def watch():
             lease_seconds = getattr(self.coordinator, 'lease_seconds', 120)
@@ -608,6 +609,9 @@ class Supervisor:
             return True
         except InterruptedError:
             reason = 'The worker reached its time limit.' if timed_out.is_set() else 'The worker was interrupted.'
+            if workspace is not None:
+                reason += (' Unverified draft files remain in ' + str(workspace.root)
+                           + '; review them before resuming or applying anything.')
             if timed_out.is_set():
                 outcome = 'blocked'
             else:

@@ -67,7 +67,14 @@ class ContractTests(unittest.TestCase):
                 row = host.contracts.get(account, result[0]['id'])
                 self.assertEqual(row['stage'], 'discovered')
                 self.assertEqual(row['evidence']['scope'], 'Reported scope')
-                self.assertFalse(host.contracts.import_findings(account, [finding])[0]['created'])
+                changed = {**finding, 'evidence': {'scope': 'Conflicting new claim'}}
+                self.assertFalse(host.contracts.import_findings(account, [changed])[0]['created'])
+                self.assertEqual(host.contracts.get(account, result[0]['id'])['evidence']['scope'], 'Reported scope')
+                with self.assertRaisesRegex(ValueError, 'duplicate opportunities'):
+                    host.contracts.import_findings(account, [finding, changed])
+                with self.assertRaises(ValueError):
+                    host.contracts.import_findings(account, [finding, {**finding, 'kind': 'invalid'}])
+                self.assertEqual(host.contracts.get(account, result[0]['id'])['evidence']['scope'], 'Reported scope')
                 self.assertEqual(len(host.contracts.list(account)), 1)
             finally:
                 host.close()

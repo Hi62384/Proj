@@ -656,6 +656,7 @@ class BubblewrapVerifier:
 
     def run(self, workspace, cancelled):
         prefix = self._prefix()
+        flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         env = {key: value for key, value in os.environ.items() if key.upper() in
                {'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'SYSTEMDRIVE', 'PATH'}}
         mapped = str(workspace.root)
@@ -663,7 +664,7 @@ class BubblewrapVerifier:
             try:
                 mapped = subprocess.check_output(
                     [*prefix, '/usr/bin/wslpath', '-a', '-u', mapped],
-                    timeout=10, env=env, stderr=subprocess.STDOUT,
+                    timeout=10, env=env, stderr=subprocess.STDOUT, creationflags=flags,
                 ).decode('utf-8').strip()
             except subprocess.CalledProcessError as exc:
                 diagnostic = exc.output.replace(b'\0', b'')
@@ -704,7 +705,7 @@ class BubblewrapVerifier:
                         raise DevelopmentError('The private Node runtime failed its integrity check.')
                     node_path = subprocess.check_output(
                         [*prefix, '/usr/bin/wslpath', '-a', '-u', str(_PRIVATE_NODE)],
-                        timeout=10, env=env, stderr=subprocess.STDOUT,
+                        timeout=10, env=env, stderr=subprocess.STDOUT, creationflags=flags,
                     ).decode('utf-8').strip()
                     if not node_path.startswith('/') or '\n' in node_path or '\0' in node_path:
                         raise DevelopmentError('The private Node runtime path is invalid.')
@@ -721,7 +722,8 @@ class BubblewrapVerifier:
         for command in commands:
             try:
                 with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-                    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=errors, env=env) as process:
+                    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=errors, env=env,
+                                          creationflags=flags) as process:
                         while process.poll() is None:
                             if cancelled.wait(.05) or time.monotonic() >= deadline:
                                 process.kill()

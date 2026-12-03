@@ -368,6 +368,9 @@ class WorkspaceWindow(QMainWindow):
         self._working_signature = None
         self._working_project_ids = None
         self._working_list_dirty = True
+        self._milestone_future = None
+        self._milestone_values = {}
+        self._next_milestone_check = 0
         self._signature_future = None
         self._next_signature_check = 0.0
         self._research_prompt = None
@@ -1456,6 +1459,7 @@ class WorkspaceWindow(QMainWindow):
     def sync(self):
         try:
             self._finish_worker_start()
+            self._refresh_milestone_progress()
             self._finish_management_evidence()
             if time.monotonic() >= self._next_account_check:
                 self._next_account_check = time.monotonic() + 1
@@ -1766,6 +1770,23 @@ class WorkspaceWindow(QMainWindow):
         except (ValueError, OSError, TypeError):
             return None
 
+    def _refresh_milestone_progress(self):
+        """Load verified task progress off the UI thread."""
+        if self._milestone_future is not None and self._milestone_future.done():
+            future, self._milestone_future = self._milestone_future, None
+            try:
+                snapshot = future.result()
+                values = {row['project_id']: row['progress_pct'] for row in snapshot['projects']
+                          if row.get('progress_pct') is not None}
+                if values != self._milestone_values:
+                    self._milestone_values = values
+                    self._working_list_dirty = True
+            except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                pass
+        if self._milestone_future is None and time.monotonic() >= self._next_milestone_check:
+            self._next_milestone_check = time.monotonic() + 2
+            self._milestone_future = self._pool.submit(self.host.coordinator.snapshot)
+
     def _sync_working_projects(self):
         ids = self.host.workspaces.working_projects()
         if ids != self._working_project_ids:
@@ -1890,7 +1911,9 @@ class WorkspaceWindow(QMainWindow):
                 continue
             progress, measured = hierarchy_project_progress(ident, projects, paths, completed)
             parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
+            milestone = self._milestone_values.get(ident)
             details = [priority, status.title(),
+                       f'{milestone:g}% of milestone weight verified' if milestone is not None else '',
                        'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
                        ('Overdue ' if due < today else 'Due ') + due if due else '',
                        parent['title'] if parent else '', ', '.join(dict.fromkeys(platforms)),

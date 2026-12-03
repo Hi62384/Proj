@@ -939,6 +939,14 @@ class WorkspaceWindowTests(unittest.TestCase):
                 QTest.qWait(25)
                 after = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
             self.assertEqual(after[3], 62)
+            snapshot = Future()
+            snapshot.set_result({'projects': [{'project_id': parent['id'], 'progress_pct': 37.5}]})
+            window._milestone_future = snapshot
+            window._next_milestone_check = float('inf')
+            window._refresh_milestone_progress()
+            row = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
+            self.assertIn('37.5% of milestone weight verified', row[5])
+            self.assertEqual(row[3], 62)
             window._test_close()
 
     def test_nested_progress_counts_each_project_once(self):

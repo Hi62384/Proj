@@ -119,6 +119,8 @@ class ContractsDialog(QDialog):
             self.preview.setPlainText('Add an opportunity to record its scope, evidence, and status.')
             return
         lines = [row['title'] + ' · ' + row['customer'], KINDS[row['kind']] + ' · ' + STAGES[stage], row['source']]
+        if stage == 'discovered':
+            lines.append('Unverified lead: review the source and evidence before relying on these claims.')
         lines.extend(label + ': ' + row['evidence'][key] for key, label in EVIDENCE.items() if key in row['evidence'])
         agreement = row['agreement']
         if agreement:

@@ -729,6 +729,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(dialog.entry['stage'], 'discovered')
             self.assertEqual(dialog.entry['evidence']['scope'], 'Reported scope')
             self.assertIn('unverified', dialog.status.text())
+            self.assertIn('Unverified lead', dialog.preview.toPlainText())
             dialog.reject()
             window._test_close()
 

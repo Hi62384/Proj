@@ -1,13 +1,23 @@
 """Owner-entered evidence editor shared by account workflows."""
 import sqlite3
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 
-def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False, multiline_height=80):
-    dialog = QDialog(parent)
+def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False, multiline_height=80, executor=None):
+    class SaveDialog(QDialog):
+        pending = False
+        def reject(self):
+            if not self.pending:
+                super().reject()
+        def closeEvent(self, event):
+            if self.pending:
+                event.ignore()
+            else:
+                super().closeEvent(event)
+    dialog = SaveDialog(parent)
     dialog.setWindowTitle(title)
     dialog.resize(550, 470 if scroll else 270)
     layout = QVBoxLayout(dialog)
@@ -39,10 +49,38 @@ def edit_record(parent, title, fields, save, *, confirmation=None, scroll=False,
     layout.addWidget(buttons)
     result = []
 
+    timer = QTimer(dialog)
+    timer.setInterval(100)
+    pending = []
+
+    def poll():
+        if not pending or not pending[0].done():
+            return
+        future = pending.pop()
+        timer.stop()
+        dialog.pending = False
+        buttons.setEnabled(True)
+        try:
+            result.append(future.result())
+        except Exception as exc:
+            error.setText(str(exc)[:400] or 'Save failed.')
+            return
+        dialog.accept()
+
+    timer.timeout.connect(poll)
+
     def apply():
         values = [field.toPlainText() if isinstance(field, QPlainTextEdit) else field.text() for field in editors]
+        checked = confirmed.isChecked() if confirmed is not None else False
+        if executor is not None:
+            dialog.pending = True
+            buttons.setEnabled(False)
+            error.setText('Saving…')
+            pending.append(executor.submit(save, values, checked))
+            timer.start()
+            return
         try:
-            result.append(save(values, confirmed.isChecked() if confirmed is not None else False))
+            result.append(save(values, checked))
         except (OSError, ValueError, sqlite3.Error) as exc:
             error.setText(str(exc)[:400])
             return

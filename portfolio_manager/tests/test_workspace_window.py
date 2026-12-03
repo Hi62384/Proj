@@ -579,6 +579,33 @@ class WorkspaceWindowTests(unittest.TestCase):
                 release.set()
                 window._test_close()
 
+    def test_async_record_save_remains_responsive_and_cannot_cancel_mid_commit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QDialogButtonBox
+        from portfolio_manager.record_form import edit_record
+        release, started = threading.Event(), threading.Event()
+        observations = []
+        def save(values, _):
+            started.set()
+            release.wait(5)
+            return values[0]
+        def attempt_cancel():
+            dialog = QApplication.activeModalWidget()
+            observations.append((started.is_set(), dialog.isVisible(), dialog.pending))
+            dialog.reject()
+            observations.append(dialog.isVisible())
+            release.set()
+        def submit():
+            dialog = QApplication.activeModalWidget()
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+            QTimer.singleShot(100, attempt_cancel)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            QTimer.singleShot(0, submit)
+            saved, result = edit_record(None, 'Fixture', [('Value', 'ready', False)], save, executor=pool)
+        self.assertEqual((saved, result), (True, 'ready'))
+        self.assertEqual(observations, [(True, True, True), True])
+
     def test_contract_tracker_imports_findings_as_unverified(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import contract_fixture

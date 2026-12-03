@@ -191,7 +191,7 @@ class ContractsDialog(QDialog):
         def save(values, _):
             return self.service.import_findings(self.account, parse_findings(values[0]))
         fields = [('Research report or JSON array of findings', initial, True)]
-        saved, results = edit_record(self, 'Import unverified findings', fields, save, scroll=True, multiline_height=300)
+        saved, results = edit_record(self, 'Import unverified findings', fields, save, scroll=True, multiline_height=300, executor=self._report_pool)
         if saved:
             self._reload(results[0]['id'] if results else None)
             created = sum(result['created'] for result in results)

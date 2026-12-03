@@ -26,7 +26,7 @@ class ContractsDialog(QDialog):
         self._report_timer = QTimer(self)
         self._report_timer.setInterval(100)
         self._report_timer.timeout.connect(self._finish_research_load)
-        self.finished.connect(lambda _: self._report_pool.shutdown(wait=False, cancel_futures=True))
+        self.finished.connect(self._close_research)
         self.setWindowTitle('Contracts and business opportunities')
         self.resize(720, 550)
         layout = QVBoxLayout(self)
@@ -124,6 +124,13 @@ class ContractsDialog(QDialog):
             lines.extend(('', 'Agreed compensation', agreement['currency'] + ' ' + agreement['amount'],
                           agreement['terms'], agreement['scope'], agreement['reference']))
         self.preview.setPlainText('\n'.join(lines))
+
+    def _close_research(self, _result):
+        self._report_timer.stop()
+        self._report_future = None
+        if self._report_dialog is not None:
+            self._report_dialog.reject()
+        self._report_pool.shutdown(wait=False, cancel_futures=True)
 
     def _view_research(self):
         if self._report_dialog is not None:

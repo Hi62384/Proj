@@ -544,6 +544,36 @@ class WorkspaceWindowTests(unittest.TestCase):
                 dialog.reject()
                 window._test_close()
 
+    def test_closing_contract_tracker_discards_pending_research_result(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
+            release, started = threading.Event(), threading.Event()
+            def slow(_):
+                started.set()
+                release.wait(5)
+                return {'report': 'Late result', 'status': 'complete'}
+            try:
+                with patch.object(window.host.research, 'latest_completed_report', side_effect=slow):
+                    dialog._view_research()
+                    self.assertTrue(started.wait(1))
+                    future = dialog._report_future
+                    dialog.reject()
+                    self.assertFalse(dialog._report_timer.isActive())
+                    release.set()
+                    future.result(timeout=5)
+                    dialog._finish_research_load()
+                    self.assertIsNone(dialog._report_dialog)
+            finally:
+                release.set()
+                window._test_close()
+
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture

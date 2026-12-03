@@ -139,6 +139,25 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(selector.call_args.args[3], ['DEMO-001 · New project'])
             window._test_close()
 
+    def test_open_worker_drafts_is_limited_to_selected_project(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            record = _record(repo, 'DEMO-096')
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(record.relative_to(repo).as_posix()))
+            private = window.host.coordinator.db_path.parent / 'worker-runs'
+            workspace = private / 'DEMO-096' / 'run-one' / 'workspace'
+            workspace.mkdir(parents=True)
+            (private / 'DEMO-097' / 'other' / 'workspace').mkdir(parents=True)
+            with patch('portfolio_manager.workspace_window.QInputDialog.getItem',
+                       return_value=('run-one · unverified draft', True)) as selector, \
+                 patch('portfolio_manager.workspace_window.QDesktopServices.openUrl', return_value=True) as opened:
+                window.open_worker_drafts.click()
+            self.assertEqual(selector.call_args.args[3], ['run-one · unverified draft'])
+            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), workspace)
+            window._test_close()
+
     def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

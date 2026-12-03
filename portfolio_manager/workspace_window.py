@@ -2677,9 +2677,9 @@ class WorkspaceWindow(QMainWindow):
             'responsibilities, ai_policy, confidentiality, involvement, cost_risk). Use concise text values '
             'with direct sources and dates checked; omit unknown fields. Include [] when no openings qualify. '
             'These are unverified leads for owner review and must not imply an application was submitted. '
-            'Skip unverifiable listings and take no application or contact actions.')
+            'Skip unverifiable listings and take no application or contact actions.', report_kind='job_openings')
 
-    def _research_account_report(self, selection, niche, dialog, instructions):
+    def _research_account_report(self, selection, niche, dialog, instructions, *, report_kind=None):
         focus, accepted = self._ask_idea(optional=True)
         if not accepted:
             return
@@ -2688,7 +2688,9 @@ class WorkspaceWindow(QMainWindow):
             return
         instructions += ' Owner focus: ' + focus
         try:
-            self.host.research.start_account(selection, niche, instructions=instructions, budget='0', review_only=True)
+            options = {'report_kind': report_kind} if report_kind else {}
+            self.host.research.start_account(selection, niche, instructions=instructions, budget='0',
+                                             review_only=True, **options)
         except (OSError, ValueError, sqlite3.Error) as error:
             dialog.status.setText(str(error)[:400])
         else:

@@ -134,7 +134,7 @@ class ResearchJobs:
         return self._start(selection, request)
 
     def start_account(self, selection, niche_selection, *, instructions='', budget='100', days=21,
-                      review_only=False, run_id=None, reviewed_evidence=None):
+                      review_only=False, run_id=None, reviewed_evidence=None, report_kind=None):
         from .accounts import Accounts
         from .management_evidence import checked_evidence
         self._validate_request(instructions, budget, days)
@@ -147,6 +147,10 @@ class ResearchJobs:
                        niche=niche['path'], model=income_model({'niche_path': niche['path']}))
         if review_only:
             request['review_only'] = True
+        if report_kind is not None:
+            if report_kind != 'job_openings' or not review_only:
+                raise ValueError('Choose a supported account review report.')
+            request['report_kind'] = report_kind
         if reviewed_evidence is not None:
             request['reviewed_evidence'] = checked_evidence(reviewed_evidence)
         return self._start(selection, request, run_id=run_id)
@@ -420,7 +424,10 @@ class ResearchJobs:
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Research stopped before it started.')
             if request.get('discovery') and row['stage'] == 'apply':
-                self._apply_discovery(ident, request, row['report'], json.loads(row['evidence_b']), stop)
+                if request.get('review_only'):
+                    self._apply_review(ident, request, row['report'], stop)
+                else:
+                    self._apply_discovery(ident, request, row['report'], json.loads(row['evidence_b']), stop)
                 return
             if not request.get('discovery'):
                 current = record_path(self.repo, row['scope']).read_text(encoding='utf-8')
@@ -455,7 +462,8 @@ class ResearchJobs:
                 raise ValueError('The returned record contains protected material and was not imported.')
             if request.get('discovery'):
                 if request.get('review_only'):
-                    self._update(ident, status='complete', detail='Independent account review saved.')
+                    self._update(ident, stage='apply', detail='Saving independent account review findings.')
+                    self._apply_review(ident, request, report, stop)
                     return
                 self._update(ident, stage='apply', detail='Validating the discovery plan before saving local records.')
                 self._apply_discovery(ident, request, report, opened, stop)
@@ -476,6 +484,25 @@ class ResearchJobs:
                 if self.active.get(ident) is stop:
                     self.active.pop(ident, None)
                     self.progress.pop(ident, None)
+
+    def _apply_review(self, ident, request, report, stop):
+        if stop.is_set() or _stopped(self.coordinator):
+            raise InterruptedError('Research stopped before saving findings.')
+        if request.get('report_kind') != 'job_openings':
+            self._update(ident, status='complete', detail='Independent account review saved.')
+            return
+        from .applications import Applications
+        from .contracts import parse_findings
+        try:
+            findings = parse_findings(report)
+            results = Applications(self.coordinator).import_findings(request['account_id'], findings) if findings else []
+        except (OSError, ValueError) as error:
+            self._update(ident, status='complete', detail='Review saved; findings were not imported: '
+                         + sanitize(error)[:350])
+            return
+        created = sum(result['created'] for result in results)
+        self._update(ident, status='complete', detail=f'Account review saved; {created} unverified openings added, '
+                     f'{len(results) - created} existing openings unchanged.')
 
     def _apply_discovery(self, ident, request, report, opened, stop):
         from .accounts import Accounts

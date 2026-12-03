@@ -2,7 +2,9 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 from portfolio_manager.applications import EMPLOYMENT_NICHE, EVIDENCE
 from portfolio_manager.integration import ManagerHost
@@ -36,6 +38,46 @@ def move_fixture(service, account, ident, stage):
 
 
 class ApplicationTests(unittest.TestCase):
+    def test_job_research_handoff_resumes_without_repeating_research_or_duplicate_leads(self):
+        from portfolio_manager.research import ResearchJobs
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            niche = employment_fixture(repo)
+            host = ManagerHost(repo, root / 'state')
+            jobs = ResearchJobs(host.coordinator, lambda *args: None)
+            try:
+                account = host.income_accounts.create(niche, 'Search')
+                selection = account.replace('-', ':', 1)
+                finding = {'employer': 'Fixture', 'title': 'Role',
+                           'direct_url': 'https://jobs.example.invalid/role', 'evidence': {'hours': 'Flexible'}}
+                report = 'Inspected https://example.test/fresh\n```json\n' + json.dumps([finding]) + '\n```'
+                with patch.object(jobs, '_enqueue'), patch.object(jobs, '_pass', side_effect=[
+                        ({'kind': 'result', 'summary': 'Draft'}, ['https://example.test/initial']),
+                        ({'kind': 'result', 'summary': report}, ['https://example.test/fresh'])]), \
+                     patch.object(jobs, '_apply_review', side_effect=InterruptedError('Stopped before save')):
+                    ident = jobs.start_account(selection, 'business_portfolio/niches/' + EMPLOYMENT_NICHE,
+                                               review_only=True, report_kind='job_openings')
+                    jobs._run(ident, Event())
+                self.assertEqual(jobs.latest(selection)['stage'], 'apply')
+                self.assertEqual(jobs.latest(selection)['status'], 'interrupted')
+                with patch.object(jobs, '_pass', side_effect=AssertionError('Must not repeat research')):
+                    jobs._run(ident, Event())
+                    jobs._run(ident, Event())
+                self.assertEqual(jobs.latest(selection)['status'], 'complete')
+                rows = host.applications.list(account)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]['stage'], 'discovered')
+                self.assertEqual(host.applications.get(account, rows[0]['id'])['evidence']['hours'], 'Flexible')
+                with patch.object(jobs, '_enqueue'):
+                    bad = jobs.start_account(selection, 'business_portfolio/niches/' + EMPLOYMENT_NICHE,
+                                             review_only=True, report_kind='job_openings')
+                jobs._apply_review(bad, {'report_kind': 'job_openings', 'account_id': account},
+                                   'No structured findings.', Event())
+                self.assertIn('findings were not imported', jobs.run_status(bad)['detail'])
+                self.assertEqual(len(host.applications.list(account)), 1)
+            finally:
+                jobs.close(); jobs.executor.shutdown(wait=True); host.close()
+
     def test_import_is_atomic_unverified_and_preserves_existing_applications(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

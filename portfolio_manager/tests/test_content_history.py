@@ -108,6 +108,8 @@ class ContentHistoryTests(unittest.TestCase):
                     'title': 'Fixture publication', 'description': 'Fixture completion'}]})
                 self.assertEqual(evidence['commitments'], {'unreviewed_messages': 1, 'open_private_projects': 1,
                     'overdue_private_projects': 1, 'assignments_without_project': 1})
+                self.assertEqual(evidence['open_work'], {'items': [{'title': 'Private task', 'state': 'working',
+                                                                      'due': '2001-01-01'}], 'omitted': 0})
                 self.assertEqual(evidence['content']['publications_with_comparable_metrics'], 1)
                 self.assertEqual(evidence['content']['publications_with_metric_growth'], 1)
                 self.assertEqual(evidence['finances']['operating_contribution'], 'positive')
@@ -115,7 +117,7 @@ class ContentHistoryTests(unittest.TestCase):
                 self.assertEqual(build_evidence(host, other)['history'], {'completed_projects': 0})
                 self.assertNotIn('completed_work', build_evidence(host, other))
                 self.assertEqual(build_evidence(host, other)['commitments']['open_private_projects'], 0)
-                exported = json.dumps(evidence)
+                exported = json.dumps({key: value for key, value in evidence.items() if key != 'open_work'})
                 for private in ('8765', '810', 'Private invoice fixture', 'Private business detail',
                                 'First dashboard reading', 'Secret subject', 'Private sender', 'Private message',
                                 'Private task', 'Private notes', '2001-01-01', url, owner):

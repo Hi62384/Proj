@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from business_portfolio.tools.build_browser import load_portfolio
@@ -28,6 +29,24 @@ class VerifiedProject:
     platforms: tuple
     deadline_rationale: str = ''
     estimated_effort_hours: float | None = None
+
+
+def _title_key(title):
+    return ' '.join(unicodedata.normalize('NFKC', title).split()).casefold()
+
+
+def _check_private_duplicates(accounts, account_id, projects):
+    """Check locally without sending private project titles to the research model."""
+    coordinator = accounts.coordinator
+    if not account_id or coordinator.db_path.is_relative_to(coordinator.repo):
+        return
+    with coordinator._database() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_account_projects'").fetchone():
+            return
+        existing = {_title_key(row['title']) for row in db.execute('''SELECT title FROM private_account_projects
+                    WHERE account_id=? AND state != 'complete' ''', (account_id,))}
+    if any(_title_key(project.title) in existing for project in projects):
+        raise ValueError('A proposed project matches an active private project in this account. Review existing work before creating it.')
 
 
 def cited_source_urls(text):
@@ -143,16 +162,21 @@ def materialize_discovery(repo, accounts, validated, request, stopped):
     """Commit canonical records one at a time so an interrupted batch can resume."""
     created = []
     account_projects = {}
+    if request.get('account_id'):
+        _check_private_duplicates(accounts, request['account_id'],
+                                  [project for _, _, projects in validated for project in projects])
     for niche, account, projects in validated:
         if stopped():
             raise InterruptedError('Discovery paused before saving the next record.')
         account_id = request.get('account_id')
         if account:
             account_id = accounts.create(niche['id'], *account, reuse_existing=True)
+        _check_private_duplicates(accounts, account_id, projects)
         project_ids = []
         for plan in projects:
             if stopped():
                 raise InterruptedError('Discovery paused before saving the next project.')
+            _check_private_duplicates(accounts, account_id, [plan])
             project = create_project(repo, 'business_portfolio/niches/' + niche['path'], plan.title,
                                      account_id=account_id, accounts=accounts,
                                      window_days=request['days'], discovery=plan)

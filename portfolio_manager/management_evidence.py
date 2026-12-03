@@ -1,5 +1,5 @@
 """Derive disclosure-ready management signals from private account records."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from .content_history import METRICS
 
@@ -7,6 +7,7 @@ from .content_history import METRICS
 FIELDS = {
     'notes': {'items': list},
     'completed_work': {'items': list},
+    'open_work': {'items': list, 'omitted': int},
     'history': {'completed_projects': int},
     'commitments': {'unreviewed_messages': int, 'open_private_projects': int,
                     'overdue_private_projects': int, 'assignments_without_project': int},
@@ -50,6 +51,22 @@ def checked_evidence(value):
                             and not SENSITIVE_TEXT.search(project[field])
                             for field, limit in (('id', 80), ('title', 180), ('description', 600)))
                     for project in item))
+            elif section == 'open_work' and key == 'items':
+                from .private_projects import STATES
+                from .runner import SENSITIVE_TEXT
+                def valid_due(value):
+                    if value == '':
+                        return True
+                    try:
+                        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+                    except ValueError:
+                        return False
+                valid = (isinstance(item, list) and len(item) <= 20 and all(
+                    isinstance(project, dict) and set(project) == {'title', 'state', 'due'}
+                    and isinstance(project['title'], str) and 0 < len(project['title']) <= 180
+                    and not SENSITIVE_TEXT.search(project['title'])
+                    and isinstance(project['state'], str) and project['state'] in STATES and project['state'] != 'complete'
+                    and valid_due(project['due']) for project in item))
             elif key == 'measured_metrics':
                 valid = (isinstance(item, list) and len(item) <= len(rule)
                          and all(isinstance(metric, str) and metric in rule for metric in item))
@@ -78,6 +95,9 @@ def build_evidence(host, account):
         unlinked = db.execute("""SELECT COUNT(*) FROM income_assignments a WHERE a.account_id=?
             AND NOT EXISTS (SELECT 1 FROM private_account_projects p
                 WHERE p.account_id=a.account_id AND p.thread_key=a.thread_key)""", (account,)).fetchone()[0]
+        open_projects = [dict(row) for row in db.execute('''SELECT title, state, due_date
+            FROM private_account_projects WHERE account_id=? AND state != 'complete'
+            ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END, due_date, title COLLATE NOCASE, id''', (account,))]
     evidence = {'history': {'completed_projects': completed}}
     evidence['commitments'] = {'unreviewed_messages': unread, 'open_private_projects': projects['open_count'],
                                'overdue_private_projects': projects['overdue_count'] or 0,
@@ -91,6 +111,10 @@ def build_evidence(host, account):
         if notes:
             evidence['notes'] = {'items': notes}
     from .runner import SENSITIVE_TEXT
+    open_work = [{'title': row['title'], 'state': row['state'], 'due': row['due_date'] or ''}
+                 for row in open_projects if isinstance(row['title'], str) and not SENSITIVE_TEXT.search(row['title'])]
+    if open_work:
+        evidence['open_work'] = {'items': open_work[:20], 'omitted': len(open_projects) - min(len(open_work), 20)}
     completed_work = []
     for row in host.income_accounts.completed_projects(account):
         if not isinstance(row, dict):

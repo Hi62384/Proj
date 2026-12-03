@@ -2266,7 +2266,8 @@ class WorkspaceWindow(QMainWindow):
         titles = {'history': 'Completed work', 'commitments': 'Private workload counts',
                   'content': 'Content performance', 'finances': 'Financial indicators',
                   'notes': 'Private account notes (text will be sent to Codex)',
-                  'completed_work': 'Completed project descriptions (text will be sent to Codex)'}
+                  'completed_work': 'Completed project descriptions (text will be sent to Codex)',
+                  'open_work': 'Private project titles and due dates (text will be sent to Codex)'}
         for section, values in evidence.items():
             choice = choices[section] = QCheckBox(titles[section])
             section_layout.addWidget(choice)
@@ -2279,6 +2280,9 @@ class WorkspaceWindow(QMainWindow):
                         value = '\n'.join(f"{item['category']}: {item['text']}" for item in value)
                     elif section == 'completed_work':
                         value = '\n'.join(f"{item['id']} · {item['title']}: {item['description']}" for item in value)
+                    elif section == 'open_work':
+                        value = '\n'.join(f"{item['title']} · {item['state']} · due {item['due'] or 'not recorded'}"
+                                          for item in value)
                     else:
                         value = ', '.join(value)
                     value = value or 'None recorded'

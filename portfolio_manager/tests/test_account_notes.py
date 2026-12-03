@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.account_notes import AccountNotes
@@ -8,6 +10,7 @@ from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.tests.test_runner import _record
 from portfolio_manager.integration import ManagerHost
 from portfolio_manager.management_evidence import build_evidence, checked_evidence
+from portfolio_manager.discovery import _check_private_duplicates, materialize_discovery
 from portfolio_manager.account_notes_dialog import AccountNotesDialog
 from PySide6.QtWidgets import QApplication
 
@@ -66,6 +69,34 @@ class AccountNotesTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     checked_evidence({'completed_work': {'items': [{'id': 'DEMO-001', 'title': 'Work',
                         'description': 'sk-' + 'a' * 30}]}})
+                with host.coordinator._database(write=True) as db:
+                    for number in range(22):
+                        db.execute('''INSERT INTO private_account_projects
+                            (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                            VALUES (?,?,NULL,?,?,'working','private details','fixture')''',
+                            (f'fixture-{number}', account, f'Project {number:02d}', '2027-01-01'))
+                    db.execute('''INSERT INTO private_account_projects
+                        (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                        VALUES (?,?,NULL,?,NULL,'working','','fixture')''', ('secret', account, 'sk-' + 'a' * 30))
+                open_work = build_evidence(host, account)['open_work']
+                self.assertEqual((len(open_work['items']), open_work['omitted']), (20, 3))
+                self.assertEqual(open_work['items'][0], {'title': 'Project 00', 'state': 'working', 'due': '2027-01-01'})
+                self.assertNotIn('private details', str(open_work))
+                self.assertEqual(checked_evidence({'open_work': open_work}), {'open_work': open_work})
+                with self.assertRaisesRegex(ValueError, 'matches an active private project'):
+                    _check_private_duplicates(host.income_accounts, account,
+                                              [SimpleNamespace(title='  PROJECT   00 ')])
+                with patch('portfolio_manager.discovery.create_project') as create:
+                    with self.assertRaisesRegex(ValueError, 'matches an active private project'):
+                        materialize_discovery(repo, host.income_accounts,
+                            [({'id': 'N-demo', 'path': 'demo'}, None, [SimpleNamespace(title='Project 00')])],
+                            {'account_id': account, 'days': 21}, lambda: False)
+                    create.assert_not_called()
+                other = host.income_accounts.create('N-demo', 'Other account')
+                _check_private_duplicates(host.income_accounts, other, [SimpleNamespace(title='Project 00')])
+                with self.assertRaises(ValueError):
+                    checked_evidence({'open_work': {'items': [{'title': 'x', 'state': 'working',
+                                                                'due': 'not-a-date'}], 'omitted': 0}})
             finally:
                 host.close()
 

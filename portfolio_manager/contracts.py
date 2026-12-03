@@ -229,7 +229,7 @@ class Contracts:
                 if prior['scope'] != scope:
                     raise ValueError('A deliverable with this name already exists. Review it before creating another.')
                 return prior['project_id']
-            project = PrivateProjects._insert(db, account, None, title, due, ident)
+            project = self.projects._insert(db, account, None, title, due, ident)
             db.execute("""INSERT INTO contract_deliveries(project_id,contract_id,delivery_key,scope)
                           VALUES (?,?,?,?)""", (project, ident, key, scope))
             return project

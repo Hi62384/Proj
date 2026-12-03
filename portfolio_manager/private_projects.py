@@ -1,5 +1,5 @@
 """Finite account work with a stable local identity and private notes."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -65,6 +65,16 @@ class PrivateProjects:
                     db.execute("ALTER TABLE private_account_projects ADD COLUMN platform_tags TEXT NOT NULL DEFAULT '[]'")
                 if 'continues_after_parent' not in columns:
                     db.execute('ALTER TABLE private_account_projects ADD COLUMN continues_after_parent INTEGER NOT NULL DEFAULT 0')
+                if 'deadline_source' not in columns:
+                    db.execute("ALTER TABLE private_account_projects ADD COLUMN deadline_source TEXT NOT NULL DEFAULT 'recorded'")
+                if 'deadline_timezone' not in columns:
+                    db.execute("ALTER TABLE private_account_projects ADD COLUMN deadline_timezone TEXT NOT NULL DEFAULT 'UTC'")
+                # A missing employer deadline is not a reason to leave finite work
+                # unscheduled. Mark this explicitly as our planning deadline.
+                if db.execute("SELECT 1 FROM private_account_projects WHERE due_date IS NULL AND state!='complete'").fetchone():
+                    db.execute("""UPDATE private_account_projects SET due_date=?,deadline_source='planning',
+                                  revision=revision+1 WHERE due_date IS NULL AND state!='complete'""",
+                               (self._planning_due(),))
                 # Preserve previously completed private work before hiding it from active navigation.
                 timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 for row in db.execute("SELECT * FROM private_account_projects WHERE state='complete'").fetchall():
@@ -76,11 +86,25 @@ class PrivateProjects:
                                (row['account_id'], f"private-completed:{row['id']}:{row['revision']}",
                                 'private_project_completed', json.dumps(payload, ensure_ascii=False, sort_keys=True), timestamp))
 
-    @staticmethod
-    def _insert(db, account, thread_key, title, due, version):
+    def _planning_due(self):
+        try:
+            value = (self.coordinator.repo / 'business_portfolio/.research_prompt_days').read_text(encoding='utf-8').strip()
+            days = int(value) if re.fullmatch(r'[1-9][0-9]{0,5}', value) else 21
+        except (OSError, UnicodeError):
+            days = 21
+        try:
+            return (datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat()
+        except OverflowError as error:
+            raise ValueError('The configured project day limit produces an invalid deadline.') from error
+
+    def _insert(self, db, account, thread_key, title, due, version):
+        due = _due(due)
+        source = ('assignment' if thread_key else 'owner') if due else 'planning'
+        due = due or self._planning_due()
         ident = uuid4().hex
-        db.execute("""INSERT INTO private_account_projects(id,account_id,thread_key,title,due_date,state,notes,source_version)
-                      VALUES (?,?,?,?,?,'planned','',?)""", (ident, account, thread_key, title, due, version))
+        db.execute("""INSERT INTO private_account_projects
+                      (id,account_id,thread_key,title,due_date,state,notes,source_version,deadline_source)
+                      VALUES (?,?,?,?,?,'planned','',?,?)""", (ident, account, thread_key, title, due, version, source))
         return ident
 
     def _require_private_storage(self):
@@ -126,7 +150,8 @@ class PrivateProjects:
             return []
         with self.coordinator._database() as db:
             return [dict(row, platform_tags=json.loads(row['platform_tags'])) for row in db.execute("""
-                SELECT id, account_id, title, due_date, state, parent_id, progress_percent, platform_tags
+                SELECT id, account_id, title, due_date, deadline_source, deadline_timezone,
+                       state, parent_id, progress_percent, platform_tags
                 FROM private_account_projects ORDER BY title COLLATE NOCASE,id""")]
 
     def create_child(self, parent_id, title, *, due, notes=''):
@@ -232,20 +257,24 @@ class PrivateProjects:
                 if not accepted:
                     raise ValueError('Record reviewed customer acceptance before completing delivery.')
             version = row['source_version']
+            deadline_source = row['deadline_source'] if due == row['due_date'] else 'owner'
             if accept_assignment is not None:
                 source = self._source(db, row['account_id'], row['thread_key'])
                 if _version(source) != accept_assignment:
                     raise ValueError('The assignment changed again. Review the new version before saving.')
                 version = accept_assignment
-                due = source['due_date']
+                due = source['due_date'] or due or row['due_date'] or self._planning_due()
+                deadline_source = 'assignment' if source['due_date'] else 'planning'
+            if not due:
+                raise ValueError('Every private project needs a planning due date; it cannot be cleared.')
             estimate = row['progress_percent'] if progress is None else (None if progress == -1 else progress)
             tags = row['platform_tags'] if tags is None else tags
             continuing = row['continues_after_parent'] if continues_after_parent is None else bool(continues_after_parent)
             continuing = int(bool(row['parent_id'] and continuing))
-            db.execute("""UPDATE private_account_projects SET title=?,due_date=?,state=?,notes=?,progress_percent=?,
+            db.execute("""UPDATE private_account_projects SET title=?,due_date=?,deadline_source=?,state=?,notes=?,progress_percent=?,
                           platform_tags=?,continues_after_parent=?,
                           source_version=?,revision=revision+1 WHERE id=?""",
-                       (title, due, state, notes, estimate, tags, continuing, version, ident))
+                       (title, due, deadline_source, state, notes, estimate, tags, continuing, version, ident))
             if row['state'] == 'complete' and state != 'complete' and row['parent_id']:
                 if not db.execute("SELECT 1 FROM private_account_projects WHERE id=? AND state!='complete'",
                                   (row['parent_id'],)).fetchone():
@@ -268,6 +297,7 @@ class PrivateProjects:
                            (row['parent_id'], ident))
                 timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 payload = {'id': ident, 'title': title, 'due_date': due, 'notes': notes,
+                           'deadline_source': deadline_source, 'deadline_timezone': row['deadline_timezone'],
                            'source_version': version, 'thread_key': row['thread_key'],
                            'parent_project': row['parent_id'], 'franchise_relocations': relocations,
                            'platform_tags': json.loads(tags),

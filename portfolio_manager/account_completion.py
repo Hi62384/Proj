@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from business_portfolio.tools import build_browser
-from .project_management import _atomic_bytes, _local_folder
+from .project_management import _atomic_bytes, _local_folder, _completion_recovery_links
 from .workspace import context_path
 
 
@@ -48,6 +48,7 @@ def complete_locked(repo, path, meta, owner, receipt, updated, accounts, *, expe
         raise ValueError('A completion is already recorded. Resume it with recover-account-completion.')
     if (storage / 'original').exists():
         raise ValueError('Completion recovery already contains original files.')
+    receipt = _completion_recovery_links(repo, receipt, path, storage / 'original/project.md')
     data = dict(receipt, account_id=owner, parent_project=meta.get('parent_project'),
                 original_sha256=expected_sha256,
                 completed_record=updated)

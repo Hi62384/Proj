@@ -97,7 +97,7 @@ def read_completions(repo: Path) -> list[dict]:
     """Snapshots are independent of the original project directory."""
     base = Path(repo).resolve() / "business_portfolio" / "completed_projects"
     results = []
-    if not base.is_dir():
+    if not base.is_dir() or linked_input(base):
         return results
     for path in sorted(base.glob("*.json")):
         if path.is_symlink() or not path.is_file():
@@ -111,6 +111,84 @@ def read_completions(repo: Path) -> list[dict]:
         except (OSError, ValueError, TypeError):
             continue
     return results
+
+
+def recover_completion(repo: Path, selection: str | Path) -> dict:
+    """Reconcile an interrupted standalone completion or reopen using exact hashes.
+
+    The durable completion receipt is also the prepared-write journal. Recovery
+    never repeats publication or guesses whether a changed record is complete.
+    """
+    repo = Path(repo).resolve(strict=True)
+    path = record_path(repo, selection)
+    with _single_writer(repo / 'business_portfolio'):
+        current = path.read_bytes()
+        meta, _ = parse_project(current.decode('utf-8'), str(path))
+        ident = meta.get('id')
+        if not isinstance(ident, str) or not re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', ident):
+            raise ValueError('Invalid project ID.')
+        receipt_path = context_path(repo, repo / 'business_portfolio/completed_projects' / (ident + '.json'))
+        raw_receipt = receipt_path.read_bytes()
+        receipt = json.loads(raw_receipt.decode('utf-8'))
+        if (receipt.get('id') != ident or receipt.get('project_phase') != COMPLETE or
+                receipt.get('source_project') != path.relative_to(repo).as_posix()):
+            raise ValueError('Completion receipt does not match the selected project.')
+        snapshot = receipt.get('completed_record')
+        if isinstance(snapshot, str):
+            prepared = snapshot.encode('utf-8')
+            if hashlib.sha256(prepared).hexdigest() != receipt.get('completed_record_sha256'):
+                raise ValueError('The prepared completion snapshot changed; review it before recovery.')
+            prepared_meta, _ = parse_project(snapshot)
+            if prepared_meta.get('id') != ident or project_phase(prepared_meta) != COMPLETE:
+                raise ValueError('Invalid prepared completion record.')
+            if current == prepared:
+                return {'id': ident, 'project_phase': COMPLETE, 'snapshot': str(receipt_path), 'recovered': False}
+            if hashlib.sha256(current).hexdigest() == receipt.get('original_record_sha256'):
+                from business_portfolio.tools import build_browser
+                records = build_browser.load_portfolio(repo / 'business_portfolio')['records']
+                if any(record.get('parent_project') == ident and project_phase(record) != COMPLETE
+                       and record.get('continues_after_parent') is not True for record in records):
+                    raise ValueError('Finish nested projects before recovering this completion.')
+                _atomic_text(path, snapshot)
+                return {'id': ident, 'project_phase': COMPLETE, 'snapshot': str(receipt_path), 'recovered': True}
+        # Reopening preserves the old receipt before writing the new record. If
+        # interrupted before unlink, the exact archived receipt proves the intent.
+        digest = hashlib.sha256(raw_receipt).hexdigest()
+        archive_relative = f'business_portfolio/completed_projects/history/{ident}/{digest}.json'
+        history = meta.get('completion_history', [])
+        if project_phase(meta) != COMPLETE and isinstance(history, list) and any(
+                isinstance(item, dict) and item.get('path') == archive_relative and item.get('sha256') == digest
+                for item in history):
+            archived = context_path(repo, archive_relative)
+            if archived.read_bytes() != raw_receipt:
+                raise ValueError('The archived completion changed; review it before recovery.')
+            receipt_path.unlink()
+            return {'id': ident, 'project_phase': project_phase(meta), 'snapshot': None, 'recovered': True}
+        raise ValueError('The project changed after the completion snapshot; recovery will not overwrite it.')
+
+
+def _archive_completion(repo: Path, ident: str, original: bytes, receipt: dict) -> dict:
+    """Retain an immutable previous completion when finite work is reopened."""
+    directory = repo / 'business_portfolio'
+    for part in ('completed_projects', 'history', ident):
+        directory = directory / part
+        if directory.exists() or directory.is_symlink():
+            if not directory.is_dir() or linked_input(directory):
+                raise ValueError('Completion history storage is unsafe.')
+        else:
+            directory.mkdir()
+    digest = hashlib.sha256(original).hexdigest()
+    target = directory / (digest + '.json')
+    if target.exists() or target.is_symlink():
+        if linked_input(target) or not target.is_file() or target.read_bytes() != original:
+            raise ValueError('A retained completion snapshot changed. Review it before reopening.')
+    else:
+        with target.open('xb') as stream:
+            stream.write(original)
+            stream.flush()
+            os.fsync(stream.fileno())
+    return {'path': target.relative_to(repo).as_posix(), 'sha256': digest,
+            'completed_at': receipt.get('completed_at')}
 
 
 def _outcome_evidence(repo: Path, record: Path, value: str) -> dict:
@@ -203,16 +281,25 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
             raise ValueError("Phase 2 must assign an appropriate product name before release." if model == PRODUCT else
                              "Phase 2 must assign an appropriate opportunity name before execution.")
         completion = repo / "business_portfolio" / "completed_projects" / (meta["id"] + ".json")
+        if completion.parent.exists() and (not completion.parent.is_dir() or linked_input(completion.parent)):
+            raise ValueError('Completion storage is unsafe.')
         if old == COMPLETE and phase != COMPLETE:
             # A demoted project must no longer appear in Completed Projects.
             # Only revoke a receipt that belongs to the exact canonical record.
             if not completion.is_file() or completion.is_symlink():
                 raise ValueError("Completion receipt is missing or unsafe; cannot demote.")
-            existing = json.loads(completion.read_text(encoding="utf-8"))
+            previous_completion = completion.read_bytes()
+            existing = json.loads(previous_completion.decode('utf-8'))
             if (existing.get("id") != meta["id"] or
                     existing.get("source_project") != path.relative_to(repo).as_posix() or
                     existing.get("project_phase") != COMPLETE):
                 raise ValueError("Completion receipt does not match the selected project.")
+            snapshots = meta.setdefault('completion_history', [])
+            if not isinstance(snapshots, list):
+                raise ValueError('Completion history is invalid; review it before reopening.')
+            snapshot = _archive_completion(repo, ident, previous_completion, existing)
+            if snapshot not in snapshots:
+                snapshots.append(snapshot)
         if phase == COMPLETE:
             if old not in {PHASE_4, COMPLETE}:
                 raise ValueError("Completion requires verified Phase 4 initial review.")
@@ -236,7 +323,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 if model == CONTENT and not sale and not other:
                     raise ValueError("Content completion requires a verified public content/access link.")
             if completion.exists():
-                raise ValueError("Completed project already has a snapshot; edit its JSON on disk if necessary.")
+                raise ValueError("Completed project already has a snapshot. Use recover-completion if the handoff was interrupted.")
             receipt = {
                 "schema_version": 1,
                 "id": meta["id"],
@@ -248,9 +335,18 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 "marketing_links": marketing,
                 "other_links": other,
                 "source_project": path.relative_to(repo).as_posix(),
+                "niche_id": meta['niche_id'],
+                "niche_path": meta['niche_path'],
+                "parent_id": meta.get('parent_id', meta.get('parent_project') or meta.get('account_id')),
                 "parent_project": meta.get("parent_project"),
                 "income_model": model,
+                "artifact_directory": (path.parent / 'work').relative_to(repo).as_posix(),
+                "original_record_sha256": hashlib.sha256(original_bytes).hexdigest(),
             }
+            for field in ('created_date', 'due_date', 'deadline_timezone', 'priority',
+                          'estimated_effort_hours', 'effort_estimate_source', 'completion_history'):
+                if field in meta:
+                    receipt[field] = meta[field]
             for field in ("platform_tags", "platforms_proposed", "platforms_approved",
                           "platforms_supported", "platforms_verified"):
                 if isinstance(meta.get(field), list):
@@ -275,6 +371,11 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                             "evidence": evidence.strip() if isinstance(evidence, str) else
                             "Phase reopened for review."})
         updated = "---\n" + json.dumps(meta, ensure_ascii=False, indent=2) + "\n---\n\n" + body.rstrip() + "\n"
+        if receipt is not None:
+            # The public record already excludes private account data. Preserve its
+            # research, evidence and decisions even if the original is later removed.
+            receipt['completed_record'] = updated
+            receipt['completed_record_sha256'] = hashlib.sha256(updated.encode('utf-8')).hexdigest()
         if path.read_bytes() != original_bytes:
             raise ValueError("Project was edited by another chat; reload before changing phase.")
         if receipt is not None:
@@ -329,7 +430,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("set-phase", "list-completed", "recover-account-completion"))
+    parser.add_argument("command", choices=("set-phase", "list-completed", "recover-account-completion", "recover-completion"))
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--project", help="project.md path (or its project folder) relative to the checkout")
     parser.add_argument("--phase", choices=PHASES)
@@ -348,6 +449,10 @@ def main(argv=None):
     try:
         if args.command == "list-completed":
             result = read_completions(args.repo)
+        elif args.command == 'recover-completion':
+            if not args.project:
+                parser.error('recover-completion requires --project')
+            result = recover_completion(args.repo, args.project)
         elif args.command == "recover-account-completion":
             from .account_completion import finish_locked, installed_accounts
             repo = args.repo.resolve(strict=True)

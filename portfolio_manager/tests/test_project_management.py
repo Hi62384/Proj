@@ -25,6 +25,52 @@ class ProjectManagementTests(unittest.TestCase):
         self.portfolio = self.repo / 'business_portfolio'
         build_browser.build(self.portfolio)
 
+    def test_discovery_reuses_only_the_intended_structural_parent(self):
+        from dataclasses import replace
+        from portfolio_manager.discovery import VerifiedProject
+        from portfolio_manager.tests.test_project_update import VERIFIED_BODY, verified_fields
+
+        first_parent = create_project(self.repo, self.selection, 'First content batch')
+        second_parent = create_project(self.repo, self.selection, 'Second content batch')
+        first_plan = VerifiedProject('first-child-key', 'fixture', 'demo', 'Publish', VERIFIED_BODY,
+                                     7, '0', 'P2', verified_fields()['research_verification'], ('YouTube',))
+        first = create_project(self.repo, self.selection, 'Publish', parent_project=first_parent['id'],
+                               discovery=first_plan)
+        second_plan = replace(first_plan, key='second-child-key')
+        second = create_project(self.repo, self.selection, 'Publish', parent_project=second_parent['id'],
+                                discovery=second_plan)
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(create_project(self.repo, self.selection, 'Publish', parent_project=second_parent['id'],
+                                        discovery=second_plan)['id'], second['id'])
+        with self.assertRaisesRegex(ValueError, 'active parent project'):
+            create_project(self.repo, self.selection, 'Publish', parent_project='MISSING-999', discovery=first_plan)
+        with self.assertRaisesRegex(ValueError, 'moved to another parent'):
+            create_project(self.repo, self.selection, 'Publish', parent_project=second_parent['id'], discovery=first_plan)
+
+    def test_deleting_finished_record_preserves_details_and_current_artifact_location(self):
+        from portfolio_manager.project_lifecycle import set_phase, read_completions
+
+        created = create_project(self.repo, self.selection, 'Finished example')
+        path = self.repo / created['path']
+        meta, body = build_browser.parse_project(path.read_text(encoding='utf-8'))
+        meta.update(project_phase='working_phase_4', draft=False)
+        path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+        (path.parent / 'work/deliverable.txt').write_text('Retained deliverable', encoding='utf-8')
+        set_phase(self.repo, path, 'complete', actor='codex', evidence='Fixture evidence', description='Fixture',
+                  sale_urls=['https://example.test/store'], marketing_urls=['https://example.test/promo'])
+        completion = read_completions(self.repo)[0]
+        with patch('portfolio_manager.project_management.build_browser.build', side_effect=RuntimeError('interrupted')):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                delete_project(self.repo, path)
+        self.assertEqual(read_completions(self.repo)[0], completion)
+        self.assertTrue(path.is_file())
+        deleted = delete_project(self.repo, path)
+        preserved = read_completions(self.repo)[0]
+        self.assertEqual(preserved['completed_record'], completion['completed_record'])
+        self.assertEqual(preserved['recovery_project'], deleted['trash_path'] + '/project.md')
+        self.assertEqual((self.repo / preserved['artifact_directory'] / 'deliverable.txt').read_text(),
+                         'Retained deliverable')
+
     def test_new_projects_are_distinct_phase1_placeholders_directly_under_niche(self):
         first = create_project(self.repo, self.selection)
         second = create_project(self.repo, self.selection)
@@ -45,6 +91,65 @@ class ProjectManagementTests(unittest.TestCase):
         self.assertIn('## Phase 1b verification', body)
         ids = {row['id'] for row in build_browser.load_portfolio(self.portfolio)['records']}
         self.assertEqual(ids, {'TEST-001', first['id'], second['id']})
+
+    def test_niche_removal_preserves_finished_artifacts_evidence_and_rolls_back_receipts(self):
+        from portfolio_manager.project_lifecycle import set_phase, read_completions
+
+        niche = create_niche(self.repo, self.selection, 'Completed work')
+        project = create_project(self.repo, niche['path'], 'Completed fixture')
+        path = self.repo / project['path']
+        meta, body = build_browser.parse_project(path.read_text(encoding='utf-8'))
+        meta.update(project_phase='working_phase_4', draft=False)
+        path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body, encoding='utf-8')
+        proof = path.parent / 'work/evidence.txt'
+        proof.write_text('Verified local fixture evidence', encoding='utf-8')
+        set_phase(self.repo, path, 'complete', actor='codex', evidence='Fixture evidence', description='Fixture',
+                  sale_urls=['https://example.test/store'], marketing_urls=['https://example.test/promo'])
+        receipt_path = self.portfolio / 'completed_projects' / (project['id'] + '.json')
+        receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+        receipt['outcome_evidence'] = {'path': proof.relative_to(self.repo).as_posix(),
+                                     'sha256': hashlib.sha256(proof.read_bytes()).hexdigest()}
+        receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+        receipt_before = receipt_path.read_bytes()
+        with patch('portfolio_manager.project_management.build_browser.build', side_effect=RuntimeError('interrupted')):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                delete_niche(self.repo, niche['path'])
+        self.assertTrue(path.is_file())
+        self.assertEqual(receipt_path.read_bytes(), receipt_before)
+        deletion = delete_niche(self.repo, niche['path'])
+        preserved, = read_completions(self.repo)
+        self.assertEqual(preserved['completed_record'], receipt['completed_record'])
+        self.assertEqual(preserved['source_project'], project['path'])
+        self.assertEqual(preserved['outcome_evidence']['original_path'], proof.relative_to(self.repo).as_posix())
+        restored = self.repo / preserved['outcome_evidence']['path']
+        self.assertTrue(restored.is_relative_to(self.repo / deletion['trash_path']))
+        self.assertEqual(restored.read_text(), 'Verified local fixture evidence')
+        self.assertEqual(hashlib.sha256(restored.read_bytes()).hexdigest(), preserved['outcome_evidence']['sha256'])
+        self.assertEqual(restored.parent, self.repo / preserved['artifact_directory'])
+        self.assertTrue((self.repo / preserved['recovery_project']).is_file())
+
+    def test_franchises_block_niche_deletion_and_moves_remain_within_their_niche(self):
+        from portfolio_manager.accounts import Accounts
+        from portfolio_manager.coordinator import Coordinator
+        from portfolio_manager.project_management import move_project
+
+        accounts = Accounts(Coordinator(self.repo))
+        niche = create_niche(self.repo, self.selection, 'Another niche')
+        owner = accounts.create('N-demo', 'Original operation')
+        other = accounts.create(niche['id'], 'Other operation')
+        project = create_project(self.repo, self.selection, 'Original project')
+        path = self.repo / project['path']
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'between niches is not supported'):
+            delete_niche(self.repo, self.selection, accounts=accounts)
+        with self.assertRaisesRegex(ValueError, 'Invalid parent'):
+            accounts.move(owner, other, expected_parent=None)
+        with self.assertRaisesRegex(ValueError, 'Invalid parent'):
+            move_project(self.repo, project['path'], other, accounts=accounts,
+                         expected_sha256=hashlib.sha256(before).hexdigest())
+        self.assertEqual(accounts.get(owner)['parent_id'], None)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertTrue((self.repo / niche['path']).is_dir())
 
     def test_delete_project_preserves_work_and_reserves_its_id(self):
         project = create_project(self.repo, self.selection)

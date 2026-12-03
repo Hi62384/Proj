@@ -129,6 +129,7 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
     cost = Decimal(0)
     validated = []
     references = {}
+    identities = {}
     for item in result['candidates']:
         if not isinstance(item, dict) or item.get('kind') not in ('project', 'franchise', 'account'):
             raise ValueError('Each discovery candidate must be a project or a franchise.')
@@ -154,7 +155,7 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
             plans = [item['project']]
         else:
             if fields != {'kind', 'niche', 'title', 'purpose', 'platforms', 'projects'}:
-                raise ValueError('Invalid ongoing account fields.')
+                raise ValueError('Invalid franchise fields.')
             title = _title(item['title'])
             purpose = item['purpose']
             plans = item['projects']
@@ -163,14 +164,17 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
                 raise ValueError('A franchise needs a purpose and up to eight starter projects.')
             key = (niche, parent, title.casefold())
             if key in seen:
-                raise ValueError('Discovery repeats an ongoing account.')
+                raise ValueError('Discovery repeats a franchise.')
             seen.add(key)
             account = (title, purpose, normalize_platform_tags(item['platforms']))
-        account_title = account[0] if account else bound_account['title'] if bound_account else ''
+        # A run ID and model-chosen ref are transport identifiers, not identity.
+        # Stable structural lineage prevents a fresh review from recreating work
+        # and keeps equal task names under different parents separate.
+        account_title = account[0] if account else bound_account['id'] if bound_account else ''
         if account and bound_account:
             account_title = bound_account['id'] + '/' + account_title
         if parent:
-            account_title = '/'.join((run_id, parent, account_title))
+            account_title = json.dumps([identities[parent], account_title], ensure_ascii=False)
         projects = [_validate_project(plan, niche, run_id, account_title,
                                       opened, request) for plan in plans]
         for project in projects:
@@ -180,6 +184,8 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
             cost += Decimal(project.cost_cad)
         if ref is not None:
             references[ref] = niche
+            identities[ref] = (json.dumps(['franchise', account_title], ensure_ascii=False)
+                               if account else projects[0].key)
         validated.append((niches[niche], account, projects, ref, parent))
     if cost > Decimal(request['budget']):
         raise ValueError('The combined estimated cost exceeds the owner’s planning ceiling.')

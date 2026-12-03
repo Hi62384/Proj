@@ -84,7 +84,7 @@ class Conversations:
     def create(self, selection, purpose, title=''):
         scope = self.scope(selection)
         if not scope or purpose not in PURPOSES:
-            raise ValueError('Select a project or ongoing account and a conversation purpose.')
+            raise ValueError('Select a project or franchise and a conversation purpose.')
         title = title.strip() or purpose
         if len(title) > 100 or any(ord(char) < 32 for char in title):
             raise ValueError('Enter a conversation title of up to 100 characters on one line.')

@@ -4,6 +4,13 @@ from contextlib import contextmanager
 from threading import Condition
 
 
+GRAPHICAL_LIMITS = {
+    'graphical_sessions': (1, 4, 1, 'Concurrent graphical workers'),
+    'graphical_cpu_seconds': (5, 1800, 600, 'Graphical CPU time per process (seconds)'),
+    'graphical_address_mib': (256, 16384, 4096, 'Graphical address space per process (MiB)'),
+}
+
+
 class ResourceLimits:
     def __init__(self, coordinator):
         self.coordinator = coordinator
@@ -18,13 +25,15 @@ class ResourceLimits:
             db.execute('''INSERT OR IGNORE INTO dispatch_limits (id,ai_turns,browser_sessions,reduced)
                           VALUES (1,4,2,0)''')
             columns = {row['name'] for row in db.execute('PRAGMA table_info(dispatch_limits)')}
-            if 'graphical_sessions' not in columns:
-                db.execute('ALTER TABLE dispatch_limits ADD COLUMN graphical_sessions INTEGER NOT NULL DEFAULT 1')
+            for key, (_, _, default, _) in GRAPHICAL_LIMITS.items():
+                if key not in columns:
+                    db.execute(f'ALTER TABLE dispatch_limits ADD COLUMN {key} INTEGER NOT NULL DEFAULT {default}')
             self.settings = self._read(db)
 
     @staticmethod
     def _read(db):
-        row = db.execute("""SELECT ai_turns, browser_sessions, graphical_sessions, reduced, max_workers
+        row = db.execute("""SELECT ai_turns, browser_sessions, graphical_sessions, graphical_cpu_seconds,
+                                   graphical_address_mib, reduced, max_workers
                             FROM dispatch_limits JOIN settings USING(id) WHERE id=1""").fetchone()
         return {**dict(row), 'reduced': bool(row['reduced'])}
 
@@ -36,22 +45,28 @@ class ResourceLimits:
                     'effective_browsers': self._effective('browser_sessions'),
                     'effective_graphical': self._effective('graphical_sessions')}
 
-    def update(self, *, ai_turns, browser_sessions, reduced, max_workers, graphical_sessions=None):
+    def update(self, *, ai_turns, browser_sessions, reduced, max_workers, graphical_sessions=None,
+               graphical_cpu_seconds=None, graphical_address_mib=None):
         for value, maximum, label in ((ai_turns, 32, 'AI turns'), (browser_sessions, 8, 'account browsers'),
                                       (max_workers, 32, 'project workers')):
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f'Set {label} between 1 and {maximum}.')
         if type(reduced) is not bool:
             raise ValueError('Choose whether to reduce background activity.')
-        if graphical_sessions is not None and (type(graphical_sessions) is not int or not 1 <= graphical_sessions <= 4):
-            raise ValueError('Set graphical workers between 1 and 4.')
+        graphical = {'graphical_sessions': graphical_sessions, 'graphical_cpu_seconds': graphical_cpu_seconds,
+                     'graphical_address_mib': graphical_address_mib}
+        for key, value in graphical.items():
+            minimum, maximum, _, label = GRAPHICAL_LIMITS[key]
+            if value is not None and (type(value) is not int or not minimum <= value <= maximum):
+                raise ValueError(f'Set {label.lower()} between {minimum} and {maximum}.')
         with self.condition:
             with self.coordinator._database(write=True) as db:
                 db.execute('UPDATE dispatch_limits SET ai_turns=?, browser_sessions=?, reduced=? WHERE id=1',
                            (ai_turns, browser_sessions, int(reduced)))
                 db.execute('UPDATE settings SET max_workers=? WHERE id=1', (max_workers,))
-                if graphical_sessions is not None:
-                    db.execute('UPDATE dispatch_limits SET graphical_sessions=? WHERE id=1', (graphical_sessions,))
+                for key, value in graphical.items():
+                    if value is not None:
+                        db.execute(f'UPDATE dispatch_limits SET {key}=? WHERE id=1', (value,))
                 settings = self._read(db)
             self.settings = settings
             self.condition.notify_all()

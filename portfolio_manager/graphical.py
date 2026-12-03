@@ -11,6 +11,7 @@ from threading import Event, RLock, Thread
 from time import monotonic
 
 from .coordinator import _safe_path
+from .resources import GRAPHICAL_LIMITS
 
 
 APPLICATIONS = {'text': ('.md', '.txt'), 'blender': ('.blend',)}
@@ -25,7 +26,8 @@ class GraphicalSession:
         self.messages = Queue(maxsize=2)
         self.active = False
 
-    def start(self, application, source):
+    def start(self, application, source, *, cpu_seconds=GRAPHICAL_LIMITS['graphical_cpu_seconds'][2],
+              address_mib=GRAPHICAL_LIMITS['graphical_address_mib'][2], reduced=False):
         prefix = []
         flags = 0
         env = {k: v for k, v in os.environ.items() if k.upper() in
@@ -54,6 +56,8 @@ class GraphicalSession:
             raise ValueError('The isolated project document path could not be resolved.')
         target = '/input/document' + ('.blend' if application == 'blender' else '')
         script = Path(__file__).with_name('graphical_child.py').read_text(encoding='utf-8')
+        address_bytes = address_mib * 1024 * 1024
+        priority = ['/usr/bin/nice', '-n', '10'] if reduced else []
         command = [*prefix, '/usr/bin/bwrap', '--unshare-all', '--new-session', '--die-with-parent', '--clearenv',
                    '--uid', '0', '--gid', '0', '--cap-drop', 'ALL',
                    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
@@ -63,8 +67,10 @@ class GraphicalSession:
                    '--ro-bind-try', '/etc/fonts', '/etc/fonts', '--ro-bind', mapped, target,
                    '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'PATH', '/usr/bin',
                    '--setenv', 'LIBGL_ALWAYS_SOFTWARE', '1', '--setenv', 'LANG', 'C.UTF-8', '--chdir', '/tmp',
-                   '--', '/usr/bin/timeout', '--kill-after=3', '1800', '/usr/bin/python3',
-                   '-I', '-B', '-c', script, application]
+                   '--', *priority, '/usr/bin/timeout', '--kill-after=3', '1800',
+                   '/usr/bin/prlimit', f'--cpu={cpu_seconds}:{cpu_seconds + 1}', f'--as={address_bytes}', '--',
+                   '/usr/bin/python3', '-I', '-B', '-c', script, application, str(cpu_seconds), str(address_bytes),
+                   '10' if reduced else '0']
         if self.stop_requested.is_set():
             raise ValueError('The graphical worker was stopped.')
         self.process = subprocess.Popen(command, env=env, creationflags=flags, stdin=subprocess.PIPE,
@@ -175,10 +181,13 @@ class GraphicalWorkers:
             self._collect()
             if project in self.sessions:
                 raise ValueError('This project already has a graphical worker.')
-            if len(self.sessions) >= self.resources.snapshot()['effective_graphical']:
+            limits = self.resources.snapshot()
+            if len(self.sessions) >= limits['effective_graphical']:
                 raise ValueError('The graphical worker limit is reached.')
             item = self.sessions[project] = GraphicalSession(self.distribution)
-            item.action = item.executor.submit(item.start, application, source)
+            item.action = item.executor.submit(item.start, application, source,
+                                                cpu_seconds=limits['graphical_cpu_seconds'],
+                                                address_mib=limits['graphical_address_mib'], reduced=limits['reduced'])
             return item.action
 
     def command(self, project, operation, **arguments):

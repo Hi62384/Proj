@@ -49,12 +49,19 @@ class GraphicalDisplayTests(unittest.TestCase):
             limits = ResourceLimits(coordinator)
             service = GraphicalWorkers(coordinator, limits)
             try:
-                self.assertTrue(service.start(first, 'text', doc1).result(timeout=45)['ready'])
+                limits.update(ai_turns=4, browser_sessions=2, reduced=True, max_workers=4,
+                              graphical_cpu_seconds=41, graphical_address_mib=1024)
+                first_display = service.start(first, 'text', doc1).result(timeout=45)
+                self.assertTrue(first_display['ready'])
+                self.assertEqual((first_display['cpu_seconds'], first_display['address_mib']), (41, 1024))
+                self.assertGreaterEqual(first_display['priority'], 10)
                 with self.assertRaisesRegex(ValueError, 'limit'):
                     service.start(second, 'text', doc2)
                 limits.update(ai_turns=4, browser_sessions=2, reduced=False, max_workers=4,
-                              graphical_sessions=2)
-                self.assertTrue(service.start(second, 'text', doc2).result(timeout=45)['ready'])
+                              graphical_sessions=2, graphical_cpu_seconds=51, graphical_address_mib=1536)
+                second_display = service.start(second, 'text', doc2).result(timeout=45)
+                self.assertTrue(second_display['ready'])
+                self.assertEqual((second_display['cpu_seconds'], second_display['address_mib']), (51, 1536))
                 frame1 = service.command(first, 'screenshot').result(timeout=8)
                 frame2 = service.command(second, 'screenshot').result(timeout=8)
                 self.assertTrue(frame1.startswith(b'\x89PNG\r\n\x1a\n'))
@@ -75,6 +82,8 @@ class GraphicalDisplayTests(unittest.TestCase):
                     sleep(.05)
                 self.assertFalse(service.busy(second))
                 self.assertEqual(doc1.read_text(encoding='utf-8'), 'Private display one')
-                self.assertEqual(ResourceLimits(coordinator).snapshot()['effective_graphical'], 2)
+                saved = ResourceLimits(coordinator).snapshot()
+                self.assertEqual(saved['effective_graphical'], 2)
+                self.assertEqual((saved['graphical_cpu_seconds'], saved['graphical_address_mib']), (51, 1536))
             finally:
                 service.close()

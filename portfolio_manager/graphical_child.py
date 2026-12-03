@@ -3,7 +3,9 @@ import base64
 import json
 import os
 from pathlib import Path
+import resource
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -63,6 +65,13 @@ def stop(proc):
 
 
 def main():
+    cpu_seconds, address_bytes, minimum_priority = map(int, sys.argv[2:5])
+    if (resource.getrlimit(resource.RLIMIT_CPU) != (cpu_seconds, cpu_seconds + 1)
+            or resource.getrlimit(resource.RLIMIT_AS) != (address_bytes, address_bytes)):
+        raise RuntimeError('The Linux kernel did not apply the graphical process limits.')
+    priority = os.getpriority(os.PRIO_PROCESS, 0)
+    if priority < minimum_priority:
+        raise RuntimeError('The Linux scheduler did not apply the reduced graphical priority.')
     if any(Path(path).exists() for path in ('/mnt', '/home', '/run/WSL', '/mnt/wslg', '/dev/dri')):
         raise RuntimeError('Unexpected host resources in the graphical namespace.')
     if len(Path('/proc/net/route').read_text().splitlines()) != 1:
@@ -111,10 +120,14 @@ def main():
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 break
             sleep(.1)
-        emit({'ready': True, 'width': WIDTH, 'height': HEIGHT})
+        emit({'ready': True, 'width': WIDTH, 'height': HEIGHT, 'cpu_seconds': cpu_seconds,
+              'address_mib': address_bytes // (1024 * 1024), 'priority': priority})
         while True:
             if client.poll() is not None:
-                emit({'closed': True})
+                if client.returncode == -signal.SIGXCPU:
+                    emit({'error': 'The application reached its configured CPU time limit.'})
+                else:
+                    emit({'closed': True})
                 break
             if not select.select([sys.stdin], [], [], .2)[0]:
                 continue

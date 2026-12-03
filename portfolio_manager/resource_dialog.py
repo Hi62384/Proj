@@ -5,6 +5,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
                                QLabel, QSpinBox)
 
+from .resources import GRAPHICAL_LIMITS
+
 
 class ResourceDialog(QDialog):
     def __init__(self, parent, resources, browsers, finances=None):
@@ -33,13 +35,15 @@ class ResourceDialog(QDialog):
             tokens.setWordWrap(True)
             layout.addRow(tokens)
         self.inputs = {}
-        for key, label, upper in (
-                ('ai_turns', 'Concurrent managed AI turns', 32),
-                ('max_workers', 'Registered project workers', 32),
-                ('browser_sessions', 'Open account browsers', 8),
-                ('graphical_sessions', 'Concurrent graphical workers', 4)):
+        controls = [
+            ('ai_turns', 'Concurrent managed AI turns', 1, 32),
+            ('max_workers', 'Registered project workers', 1, 32),
+            ('browser_sessions', 'Open account browsers', 1, 8),
+        ]
+        controls.extend((key, label, lower, upper) for key, (lower, upper, _, label) in GRAPHICAL_LIMITS.items())
+        for key, label, lower, upper in controls:
             field = QSpinBox()
-            field.setRange(1, upper)
+            field.setRange(lower, upper)
             field.setValue(current[key])
             self.inputs[key] = field
             layout.addRow(label, field)
@@ -47,7 +51,8 @@ class ResourceDialog(QDialog):
         self.reduced.setChecked(current['reduced'])
         layout.addRow(self.reduced)
         note = QLabel('Reduced activity admits one AI turn, one account browser and one graphical worker at a time. '
-                      'It also checks the idle project queue less often. Active work can finish.')
+                      'It lowers scheduling priority for new graphical workers and checks the idle project queue less often. '
+                      'Graphical limits apply at launch. Address space includes reserved and mapped memory.')
         note.setWordWrap(True)
         layout.addRow(note)
         self.error = QLabel()

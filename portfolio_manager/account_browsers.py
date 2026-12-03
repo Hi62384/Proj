@@ -64,6 +64,15 @@ class ReadOnlyNetworkBrowser(Browser):
         self.observation = None
         return save_attachment(url, self.directory, self.permissions, self.context.cookies([url]))
 
+    def follow_link(self, command):
+        if self.preparing or not self.page or not self.observation:
+            raise Denied('Inspect an unmodified account page before opening a link.')
+        target = self.target(command)
+        url = self.download_links.get(command['element'])
+        if not url or target.evaluate('e => e.href') != url or not download_link(url, origin(self.page.url)):
+            raise Denied('The selected link changed or is not a permitted read. Inspect the page again.')
+        return self.call({'operation': 'navigate', 'url': url})
+
     def stage_attachment(self, command):
         if self.preparing or not self.observation:
             raise Denied('Inspect an unmodified account page before attaching a file.')
@@ -243,7 +252,7 @@ class AccountBrowsers:
         if permissions.halted.is_set():
             raise Denied('The account browser was stopped.')
         action = command['operation']
-        if browser.preparing and action in {'navigate', 'reload', 'back', 'forward'}:
+        if browser.preparing and action in {'navigate', 'follow_link', 'reload', 'back', 'forward'}:
             raise ValueError('Close the account browser to discard the prepared form before continuing navigation.')
         if url is not None:
             # The URL came from a separate owner action. Retrieved page
@@ -258,10 +267,10 @@ class AccountBrowsers:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
-            direct = {'download_link': browser.save_link, 'stage_upload': browser.stage_attachment,
+            direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link, 'stage_upload': browser.stage_attachment,
                       'send_upload': browser.send_attachment, 'worker_stage_upload': browser.prepare_worker_upload}
             if action in {'navigate', 'inspect', 'reload', 'back', 'forward', 'fill', 'check', 'select',
-                          'download_link', 'send_upload'}:
+                          'download_link', 'follow_link', 'send_upload'}:
                 session.upload_targets = ()
             result = direct[action](command) if action in direct else browser.call(command)
             if isinstance(result, dict) and 'upload_targets' in result:
@@ -319,6 +328,11 @@ class AccountBrowsers:
         if not isinstance(observation, str) or type(element) is not int:
             raise ValueError('Choose a link from the current account page.')
         return self._submit(account, {'operation': 'download_link', 'observation': observation, 'element': element})
+
+    def follow_link(self, account, observation, element):
+        if not isinstance(observation, str) or type(element) is not int:
+            raise ValueError('Choose a link from the current account page.')
+        return self._submit(account, {'operation': 'follow_link', 'observation': observation, 'element': element})
 
     def download_folder(self, account):
         if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)

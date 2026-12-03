@@ -977,6 +977,16 @@ class WorkspaceWindowTests(unittest.TestCase):
                 status.return_value = 'open'
                 panel.refresh()
                 self.assertEqual(panel.page_text.toPlainText(), 'First account preview')
+                with patch('portfolio_manager.account_browser_panel.QInputDialog.getItem') as choose, patch.object(
+                        window.host.account_browsers, 'follow_link') as follow:
+                    choose.return_value = ('1. Receipt · https://example.invalid/receipt', False)
+                    panel.open_link.trigger()
+                    follow.assert_not_called()
+                    choose.return_value = ('1. Receipt · https://example.invalid/receipt', True)
+                    follow.return_value = Future()
+                    panel.open_link.trigger()
+                    follow.assert_called_once_with(first, 'fixture-observation', 4)
+                    panel.future = None
                 with patch('portfolio_manager.account_browser_panel.review_excerpt') as review, patch.object(
                         window.host.conversations, 'send') as send:
                     review.return_value = None

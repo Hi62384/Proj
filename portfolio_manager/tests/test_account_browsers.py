@@ -66,6 +66,7 @@ class BrowserSite(BaseHTTPRequestHandler):
         body = b'''<!doctype html><title>Account fixture</title>
             <p>Session: <span id="account"></span></p>
             <label>Draft <input name="draft"></label>
+            <a href="/view">View page</a>
             <a href="/attachment?signature=fixture-private">Receipt</a>
             <a href="/attachment-redirect">Redirected file</a>
             <a href="/attachment-truncated">Partial file</a>
@@ -120,6 +121,36 @@ class BrowserSite(BaseHTTPRequestHandler):
 @unittest.skipUnless(find_spec('playwright') and os.environ.get('PM_TEST_CHROMIUM') == '1',
                      'Explicit local Playwright fixture opt-in is required')
 class RealAccountBrowserTests(unittest.TestCase):
+    def test_follow_inspected_link_is_account_scoped_and_rejects_stale_observation(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            accounts = Accounts(Coordinator(repo, root / 'state' / 'coordinator.sqlite3'))
+            first = accounts.create('N-demo', 'First account')
+            second = accounts.create('N-demo', 'Second account')
+            browsers = AccountBrowsers(accounts)
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests = []
+                server = Thread(target=site.serve_forever, daemon=True); server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+                try:
+                    page = browsers.navigate(first, address + '/save-session').result(timeout=45)
+                    other = browsers.navigate(second, address + '/').result(timeout=45)
+                    link = next(item for item in page['download_links'] if item['label'] == 'View page')
+                    with self.assertRaisesRegex(ValueError, 'Inspect this page again'):
+                        browsers.follow_link(first, other['observation'], link['element']).result(timeout=20)
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    link = next(item for item in page['download_links'] if item['label'] == 'View page')
+                    result = browsers.follow_link(first, page['observation'], link['element']).result(timeout=20)
+                    self.assertEqual(result['url'], address + '/view')
+                    self.assertIn(('/view', 'fixture=first'), site.requests)
+                    self.assertNotIn('Unsafe link', {item['label'] for item in result['download_links']})
+                    self.assertNotIn('Other origin', {item['label'] for item in result['download_links']})
+                finally:
+                    browsers.stop_all()
+                    self._await_closed(browsers, first); self._await_closed(browsers, second)
+                    site.shutdown(); server.join(timeout=3)
+
     def test_worker_proposal_pauses_for_owner_and_dispatches_exactly_once(self):
         self._check_worker_upload(uncertain=False)
 
@@ -324,7 +355,7 @@ class RealAccountBrowserTests(unittest.TestCase):
                     other = browsers.navigate(second, address + '/').result(timeout=45)
                     self.assertNotIn('fixture-private', str(page['download_links']))
                     self.assertEqual({link['label'] for link in page['download_links']},
-                                     {'Receipt', 'Redirected file', 'Partial file', 'Oversized file',
+                                     {'View page', 'Receipt', 'Redirected file', 'Partial file', 'Oversized file',
                                       'Unbounded file', 'Stalled file'})
                     with self.assertRaisesRegex(ValueError, 'returned HTTP 403'):
                         download(second, other, 'Receipt')
@@ -340,7 +371,7 @@ class RealAccountBrowserTests(unittest.TestCase):
                     page = browsers.read(first, 'inspect').result(timeout=20)
                     session = browsers._sessions[first]
                     session.executor.submit(lambda: session.browser.page.eval_on_selector(
-                        'a', "e => e.href='/unexpected'")).result(timeout=20)
+                        'a[href^="/attachment?"]', "e => e.href='/unexpected'")).result(timeout=20)
                     with self.assertRaisesRegex(ValueError, 'download link changed'):
                         download(first, page, 'Receipt')
                     for label, error in (('Redirected file', 'HTTP 302'), ('Partial file', 'incomplete'),

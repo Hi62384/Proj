@@ -58,6 +58,7 @@ class AccountBrowserPanel(QWidget):
         self.manual_sign_in = menu.addAction('Sign in manually…', self._sign_in)
         self.review_page = menu.addAction('Analyze page excerpt with Codex…', self._review_page)
         menu.addSeparator()
+        self.open_link = menu.addAction('Open page link…', self._open_link)
         self.download_link = menu.addAction('Download attachment…', self._download)
         self.show_downloads = menu.addAction('Open account downloads folder', self._open_downloads)
         self.attach_file = menu.addAction('Choose file for upload…', self._stage_upload)
@@ -149,6 +150,18 @@ class AccountBrowserPanel(QWidget):
             labels, editable=False)
         if accepted and self.account == account and self.observation == observation:
             self._start(self.browsers.download, observation, links[labels.index(choice)]['element'])
+
+    def _open_link(self):
+        account, observation = self.account, self.observation
+        links = list(self.download_links)
+        if not links or not account or not observation:
+            return
+        labels = [f"{index}. {link['label'][:45] or 'Link'} · {link['url'][:105]}"
+                  for index, link in enumerate(links, 1)]
+        choice, accepted = QInputDialog.getItem(
+            self, 'Open page link', 'Choose a same-origin read link from the inspected page.', labels, editable=False)
+        if accepted and self.account == account and self.observation == observation:
+            self._start(self.browsers.follow_link, observation, links[labels.index(choice)]['element'])
 
     def _open_downloads(self):
         try:
@@ -330,6 +343,7 @@ class AccountBrowserPanel(QWidget):
             action.setEnabled(status == 'open')
         self.manual_sign_in.setEnabled(status == 'closed')
         self.review_page.setEnabled(status == 'open' and self.page_text.document().characterCount() > 1)
+        self.open_link.setEnabled(status == 'open' and bool(self.download_links))
         self.download_link.setEnabled(status == 'open' and bool(self.download_links))
         self.attach_file.setEnabled(status == 'open' and bool(self.upload_targets))
         self.approve_upload.setEnabled(status == 'open' and self.pending_upload is not None)

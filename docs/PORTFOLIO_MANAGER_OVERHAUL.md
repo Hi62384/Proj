@@ -1,5 +1,9 @@
 # Portfolio Manager overhaul checkpoint
 
+Verification checkpoint, 2026-12-02: `build_browser.py --check` and `commercial_checks.py` passed on the overhaul checkout. The business portfolio suite ran 108 tests with two skipped. The Portfolio Manager discovery suite ran 361 tests with 19 skipped; nine Windows named-pipe or temporary ACL tests failed with sandbox access denied, then all nine passed together outside the sandbox. This is not a claim that the 19 skipped tests or the complete overhaul have been verified.
+
+Follow-up opt-in checks: seven local Chromium tests passed; the isolated graphical suite passed five tests with the interactive Blender GUI test skipped. The development sandbox suite passed 37 of 38 tests; its Node fixture initially lacked the private runtime. After copying the existing runtime into this checkout and checking its SHA-256, that fixture passed separately after two transient WSL path-resolution timeouts. These separate runs do not replace a single clean full-suite run.
+
 On Windows, **Setup_Portfolio_Manager.cmd** installs the bundled Python dependencies and Chromium. **Start_Portfolio_Manager.cmd** opens the standalone host. It uses the same private portfolio database and singleton lock as the optional Computer Bridge. The portfolio CLI and Codex session hook can start the standalone host in the tray. Existing portfolio chat tools can use either host. For legacy desktop or Chrome controls, quit the standalone host from its tray menu and start **Start_Computer_Bridge.cmd**. Starting Portfolio Manager while that controller is active opens its Portfolio Manager window and preserves its state.
 
 Development branch `codex/portfolio-manager-overhaul` starts from the live four-phase application. Keep the existing phase gates, browser views, owner approval controls, and scoped worker as the compatibility baseline. The active records and artifact folders remain in place while the new organization is developed.

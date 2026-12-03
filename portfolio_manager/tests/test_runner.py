@@ -406,16 +406,33 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(after_restart.claimed, [('FAKE-004', 'next-action')])
         self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'completed')
 
-    def test_restart_pauses_idle_targeted_worker_for_explicit_resume(self):
+    def test_restart_restores_idle_targeted_worker_only_for_its_project(self):
         worker = self.coordinator.register('demo', kind='background', project_id='FAKE-002')
-        supervisor = self._supervisor(FictionalTurns({}))
+        executor = FictionalTurns({})
+        supervisor = self._supervisor(executor)
         self.coordinator.recover_controller()
         supervisor.restore()
+        _wait(lambda: supervisor.status().get(worker['id'], {}).get('state') == 'idle' and executor.claimed)
         saved, = self.coordinator.snapshot()['workers']
         self.assertEqual(saved['id'], worker['id'])
-        self.assertEqual(saved['state'], 'paused')
+        self.assertEqual(saved['state'], 'running')
         self.assertIsNone(saved['project_id'])
         self.assertEqual(saved['target_project_id'], 'FAKE-002')
+        self.assertEqual(executor.claimed, [('FAKE-002', 'next-action')])
+
+    def test_restart_does_not_restore_targeted_worker_with_interrupted_claim(self):
+        worker = self.coordinator.register('demo', kind='background', project_id='FAKE-002')
+        claim = self.coordinator.claim(worker['id'])
+        self.assertIsNotNone(claim)
+        self.assertEqual(self.coordinator.recover_controller(), 1)
+        executor = FictionalTurns({})
+        supervisor = self._supervisor(executor)
+        supervisor.restore()
+        saved, = self.coordinator.snapshot()['workers']
+        self.assertEqual(saved['state'], 'paused')
+        self.assertEqual(saved['target_project_id'], 'FAKE-002')
+        self.assertEqual(self._state()['FAKE-002']['milestones'][0]['status'], 'reconcile')
+        self.assertEqual(executor.claimed, [])
         self.assertEqual(supervisor.status(), {})
 
     def test_fresh_host_process_reconciles_interrupted_background_without_revoking_chat(self):

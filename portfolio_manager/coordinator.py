@@ -312,10 +312,6 @@ class Coordinator:
                                 'WHERE workers.kind=? OR ?', ('background', int(include_manual))).fetchall()
             for lease in leases:
                 self._withdraw(db, lease, 'The controller restarted during work. Review the saved checkpoint before resuming.')
-            db.execute("""UPDATE workers SET state='paused',last_error=?
-                          WHERE state='running' AND kind='background'
-                          AND id IN (SELECT worker_id FROM worker_targets)""",
-                       ('The controller restarted. Resume this targeted worker when ready.',))
             return len(leases)
 
     def stop_all(self, *, emergency=False):

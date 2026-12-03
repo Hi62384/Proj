@@ -449,7 +449,7 @@ class Supervisor:
             return
         for worker in snapshot.get('workers', []):
             if (worker.get('kind') == 'background' and worker.get('state') == 'running'
-                    and worker.get('project_id') is None and worker.get('target_project_id') is None):
+                    and worker.get('project_id') is None):
                 self.start(worker['id'])
 
     def _signal(self, worker_id=None):

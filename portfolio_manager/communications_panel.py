@@ -181,8 +181,11 @@ class CommunicationsPanel(QWidget):
                                              text=message['due_date'] or '')
         if accepted and account == self.account:
             try:
-                self.inbox.save_assignment(account, message['id'], title.strip(), due.strip())
+                self.inbox.save_assignment(account, message['id'], title.strip(), due.strip(),
+                                           create_project=self.private_projects.available)
                 self._reload()
+                self.status.setText('Assignment saved. Its private project is ready; later changes require review.'
+                                    if self.private_projects.available else 'Assignment saved.')
             except (OSError, ValueError) as error:
                 self.status.setText(str(error))
 

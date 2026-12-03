@@ -17,6 +17,37 @@ FOLLOWUP = (b'From: sender@example.test\r\nSubject: Re: Review request\r\n'
 
 
 class CommunicationsTests(unittest.TestCase):
+    def test_reviewed_assignment_creates_one_private_project_and_retains_pending_updates(self):
+        from portfolio_manager.private_projects import PrivateProjects
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            coordinator = Coordinator(repo, root / 'private/state.sqlite3')
+            account = Accounts(coordinator).create('N-demo', 'Account')
+            first, followup = _message(ORIGINAL, 'source', '1:1'), _message(FOLLOWUP, 'source', '1:2')
+            inbox = Communications(coordinator, lambda *args: [first, followup])
+            projects = PrivateProjects(coordinator)
+            try:
+                inbox.check(account, 'mail.example.test', 'owner@example.test', 'INBOX', 'secret')
+                deadline = time.monotonic() + 3
+                while inbox.status(account)[0] == 'running' and time.monotonic() < deadline:
+                    time.sleep(.02)
+                with self.assertRaises(ValueError):
+                    inbox.save_assignment(account, first[0], 'Task', 'bad date', create_project=True)
+                self.assertEqual(projects.list(), [])
+                project = inbox.save_assignment(account, first[0], 'Task', '2030-04-01', create_project=True)
+                self.assertEqual(projects.get(project)['due_date'], '2030-04-01')
+                updated = inbox.save_assignment(account, followup[0], 'Task', '2030-04-03', create_project=True)
+                self.assertEqual(updated, project)
+                self.assertEqual(len(projects.list()), 1)
+                row = projects.get(project)
+                self.assertEqual(row['due_date'], '2030-04-01')
+                self.assertEqual(row['latest_due'], '2030-04-03')
+                self.assertNotEqual(row['source_version'], row['latest_version'])
+                self.assertFalse(projects.work_folder(project).is_relative_to(repo))
+            finally:
+                inbox.close(); inbox.executor.shutdown(wait=True)
+
     def test_transport_uses_tls_read_only_and_bounded_peek(self):
         import threading
         client = Mock()

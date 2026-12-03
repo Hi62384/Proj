@@ -193,13 +193,19 @@ class Communications:
         with self.coordinator._database(write=True) as db:
             db.execute('UPDATE income_messages SET reviewed=1 WHERE account_id=? AND id=?', (account, ident))
 
-    def save_assignment(self, account, ident, title, due_date=None):
+    def save_assignment(self, account, ident, title, due_date=None, *, create_project=False):
         if not isinstance(title, str) or not title.strip() or len(title) > 180 or _line(title, 180) != title.strip():
             raise ValueError('Enter an assignment title on one line.')
         if due_date:
             if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', due_date):
                 raise ValueError('Enter the due date as YYYY-MM-DD.')
             date.fromisoformat(due_date)
+        if type(create_project) is not bool:
+            raise ValueError('Choose whether to create a private project.')
+        if create_project:
+            from .private_projects import PrivateProjects, _version
+            projects = PrivateProjects(self.coordinator)
+            projects._require_private_storage()
         with self.coordinator._database(write=True) as db:
             source = db.execute('SELECT rowid,thread_key FROM income_messages WHERE account_id=? AND id=?',
                                 (account, ident)).fetchone()
@@ -216,6 +222,14 @@ class Communications:
                           updated_at=excluded.updated_at""",
                        (account, source['thread_key'], title.strip(), due_date or None, ident, _now()))
             db.execute('UPDATE income_messages SET reviewed=1 WHERE account_id=? AND id=?', (account, ident))
+            if create_project:
+                linked = db.execute('SELECT id FROM private_account_projects WHERE account_id=? AND thread_key=?',
+                                    (account, source['thread_key'])).fetchone()
+                if linked:
+                    return linked['id']
+                assignment = projects._source(db, account, source['thread_key'])
+                return projects._insert(db, account, source['thread_key'], title.strip(), due_date or None,
+                                        _version(assignment))
 
     def stop_all(self):
         with self.lock:

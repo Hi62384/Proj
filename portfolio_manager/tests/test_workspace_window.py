@@ -931,7 +931,6 @@ class WorkspaceWindowTests(unittest.TestCase):
             host.communications.fetcher = lambda *args: [message, followup]
             host.communications.check(account, 'mail.example.test', 'owner@example.test',
                                       'INBOX', 'synthetic').result(timeout=5)
-            host.communications.save_assignment(account, message[0], 'Private assignment', '2030-02-01')
             window._entry_future.result(timeout=10)
             window.sync()
             self.assertTrue(window.select(account.replace('-', ':', 1)))
@@ -939,8 +938,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             inbox.toggle.setChecked(True)
             inbox.messages.setCurrentIndex(next(index for index in range(inbox.messages.count())
                                                 if inbox.messages.itemData(index)['id'] == message[0]))
-            with patch.object(QInputDialog, 'getText', return_value=('Reviewed project', True)):
-                inbox.project.click()
+            with patch.object(QInputDialog, 'getText', side_effect=[('Reviewed project', True), ('2030-02-01', True)]):
+                inbox.save_assignment.click()
+            self.assertEqual(len(host.private_projects.list()), 1)
+            self.assertIn('private project is ready', inbox.status.text())
+            inbox.project.click()
             private = window.private_project_panel
             self.assertFalse(private.isHidden())
             selection = window.workspace_state['selection']

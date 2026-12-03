@@ -499,6 +499,30 @@ class CodexTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.config = Config(data_dir=Path(self.temp.name))
 
+    def test_resumed_turn_usage_excludes_prior_turns_and_duplicate_snapshots(self):
+        class UsageRpc(MockRpc):
+            def request(self, method, params, **kwargs):
+                if method == 'turn/start':
+                    for turn, thread, counts, last in (
+                            ('old-turn', 'thread-001', (100, 50), (10, 5)),
+                            ('turn-001', 'other-thread', (200, 80), (20, 8)),
+                            ('turn-001', 'thread-001', (110, 55), (10, 5)),
+                            ('turn-001', 'thread-001', (110, 55), (10, 5)),
+                            ('turn-001', 'thread-001', (125, 58), (15, 3)),
+                            ('turn-001', 'thread-001', (110, 55), (10, 5))):
+                        self.events.put({'method': 'thread/tokenUsage/updated', 'params': {
+                            'threadId': thread, 'turnId': turn, 'tokenUsage': {
+                                'total': dict(zip(('inputTokens', 'outputTokens'), counts)),
+                                'last': dict(zip(('inputTokens', 'outputTokens'), last))}}})
+                return super().request(method, params, **kwargs)
+
+        observed = []
+        Codex(self.config, UsageRpc, research=True).run(
+            {'thread_id': 'thread-001'}, 'Fixture', object(), threading.Event(),
+            lambda kind, value: observed.append(value) if kind == 'CODEX_TOKEN_USAGE' else None,
+            lambda _: None)
+        self.assertEqual(observed, [('thread-001', 'turn-001', 10, 5), ('thread-001', 'turn-001', 25, 8)])
+
     def test_research_uses_hosted_search_and_rejects_dynamic_file_and_shell_requests(self):
         class SearchRpc(MockRpc):
             def request(self, method, params, **kwargs):

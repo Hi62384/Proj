@@ -23,12 +23,13 @@ def _now():
 
 
 class Conversations:
-    def __init__(self, coordinator, turn, *, resources=None, native_turn=None):
+    def __init__(self, coordinator, turn, *, resources=None, native_turn=None, finances=None):
         self.coordinator = coordinator
         self.repo = coordinator.repo
         self.turn = turn
         self.native_turn = native_turn
         self.resources = resources
+        self.finances = finances
         self.lock = threading.Lock()
         self.active = {}
         self.progress = {}
@@ -231,10 +232,16 @@ class Conversations:
                       'No execution or permissions changes. Return the response in the summary field.\n\n' +
                       json.dumps(dict(purpose=conversation['purpose'], context=context, history=transcript,
                                       message=turn['message']), ensure_ascii=False))
+            project_id = context.get('id') if conversation['scope'].startswith('project:') else None
+            record_usage = (self.finances.usage_recorder(conversation['selection'], project_id=project_id)
+                            if self.finances else None)
+
             def emit(event, value):
                 if event == 'CODEX_PROGRESS':
                     with self.lock:
                         self.progress[ident] = value[-20_000:]
+                elif record_usage:
+                    record_usage(event, value)
 
             reported_thread = None
 

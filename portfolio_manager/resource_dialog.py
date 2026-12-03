@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout
 
 
 class ResourceDialog(QDialog):
-    def __init__(self, parent, resources, browsers):
+    def __init__(self, parent, resources, browsers, finances=None):
         super().__init__(parent)
         self.resources = resources
         self.setWindowTitle('Portfolio Manager resource limits')
@@ -17,6 +17,21 @@ class ResourceDialog(QDialog):
                           f'{browsers.session_count()} account browser slots in use')
         activity.setWordWrap(True)
         layout.addRow(activity)
+        if finances:
+            try:
+                usage = finances.usage_today()
+            except (OSError, sqlite3.Error):
+                usage = None
+            if usage is None:
+                message = 'Managed Codex token usage is unavailable.'
+            elif usage['turns']:
+                message = (f"Managed Codex today (UTC) · {usage['input_tokens']:,} input tokens · "
+                           f"{usage['output_tokens']:,} output tokens")
+            else:
+                message = 'No managed Codex token usage recorded today (UTC).'
+            tokens = QLabel(message)
+            tokens.setWordWrap(True)
+            layout.addRow(tokens)
         self.inputs = {}
         for key, label, upper in (
                 ('ai_turns', 'Concurrent managed AI turns', 32),

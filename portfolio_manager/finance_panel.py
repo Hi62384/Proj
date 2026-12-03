@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
                                QMessageBox, QPushButton, QTabWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .finances import EARNED, EFFORT, EVENTS, SCALE, SUMMARY, format_amount
+from .finances import EARNED, EFFORT, EVENTS, SUMMARY, format_amount
 
 
 class LedgerEntryDialog(QDialog):
@@ -232,5 +232,12 @@ class FinancePanel(QWidget):
             if row['voided_at'] is None:
                 self.rows.item(index, 0).setData(Qt.ItemDataRole.UserRole, row)
         effort = result['effort']
-        effort_text = ' · '.join(f'{EVENTS[key]} {format_amount(value * SCALE)}' for key, value in effort.items())
-        self.status.setText(effort_text if effort_text else ('No ledger entries in this scope.' if not result['rows'] else ''))
+        lines = []
+        if effort:
+            lines.append('Owner-recorded effort · ' + ' · '.join(f'{EVENTS[key]} {value:,}'
+                                                                for key, value in effort.items()))
+        usage = result['measured_ai']
+        if usage['turns']:
+            lines.append(f"Managed Codex · {usage['input_tokens']:,} input tokens · "
+                         f"{usage['output_tokens']:,} output tokens")
+        self.status.setText('\n'.join(lines) or ('No ledger entries in this scope.' if not result['rows'] else ''))

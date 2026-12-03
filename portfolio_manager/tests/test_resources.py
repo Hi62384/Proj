@@ -9,6 +9,7 @@ from portfolio_manager.account_browsers import AccountBrowsers
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.conversations import Conversations
 from portfolio_manager.coordinator import Coordinator
+from portfolio_manager.finances import Finances
 from portfolio_manager.research import ResearchJobs
 from portfolio_manager.resources import ResourceLimits
 from portfolio_manager.runner import Supervisor
@@ -56,17 +57,25 @@ class ResourceTests(unittest.TestCase):
 
     def test_project_worker_research_and_conversation_wait_for_the_same_slot(self):
         self.resources.update(ai_turns=1, browser_sessions=2, max_workers=4, reduced=False)
+        finances = Finances(Accounts(self.coordinator))
         calls = []
 
         def turn(ident, stage, prompt, stop, emit, save):
             calls.append(stage)
+            emit('CODEX_TOKEN_USAGE', (ident, stage, 12, 3))
             self.assertEqual(self.resources.snapshot()['active_ai'], 1)
             return {'kind': 'owner', 'summary': 'Fixture response'}
 
-        executor = FictionalTurns({})
-        worker = Supervisor(self.coordinator, executor, poll_seconds=.03, resources=self.resources)
-        research = ResearchJobs(self.coordinator, turn, resources=self.resources)
-        chat = Conversations(self.coordinator, turn, resources=self.resources)
+        class MeteredExecutor(FictionalTurns):
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                emit('CODEX_TOKEN_USAGE', ('worker-fixture', 'turn', 18, 5))
+                return super().run(claim, workspace, cancelled, emit, save_session)
+
+        executor = MeteredExecutor({})
+        worker = Supervisor(self.coordinator, executor, poll_seconds=.03, resources=self.resources,
+                            finances=finances)
+        research = ResearchJobs(self.coordinator, turn, resources=self.resources, finances=finances)
+        chat = Conversations(self.coordinator, turn, resources=self.resources, finances=finances)
         self.addCleanup(chat.executor.shutdown, wait=True)
         self.addCleanup(chat.close)
         self.addCleanup(research.executor.shutdown, wait=True)
@@ -87,6 +96,10 @@ class ResourceTests(unittest.TestCase):
             _wait(lambda: len(calls) == 2 and len(executor.claimed) == 1)
             _wait(lambda: chat.messages(conversation, scope)[-1]['status'] == 'complete')
         self.assertCountEqual(calls, ['1a', 'conversation'])
+        self.assertEqual(finances.report(self.selection)['measured_ai'],
+                         {'turns': 2, 'input_tokens': 30, 'output_tokens': 8})
+        self.assertEqual(finances.report('.')['measured_ai'],
+                         {'turns': 3, 'input_tokens': 42, 'output_tokens': 11})
 
     def test_account_browser_admission_uses_reduced_limit(self):
         accounts = Accounts(self.coordinator)

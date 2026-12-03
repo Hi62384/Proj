@@ -71,19 +71,23 @@ def check_conversation(repo, private, selection):
             ident = host.conversations.create(selection, 'Research')
             first = answer(host, ident, scope, 'Remember this fictional continuity marker ' + marker +
                            '. Acknowledge the marker without calling tools.')
+            first_usage = host.finances.report(selection)['measured_ai']
         finally:
             host.close()
         host = ManagerHost(repo, private)
         try:
             second = answer(host, ident, scope,
                             'Repeat exactly the fictional continuity marker from my prior message, without tools.')
+            combined_usage = host.finances.report(selection)['measured_ai']
         finally:
             host.close()
+        metered = (first_usage['turns'] == 1 and combined_usage['turns'] == 2
+                   and all(0 < first_usage[key] < combined_usage[key] for key in ('input_tokens', 'output_tokens')))
         verified = bool(first['runtime_thread'] and first['runtime_thread'] == second['runtime_thread']
-                        and marker in second['reply'])
+                        and marker in second['reply'] and metered)
         print(json.dumps({'conversation': 'passed' if verified else 'unverified',
                           'same_thread': first['runtime_thread'] == second['runtime_thread'],
-                          'remembered_marker': marker in second['reply']}))
+                          'remembered_marker': marker in second['reply'], 'metering': metered}))
         return 0 if verified else 5
     except (RuntimeError, OSError, ValueError) as error:
         print(json.dumps({'conversation': 'blocked', 'error': sanitize(error)}))

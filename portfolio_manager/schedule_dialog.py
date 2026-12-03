@@ -97,6 +97,10 @@ class ScheduleDialog(QDialog):
             lines.extend(('', currency))
             lines.extend(label + '  ' + format_amount(metrics.get(key, 0)) for key, label in SUMMARY.items())
         lines.extend(EVENTS[key] + '  ' + str(value) for key, value in snapshot['effort'].items() if key in EFFORT)
+        usage = snapshot.get('measured_ai')
+        if usage and usage['turns']:
+            lines.extend(('', 'Managed Codex', f"Input tokens  {usage['input_tokens']:,}",
+                          f"Output tokens  {usage['output_tokens']:,}"))
         return '\n'.join(lines) if len(lines) > 1 else lines[0] + '\nNo ledger entries yet.'
 
     def _save(self):

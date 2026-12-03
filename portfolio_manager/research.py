@@ -39,11 +39,12 @@ def _stopped(coordinator):
 
 
 class ResearchJobs:
-    def __init__(self, coordinator, turn=None, *, resources=None):
+    def __init__(self, coordinator, turn=None, *, resources=None, finances=None):
         self.coordinator = coordinator
         self.repo = Path(coordinator.repo)
         self.turn = turn or self._official_turn
         self.resources = resources
+        self.finances = finances
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='portfolio-research')
         self.lock = threading.Lock()
         self.active = {}
@@ -326,8 +327,9 @@ class ResearchJobs:
         )
         return text + '\n\n' + directive + '\n\n' + json.dumps(context, ensure_ascii=False)
 
-    def _pass(self, ident, stage, request, stop, draft=None):
+    def _pass(self, ident, stage, request, stop, selection, draft=None):
         sources = set()
+        record_usage = self.finances.usage_recorder(selection) if self.finances else None
 
         def emit(event, value):
             if event == 'RESEARCH_SOURCE_OPENED':
@@ -340,6 +342,8 @@ class ResearchJobs:
             elif event == 'CODEX_PROGRESS':
                 with self.lock:
                     self.progress[ident] = value[-24_000:]
+            elif record_usage:
+                record_usage(event, value)
 
         thread_field = 'thread_a' if stage == '1a' else 'thread_b'
         self._update(ident, status='queued', stage=stage, detail='Waiting for AI capacity')
@@ -387,7 +391,7 @@ class ResearchJobs:
             draft = row['draft']
             original_sources = json.loads(row['evidence_a'] or '[]')
             if not draft:
-                answer, opened = self._pass(ident, '1a', request, stop)
+                answer, opened = self._pass(ident, '1a', request, stop, row['scope'])
                 if answer['kind'] != 'result':
                     self._update(ident, status='needs review', report=answer['summary'], detail='Research returned findings without an approved project.')
                     return
@@ -396,7 +400,7 @@ class ResearchJobs:
                     raise ValueError('The draft contains protected material and will not be sent for verification.')
                 original_sources = opened
                 self._update(ident, draft=draft, evidence_a=json.dumps(opened))
-            answer, opened = self._pass(ident, '1b', request, stop, draft)
+            answer, opened = self._pass(ident, '1b', request, stop, row['scope'], draft)
             report = answer['summary']
             self._update(ident, report=report, evidence_b=json.dumps(opened))
             if answer['kind'] != 'result':

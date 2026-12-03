@@ -377,6 +377,8 @@ class Relay:
         def active():
             return not self.cancelled.is_set() and self.store.get(task_id)["status"] == "Running"
         def emit(kind, value):
+            if kind == 'CODEX_TOKEN_USAGE':
+                return
             with self.lock:
                 self.store.log(task_id, kind, value)
                 current = self.store.get(task_id)

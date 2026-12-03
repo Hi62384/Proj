@@ -71,6 +71,30 @@ class FinanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'already exists'):
             self._record(self.project, 'payment', 'payment/10', 30, invoice_ref='billing/10')
 
+    def test_measured_tokens_keep_turn_attribution_and_survive_reopen(self):
+        account = self.accounts.create('N-demo', 'One').replace('-', ':', 1)
+        project_usage = self.finance.usage_recorder(self.project)
+        account_usage = self.finance.usage_recorder(account)
+        event = 'CODEX_TOKEN_USAGE'
+        project_usage(event, ('thread', 'turn-1', 10, 3))
+        project_usage(event, ('thread', 'turn-1', 25, 7))
+        project_usage(event, ('thread', 'turn-1', 25, 7))
+        project_usage(event, ('thread', 'turn-1', 10, 3))
+        account_usage(event, ('thread', 'turn-1', 50, 10))
+        account_usage(event, ('account-thread', 'turn-1', 40, 8))
+        project_usage(event, ('thread', 'turn-2', 9, 2))
+        project_usage(event, ('thread', 'invalid', True, 2))
+        self._record(self.project, 'input_tokens', 'manual', 100)
+        finance = Finances(self.accounts)
+        self.assertEqual(finance.report(self.project)['measured_ai'],
+                         {'turns': 2, 'input_tokens': 34, 'output_tokens': 9})
+        self.assertEqual(finance.report(account)['measured_ai'],
+                         {'turns': 1, 'input_tokens': 40, 'output_tokens': 8})
+        totals = {'turns': 3, 'input_tokens': 74, 'output_tokens': 17}
+        self.assertEqual(finance.report(self.niche)['measured_ai'], totals)
+        self.assertEqual(finance.usage_today(), totals)
+        self.assertEqual(finance.report(self.project)['effort'], {'input_tokens': 100})
+
     def test_inside_checkout_state_cannot_store_financial_entries(self):
         self.finance = Finances(Accounts(Coordinator(self.repo)))
         with self.assertRaisesRegex(ValueError, 'outside the checkout'):

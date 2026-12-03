@@ -335,12 +335,14 @@ class OfficialExecutor:
 class Supervisor:
     """Continuously claim eligible work while a registered background worker runs."""
 
-    def __init__(self, coordinator, executor=None, *, poll_seconds=1.0, turn_timeout=1800, resources=None):
+    def __init__(self, coordinator, executor=None, *, poll_seconds=1.0, turn_timeout=1800,
+                 resources=None, finances=None):
         self.coordinator = coordinator
         self.executor = executor if executor is not None else OfficialExecutor()
         self.poll_seconds = poll_seconds
         self.turn_timeout = turn_timeout
         self.resources = resources
+        self.finances = finances
         self._lock = threading.RLock()
         self._running = {}
         self._status = {}
@@ -515,11 +517,13 @@ class Supervisor:
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('Stopped before starting the task.')
             # Never persist raw reasoning or full tool/event transcripts in the coordinator.
+            record_usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
+                            if self.finances else lambda *_: None)
             if development:
                 response, development_evidence = self.executor.run_development(
-                    claim, workspace, None, cancelled, lambda *_: None, save_session)
+                    claim, workspace, None, cancelled, record_usage, save_session)
             else:
-                response = self.executor.run(claim, workspace, cancelled, lambda *_: None, save_session)
+                response = self.executor.run(claim, workspace, cancelled, record_usage, save_session)
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('The task stopped before its output was verified.')
             if response['kind'] in ('owner', 'question'):

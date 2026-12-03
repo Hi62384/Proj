@@ -506,7 +506,7 @@ class WorkspaceWindow(QMainWindow):
     def _edit_resources(self):
         from .resource_dialog import ResourceDialog
 
-        dialog = ResourceDialog(self, self.host.resources, self.host.account_browsers)
+        dialog = ResourceDialog(self, self.host.resources, self.host.account_browsers, self.host.finances)
         try:
             dialog.exec()
         finally:

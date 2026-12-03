@@ -3,8 +3,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import logging
 from pathlib import PurePosixPath
 import re
+import sqlite3
 
 from business_portfolio.tools.project_ownership import account_owner
 from .private_projects import private_project_id
@@ -31,6 +33,7 @@ SUMMARY = {
     'unrealized': 'Unrealized investment changes',
 }
 SCALE = 1_000_000
+_logger = logging.getLogger(__name__)
 
 
 def format_amount(units):
@@ -89,6 +92,13 @@ class Finances:
                     niche_id TEXT, account_id TEXT, project_id TEXT, voided_at TEXT,
                     PRIMARY KEY(kind, reference)
                 )""")
+                db.execute("""CREATE TABLE IF NOT EXISTS managed_token_usage (
+                    thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, date TEXT NOT NULL,
+                    input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+                    niche_id TEXT, account_id TEXT, project_id TEXT,
+                    PRIMARY KEY(thread_id, turn_id)
+                )""")
+                db.execute('CREATE INDEX IF NOT EXISTS managed_token_usage_date ON managed_token_usage(date)')
 
     def scope(self, selection):
         private_id = private_project_id(selection)
@@ -114,8 +124,7 @@ class Finances:
         records, niches = self.coordinator._catalog()
         for project in records.values():
             if selected == portfolio_path / project['path']:
-                return LedgerScope(project['title'], niche_id=project['niche_id'],
-                                   account_id=account_owner(project, records), project_id=project['id'])
+                return self._project_scope(project, records)
         for niche in niches:
             path = portfolio_path / 'niches' / niche['path']
             if selected == path:
@@ -123,6 +132,70 @@ class Finances:
                                     if (portfolio_path / 'niches' / row['path']).is_relative_to(path))
                 return LedgerScope(niche['title'], descendants, niche['id'])
         return LedgerScope('Portfolio')
+
+    @staticmethod
+    def _project_scope(project, records):
+        return LedgerScope(project['title'], niche_id=project['niche_id'],
+                           account_id=account_owner(project, records), project_id=project['id'])
+
+    def usage_recorder(self, selection, *, project_id=None):
+        """Capture attribution once before dispatch and keep telemetry failures local."""
+        if not self.available:
+            return lambda _event, _value: None
+        try:
+            if project_id:
+                records, _ = self.coordinator._catalog()
+                scope = self._project_scope(records[project_id], records)
+            else:
+                scope = self.scope(selection)
+        except (KeyError, OSError, ValueError, RuntimeError, sqlite3.Error):
+            _logger.warning('Managed Codex usage attribution was unavailable.')
+            return lambda _event, _value: None
+
+        def record(event, value):
+            if event != 'CODEX_TOKEN_USAGE':
+                return
+            if not isinstance(value, tuple) or len(value) != 4:
+                return
+            thread_id, turn_id, inputs, outputs = value
+            if not all(isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', key)
+                       for key in (thread_id, turn_id)):
+                return
+            if not all(type(count) is int and 0 <= count < 2**62 for count in (inputs, outputs)):
+                return
+            try:
+                with self.coordinator._database(write=True) as db:
+                    db.execute("""INSERT INTO managed_token_usage VALUES (?,?,?,?,?,?,?,?)
+                        ON CONFLICT(thread_id, turn_id) DO UPDATE SET
+                          input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens
+                        WHERE excluded.input_tokens >= managed_token_usage.input_tokens
+                          AND excluded.output_tokens >= managed_token_usage.output_tokens
+                          AND (excluded.input_tokens > managed_token_usage.input_tokens
+                               OR excluded.output_tokens > managed_token_usage.output_tokens)
+                          AND excluded.niche_id IS managed_token_usage.niche_id
+                          AND excluded.account_id IS managed_token_usage.account_id
+                          AND excluded.project_id IS managed_token_usage.project_id""",
+                               (thread_id, turn_id, self._usage_date(), inputs, outputs,
+                                scope.niche_id, scope.account_id, scope.project_id))
+            except (OSError, sqlite3.Error):
+                _logger.warning('A managed Codex usage update could not be saved.')
+        return record
+
+    @staticmethod
+    def _usage_date():
+        return datetime.now(timezone.utc).date().isoformat()
+
+    @staticmethod
+    def _usage_totals(db, predicate, values):
+        return dict(db.execute(f"""SELECT COUNT(*) AS turns, COALESCE(SUM(input_tokens), 0) AS input_tokens,
+            COALESCE(SUM(output_tokens), 0) AS output_tokens FROM managed_token_usage WHERE {predicate}""",
+                               values).fetchone())
+
+    def usage_today(self):
+        if not self.available:
+            return None
+        with self.coordinator._database() as db:
+            return self._usage_totals(db, 'date=?', (self._usage_date(),))
 
     def _check_available(self):
         if not self.available:
@@ -204,6 +277,7 @@ class Finances:
         with self.coordinator._database() as db:
             rows = [dict(row) for row in db.execute(
                 f'SELECT * FROM private_ledger WHERE {predicate} ORDER BY date DESC, rowid DESC', values)]
+            measured_ai = self._usage_totals(db, predicate, values)
         amounts = defaultdict(lambda: defaultdict(int))
         effort = defaultdict(int)
         for row in rows:
@@ -226,4 +300,4 @@ class Finances:
             total['profit'] = (total['contribution'] - total['overhead'] + total['interest']
                                + total['dividend'] + total['realized'])
         return {'title': scope.title, 'amounts': {currency: dict(total) for currency, total in amounts.items()},
-                'effort': dict(effort), 'rows': rows[:200]}
+                'effort': dict(effort), 'measured_ai': measured_ai, 'rows': rows[:200]}

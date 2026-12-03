@@ -320,6 +320,16 @@ class Codex:
                 emit('CODEX_PROGRESS', 'App Server startup timed out. Retrying startup before sending the turn.')
                 self.stop_requested.wait(.5)
 
+    @staticmethod
+    def _token_pair(usage, key):
+        breakdown = usage.get(key) if isinstance(usage, dict) else None
+        if not isinstance(breakdown, dict):
+            return None
+        pair = (breakdown.get('inputTokens'), breakdown.get('outputTokens'))
+        if all(type(count) is int and 0 <= count < 2**62 for count in pair):
+            return pair
+        return None
+
     def run(self, task, prompt, workspace, cancelled, emit, save_thread):
         self.execution_lock.acquire()
         self.thread_id = self.turn_id = None
@@ -368,6 +378,8 @@ class Codex:
                 "permissions": PROFILE,
                 "outputSchema": OUTPUT_SCHEMA})
             self.turn_id = result["turn"]["id"]
+            baseline = None if task.get('thread_id') else (0, 0)
+            last_usage = (0, 0)
             final = ""
             deltas = ''
             last_update = 0
@@ -406,6 +418,23 @@ class Codex:
                         emit("POLICY_DENIED", str(method))
                     continue
                 if p.get("threadId") != self.thread_id:
+                    continue
+                if method == 'thread/tokenUsage/updated' and p.get('turnId') == self.turn_id:
+                    usage = p.get('tokenUsage')
+                    total = self._token_pair(usage, 'total')
+                    if total is None:
+                        continue
+                    if baseline is None:
+                        # Derive the starting balance from the first new model call.
+                        # The resumed thread can also emit replayed usage for older turns.
+                        increment = self._token_pair(usage, 'last')
+                        if increment is None or any(new > count for new, count in zip(increment, total)):
+                            continue
+                        baseline = tuple(count - new for count, new in zip(total, increment))
+                    observed = tuple(count - start for count, start in zip(total, baseline))
+                    if observed != last_usage and all(count >= prior for count, prior in zip(observed, last_usage)):
+                        last_usage = observed
+                        emit('CODEX_TOKEN_USAGE', (self.thread_id, self.turn_id, *observed))
                     continue
                 if method == 'error':
                     detail = p.get('error', {})

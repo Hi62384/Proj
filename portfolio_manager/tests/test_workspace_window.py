@@ -174,6 +174,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             window = self._open_window(repo, root / 'state')
             first = window.host.income_accounts.create('N-demo', 'Fixture account')
             second = window.host.income_accounts.create('N-demo', 'Other account')
+            record_usage = window.host.finances.usage_recorder(first.replace('-', ':', 1))
+            record_usage('CODEX_TOKEN_USAGE', ('fixture-thread', 'fixture-turn', 1_200, 75))
             self.assertTrue(window.select(first.replace('-', ':', 1)))
             window.finances_action.setChecked(True)
             panel = window.finances_panel
@@ -186,6 +188,7 @@ class WorkspaceWindowTests(unittest.TestCase):
 
             collect()
             self.assertIn('Fixture account', panel.title.text())
+            self.assertIn('1,200 input tokens', panel.status.text())
             panel.add.click()
             dialog = panel.dialog[1]
             dialog.kind.setCurrentIndex(dialog.kind.findData('payment'))
@@ -204,6 +207,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(panel.rows.rowCount(), 0)
             collect()
             self.assertIn('Other account', panel.title.text())
+            self.assertNotIn('Managed Codex', panel.status.text())
             self.assertEqual(panel.rows.rowCount(), 0)
             window.finances_action.setChecked(False)
             self.assertIs(window._workspace_pages.currentWidget(), window._explorer_page)
@@ -211,12 +215,17 @@ class WorkspaceWindowTests(unittest.TestCase):
 
     def test_resource_dialog_applies_shared_limits(self):
         from portfolio_manager.resource_dialog import ResourceDialog
+        from PySide6.QtWidgets import QLabel
         with TemporaryDirectory() as temp:
             root = Path(temp)
             repo = root / 'repo'
             _record(repo, 'FAKE-001')
             window = self._open_window(repo, root / 'state')
-            dialog = ResourceDialog(window, window.host.resources, window.host.account_browsers)
+            usage = window.host.finances.usage_recorder('.')
+            usage('CODEX_TOKEN_USAGE', ('fixture-thread', 'fixture-turn', 10, 3))
+            dialog = ResourceDialog(window, window.host.resources, window.host.account_browsers, window.host.finances)
+            self.assertTrue(any('10 input tokens · 3 output tokens' in label.text()
+                                for label in dialog.findChildren(QLabel)))
             dialog.inputs['ai_turns'].setValue(3)
             dialog.inputs['max_workers'].setValue(2)
             dialog.inputs['browser_sessions'].setValue(4)

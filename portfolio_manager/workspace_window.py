@@ -2032,7 +2032,9 @@ class WorkspaceWindow(QMainWindow):
             self.deadline_label.setText('Due ' + due + ' (UTC)' if due else 'No deadline set')
         rationale = re.search(r'(?m)^## Deadline planning rationale\s*\n(.*?)(?=^## |\Z)', current[1], re.S) if active else None
         rationale_text = rationale.group(1).strip()[:1200] if rationale else ''
-        self.deadline_rationale.setText('Original discovery deadline basis (unverified): ' + rationale_text)
+        original_due = current[2].get('original_discovery_due_date') if active else None
+        date_context = f' for {original_due} UTC' if isinstance(original_due, str) else ''
+        self.deadline_rationale.setText('Original discovery deadline basis' + date_context + ' (unverified): ' + rationale_text)
         self.deadline_rationale.setVisible(bool(rationale_text))
         self.research_tools.setVisible(active)
         research = active and current[3] == 'working_phase_1'

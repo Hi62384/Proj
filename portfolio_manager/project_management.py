@@ -298,6 +298,7 @@ Completed: empty planning record created. Remaining: all research and execution.
                                             evidence='Independent discovery passed the Phase 1 structural checks.')])
             body = discovery.body
             if discovery.deadline_rationale:
+                meta['original_discovery_due_date'] = due.isoformat()
                 body += '\n\n## Deadline planning rationale\n\n' + discovery.deadline_rationale + '\n'
             validate_verified_research(meta, meta, body)
         views = _view_snapshot(portfolio)

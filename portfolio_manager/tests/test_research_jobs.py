@@ -195,6 +195,16 @@ class ResearchJobTests(unittest.TestCase):
                    if row['origin'] == 'integrated_discovery']
         self.assertEqual({row['title'] for row in created}, {'Test Utility', 'Prepare first release'})
         self.assertTrue(all('Seven days accounts for the known workload' in (self.repo / 'business_portfolio' / row['path']).read_text(encoding='utf-8') for row in created))
+        self.assertTrue(all(row['original_discovery_due_date'] == row['due_date'] for row in created))
+        from portfolio_manager.project_management import set_project_deadline
+        selected = created[0]
+        selected_path = self.repo / 'business_portfolio' / selected['path']
+        original_due = selected['original_discovery_due_date']
+        set_project_deadline(self.repo, selected_path.relative_to(self.repo).as_posix(), '2030-01-01',
+                             expected_sha256=snapshot_sha256(selected_path.read_text(encoding='utf-8')))
+        updated, _ = parse_project(selected_path.read_text(encoding='utf-8'))
+        self.assertEqual(updated['original_discovery_due_date'], original_due)
+        self.assertEqual(updated['due_date'], '2030-01-01')
         self.assertTrue(all(row['project_phase'] == 'working_phase_2' and not row['execution_authorized'] for row in created))
         self.assertEqual(next(row['account_id'] for row in created if row['title'] == 'Prepare first release'), account['id'])
         jobs.start_discovery(selection, budget='50', days=14)

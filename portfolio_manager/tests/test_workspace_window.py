@@ -468,6 +468,36 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_job_findings_import_shows_unverified_evidence(self):
+        from portfolio_manager.applications_dialog import ApplicationsDialog
+        from portfolio_manager.tests.test_applications import employment_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            niche = employment_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Search')
+            dialog = ApplicationsDialog(window, window.host.applications, account, window.host.research)
+            finding = {'employer': 'Employer', 'title': 'Role', 'direct_url': 'https://example.invalid/job',
+                       'evidence': {'hours': 'Reported flexible hours'}}
+            report = 'Findings\n```json\n' + json.dumps([finding]) + '\n```\n'
+            with patch.object(window.host.research, 'latest_completed_report',
+                              return_value={'report': report, 'status': 'complete'}):
+                dialog._view_research()
+                dialog._report_future.result(timeout=5)
+                dialog._finish_research_load()
+                self.assertIsNotNone(dialog._report_dialog)
+            def fill(parent, title, fields, save, **kwargs):
+                return True, save([report], False)
+            with patch('portfolio_manager.applications_dialog.edit_record', side_effect=fill):
+                dialog._import_findings()
+                self.assertEqual(dialog.entry['stage'], 'discovered')
+                self.assertIn('Unverified lead', dialog.preview.toPlainText())
+                self.assertIn('Reported flexible hours', dialog.preview.toPlainText())
+                dialog._import_findings()
+                self.assertIn('existing openings were unchanged', dialog.status.text())
+            dialog.reject()
+            window._test_close()
+
     def test_contract_research_routes_posting_checks_to_selected_account(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import contract_fixture

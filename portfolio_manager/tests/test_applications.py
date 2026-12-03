@@ -36,6 +36,36 @@ def move_fixture(service, account, ident, stage):
 
 
 class ApplicationTests(unittest.TestCase):
+    def test_import_is_atomic_unverified_and_preserves_existing_applications(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            niche = employment_fixture(repo)
+            host = ManagerHost(repo, root / 'state')
+            try:
+                account = host.income_accounts.create(niche, 'Search')
+                other = host.income_accounts.create(niche, 'Other search')
+                service = host.applications
+                finding = {'employer': 'Employer', 'title': 'Role',
+                           'direct_url': 'https://jobs.example.invalid/role',
+                           'evidence': {'hours': 'Reported flexible hours'}}
+                with self.assertRaises(ValueError):
+                    service.import_findings(account, [finding, {**finding, 'direct_url': 'http://unsafe.invalid/'}])
+                self.assertEqual(service.list(account), [])
+                imported, = service.import_findings(account, [finding])
+                entry = service.get(account, imported['id'])
+                self.assertEqual(entry['stage'], 'discovered')
+                self.assertEqual(entry['evidence']['hours'], 'Reported flexible hours')
+                self.assertIn('unverified', entry['history'][0]['detail'])
+                duplicate, = service.import_findings(account, [{**finding, 'evidence': {'hours': 'Changed'}}])
+                self.assertFalse(duplicate['created'])
+                self.assertEqual(service.get(account, imported['id'])['evidence']['hours'], 'Reported flexible hours')
+                separate, = service.import_findings(other, [finding])
+                self.assertNotEqual(separate['id'], imported['id'])
+                with self.assertRaisesRegex(ValueError, 'duplicate'):
+                    service.import_findings(account, [finding, finding])
+            finally:
+                host.close()
+
     def test_acceptance_creates_one_distinct_private_employment_account(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

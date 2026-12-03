@@ -139,6 +139,45 @@ class Applications:
             self._event(db, ident, 'discovered', 'Opening saved by the owner.')
             return ident
 
+    def import_findings(self, account, findings):
+        """Save a complete batch as discovered leads without changing existing applications."""
+        self._require_private()
+        if not isinstance(findings, list) or not 1 <= len(findings) <= 50:
+            raise ValueError('Provide between 1 and 50 job findings.')
+        prepared, urls = [], set()
+        for item in findings:
+            if not isinstance(item, dict) or set(item) != {'employer', 'title', 'direct_url', 'evidence'}:
+                raise ValueError('Each finding needs employer, title, direct_url and evidence.')
+            employer = _text(item['employer'], 'an employer', 160)
+            title = _text(item['title'], 'a job title', 180)
+            url = _application_url(item['direct_url'])
+            if url in urls:
+                raise ValueError('The batch contains duplicate application URLs.')
+            urls.add(url)
+            evidence = item['evidence']
+            if not isinstance(evidence, dict) or set(evidence) - set(EVIDENCE):
+                raise ValueError('Use the supported job evidence fields.')
+            facts = {key: _text(value, EVIDENCE[key].lower(), 1200, multiline=True)
+                     for key, value in evidence.items()}
+            prepared.append((employer, title, url, json.dumps(facts, ensure_ascii=False)))
+        niches = self._employment_niches()
+        results = []
+        with self.coordinator._database(write=True) as db:
+            self._validated_account(db, account, niches)
+            for employer, title, url, facts in prepared:
+                existing = db.execute('SELECT id FROM job_applications WHERE search_account=? AND direct_url=?',
+                                      (account, url)).fetchone()
+                if existing:
+                    results.append({'id': existing['id'], 'created': False})
+                    continue
+                ident = uuid4().hex
+                db.execute('''INSERT INTO job_applications
+                    (id,search_account,employer,title,direct_url,stage,evidence,updated_at)
+                    VALUES (?,?,?,?,?,'discovered',?,?)''', (ident, account, employer, title, url, facts, _now()))
+                self._event(db, ident, 'discovered', 'Research finding imported for review; claims are unverified.')
+                results.append({'id': ident, 'created': True})
+        return results
+
     def list(self, account):
         self._require_private()
         with self.coordinator._database() as db:

@@ -2640,7 +2640,7 @@ class WorkspaceWindow(QMainWindow):
         niche = self._job_search_niche(account)
         if not niche:
             return
-        dialog = ApplicationsDialog(self, self.host.applications, account)
+        dialog = ApplicationsDialog(self, self.host.applications, account, self.host.research)
 
         def draft(excerpt):
             self.conversation_panel.draft_job_application(account, excerpt)
@@ -2671,7 +2671,12 @@ class WorkspaceWindow(QMainWindow):
             'Check compensation, qualifications, geographic and Canadian eligibility, work hours, flexibility, '
             'responsibilities, AI use, confidentiality, personal involvement, fees, and scams or other risks. '
             'Prefer manageable, asynchronous or deliverable-oriented work. Cite direct evidence and mark unknowns. '
-            'Return a list with clear links and dates checked for the owner to record in Job applications. '
+            'Include one fenced JSON array for import into Job applications. Each item must contain employer, title, '
+            'direct_url (a direct HTTPS application URL), and evidence (an object with any known keys from '
+            'legitimacy, availability, compensation, qualifications, geography, canada, hours, flexibility, '
+            'responsibilities, ai_policy, confidentiality, involvement, cost_risk). Use concise text values '
+            'with direct sources and dates checked; omit unknown fields. Include [] when no openings qualify. '
+            'These are unverified leads for owner review and must not imply an application was submitted. '
             'Skip unverifiable listings and take no application or contact actions.')
 
     def _research_account_report(self, selection, niche, dialog, instructions):

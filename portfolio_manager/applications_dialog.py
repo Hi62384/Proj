@@ -1,7 +1,8 @@
 """Owner-managed application records for a remote job-search account."""
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import Qt, QSignalBlocker, QUrl, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPlainTextEdit, QPushButton, QVBoxLayout)
@@ -16,9 +17,16 @@ class ApplicationsDialog(QDialog):
     research_requested = Signal()
     employment_selected = Signal(str)
 
-    def __init__(self, parent, service, account):
+    def __init__(self, parent, service, account, research=None):
         super().__init__(parent)
         self.service, self.account = service, account
+        self.research = research
+        self._report_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='job-research')
+        self._report_future = self._report_dialog = None
+        self._report_timer = QTimer(self)
+        self._report_timer.setInterval(100)
+        self._report_timer.timeout.connect(self._finish_research_load)
+        self.finished.connect(self._close_research)
         self.entry = None
         self.setWindowTitle('Remote job applications')
         self.resize(690, 530)
@@ -26,9 +34,15 @@ class ApplicationsDialog(QDialog):
         opening_actions = QHBoxLayout()
         layout.addLayout(opening_actions)
         self._button(opening_actions, 'Find openings with Codex…', lambda: self.research_requested.emit())
-        self._button(opening_actions, 'Add opening…', self._add)
-        self._button(opening_actions, 'Refresh', self._reload)
+        if research is not None:
+            self._button(opening_actions, 'View latest research…', self._view_research)
         opening_actions.addStretch(1)
+        record_actions = QHBoxLayout()
+        layout.addLayout(record_actions)
+        self._button(record_actions, 'Import findings…', self._import_findings)
+        self._button(record_actions, 'Add opening…', self._add)
+        self._button(record_actions, 'Refresh', self._reload)
+        record_actions.addStretch(1)
         self.choice = QComboBox()
         self.choice.setAccessibleName('Job opening')
         self.choice.setMinimumContentsLength(18)
@@ -107,10 +121,82 @@ class ApplicationsDialog(QDialog):
             return
         self.employment.setText('Open employment account' if row['employment_account'] else 'Create employment account…')
         text = [row['title'] + ' · ' + row['employer'], row['direct_url'], STAGES[stage], '']
+        if stage == 'discovered':
+            text.append('Unverified lead: review the source and evidence before relying on these claims.')
         text.extend(label + ': ' + row['evidence'][key] for key, label in EVIDENCE.items() if key in row['evidence'])
         text.extend(('', 'Status history'))
         text.extend(f"{event['occurred']} · {STAGES[event['stage']]} · {event['detail']}" for event in row['history'])
         self.preview.setPlainText('\n'.join(text))
+
+    def _close_research(self, _result):
+        self._report_timer.stop()
+        if self._report_dialog is not None:
+            self._report_dialog.close()
+        self._report_pool.shutdown(wait=False, cancel_futures=True)
+
+    def _view_research(self):
+        if self._report_dialog is not None:
+            self._report_dialog.raise_()
+            self._report_dialog.activateWindow()
+            return
+        if self._report_future is not None:
+            return
+        self.status.setText('Loading saved research…')
+        self._report_future = self._report_pool.submit(self.research.latest_completed_report,
+                                                       self.account.replace('-', ':', 1))
+        self._report_timer.start()
+
+    def _finish_research_load(self):
+        if self._report_future is None or not self._report_future.done():
+            return
+        future, self._report_future = self._report_future, None
+        self._report_timer.stop()
+        try:
+            row = future.result()
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+            return
+        if not row or not row.get('report'):
+            self.status.setText('No completed research report is available for this account.')
+            return
+        self.status.clear()
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Latest account research')
+        dialog.resize(700, 500)
+        layout = QVBoxLayout(dialog)
+        label = QLabel('Review sources and current availability before relying on findings.')
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        text = QPlainTextEdit()
+        text.setReadOnly(True)
+        text.setAccessibleName('Saved job research report')
+        text.setPlainText(row['report'])
+        layout.addWidget(text)
+        self._button(layout, 'Review findings for import…', lambda: self._import_findings(row['report']))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        self._report_dialog = dialog
+        dialog.finished.connect(lambda _: setattr(self, '_report_dialog', None))
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+
+    def _import_findings(self, initial=''):
+        from .contracts import parse_findings
+        if not isinstance(initial, str):
+            initial = ''
+        def save(values, _):
+            return self.service.import_findings(self.account, parse_findings(values[0]))
+        saved, results = edit_record(self, 'Import unverified job findings',
+            [('Research report or JSON array of findings', initial, True)], save,
+            scroll=True, multiline_height=300, executor=self._report_pool)
+        if saved:
+            self._reload(results[0]['id'] if results else None)
+            created = sum(result['created'] for result in results)
+            message = f'{created} new openings saved as unverified.'
+            if len(results) != created:
+                message += f' {len(results) - created} existing openings were unchanged; new evidence was not merged.'
+            self.status.setText(message)
 
     def _edit(self, title, fields, save, *, evidence=False):
         confirmation = 'I checked the employer, current opening, and application route.' if evidence else None

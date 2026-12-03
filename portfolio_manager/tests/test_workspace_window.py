@@ -156,6 +156,10 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window.open_worker_drafts.click()
             self.assertEqual(selector.call_args.args[3], ['run-one · unverified draft'])
             self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), workspace)
+            (workspace.parent / 'verified-development.json').write_text('{}', encoding='utf-8')
+            with patch('portfolio_manager.workspace_window.QInputDialog.getItem', return_value=('', False)) as selector:
+                window.open_worker_drafts.click()
+            self.assertEqual(selector.call_args.args[3], ['run-one · candidate checkpoint present; recheck required'])
             window._test_close()
 
     def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):

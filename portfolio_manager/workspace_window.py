@@ -1704,7 +1704,7 @@ class WorkspaceWindow(QMainWindow):
             if (not run.is_dir() or run.is_symlink() or not workspace.is_dir() or workspace.is_symlink()
                     or not workspace.resolve().is_relative_to(base.resolve())):
                 continue
-            label = run.name + (' · verified candidate' if (run / 'verified-development.json').is_file()
+            label = run.name + (' · candidate checkpoint present; recheck required' if (run / 'verified-development.json').is_file()
                                 else ' · unverified draft')
             choices.append((label, workspace))
         choices.sort(reverse=True)

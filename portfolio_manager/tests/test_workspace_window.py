@@ -911,6 +911,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                  'G': ('g', 'Phase 4 completion estimate: 0%')}
         self.assertEqual(hierarchy_project_progress('P', projects, paths), (50, True))
         self.assertEqual(hierarchy_project_progress('C', projects, paths), (62, True))
+        receipts = [{'id': 'DONE', 'parent_project': 'C'}, {'id': 'C', 'parent_project': 'P'}]
+        self.assertEqual(hierarchy_project_progress('P', projects, paths, receipts), (62, True))
         paths['G'] = ('g', '')
         self.assertEqual(hierarchy_project_progress('P', projects, paths), (50, False))
         projects['P']['project_phase'] = 'complete'

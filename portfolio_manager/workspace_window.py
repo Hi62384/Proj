@@ -159,8 +159,17 @@ def overall_project_progress(meta, body):
     return min(99, round((number - 1) * 25 + (int(estimate) / 4 if estimate is not None else 0))), estimate is not None
 
 
-def hierarchy_project_progress(project_id, projects, paths):
+def hierarchy_project_progress(project_id, projects, paths, completed=()):
     """Estimate a project and each descendant once, with equal project weights."""
+    projects = dict(projects)
+    paths = dict(paths)
+    for receipt in completed:
+        ident = receipt.get('id')
+        parent = receipt.get('parent_project')
+        if isinstance(ident, str) and isinstance(parent, str) and ident not in projects:
+            projects[ident] = {'id': ident, 'parent_project': parent,
+                               'workflow_version': 3, 'project_phase': 'complete'}
+            paths[ident] = ('', '')
     members = []
     for ident, meta in projects.items():
         cursor, seen = ident, set()
@@ -1838,6 +1847,10 @@ class WorkspaceWindow(QMainWindow):
         niche_scope = selection if selection.startswith('business_portfolio/niches/') and not selected_project else None
         selected_receipt = selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json')
         accounts = {account['id']: account for account in self._account_rows}
+        from .project_lifecycle import read_completions
+        completed = read_completions(self.repo)
+        for account_id in accounts:
+            completed.extend(self.host.income_accounts.completed_projects(account_id))
 
         def include(record_kind, platforms, status, priority='', due=''):
             deadline = 1 if due and due < today else 2 if due else 3
@@ -1876,10 +1889,10 @@ class WorkspaceWindow(QMainWindow):
             platforms = _project_platforms(meta)
             if not include('finished' if finished else 'finite', platforms, status, priority, due):
                 continue
-            progress, measured = hierarchy_project_progress(ident, projects, paths)
+            progress, measured = hierarchy_project_progress(ident, projects, paths, completed)
             parent = projects.get(meta.get('parent_project')) or accounts.get(owner)
             details = [priority, status.title(),
-                       'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in projects.values()) else '',
+                       'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
                        ('Overdue ' if due < today else 'Due ') + due if due else '',
                        parent['title'] if parent else '', ', '.join(dict.fromkeys(platforms)),
                        'Updated ' + meta['last_reviewed'] if meta.get('last_reviewed') else '',

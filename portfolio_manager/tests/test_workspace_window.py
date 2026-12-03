@@ -501,6 +501,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.show()
             with patch.object(window.host.research, 'latest_completed_report', return_value={'report': 'Saved fixture findings', 'status': 'complete'}) as latest:
                 dialog._view_research()
+                dialog._report_future.result(timeout=5)
+                dialog._finish_research_load()
                 self.app.processEvents()
                 report_dialog = dialog._report_dialog
                 self.assertEqual(report_dialog.findChild(QPlainTextEdit).toPlainText(), 'Saved fixture findings')
@@ -512,6 +514,35 @@ class WorkspaceWindowTests(unittest.TestCase):
             latest.assert_called_once_with(account.replace('-', ':', 1))
             dialog.deleteLater()
             window._test_close()
+
+    def test_slow_contract_research_load_does_not_block_dialog(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
+            release, started = threading.Event(), threading.Event()
+            def slow(_):
+                started.set()
+                release.wait(5)
+                return None
+            try:
+                with patch.object(window.host.research, 'latest_completed_report', side_effect=slow):
+                    before = perf_counter()
+                    dialog._view_research()
+                    self.assertLess(perf_counter() - before, 1)
+                    self.assertTrue(started.wait(1))
+                    self.assertTrue(dialog.isEnabled())
+            finally:
+                release.set()
+                dialog._report_future.result(timeout=5)
+                dialog._finish_research_load()
+                dialog.reject()
+                window._test_close()
 
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog

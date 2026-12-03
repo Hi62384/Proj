@@ -1,7 +1,8 @@
 """Local opportunity review, agreement recording, and delivery tracking."""
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 
-from PySide6.QtCore import Qt, QSignalBlocker, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog, QLabel,
                                QPlainTextEdit, QPushButton, QVBoxLayout)
 
@@ -20,6 +21,12 @@ class ContractsDialog(QDialog):
         self.service, self.account, self.research = service, account, research
         self.entry = None
         self._report_dialog = None
+        self._report_future = None
+        self._report_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='contract-research')
+        self._report_timer = QTimer(self)
+        self._report_timer.setInterval(100)
+        self._report_timer.timeout.connect(self._finish_research_load)
+        self.finished.connect(lambda _: self._report_pool.shutdown(wait=False, cancel_futures=True))
         self.setWindowTitle('Contracts and business opportunities')
         self.resize(720, 550)
         layout = QVBoxLayout(self)
@@ -123,14 +130,27 @@ class ContractsDialog(QDialog):
             self._report_dialog.raise_()
             self._report_dialog.activateWindow()
             return
+        if self._report_future is not None:
+            return
+        self.status.setText('Loading saved research…')
+        self._report_future = self._report_pool.submit(self.research.latest_completed_report,
+                                                       self.account.replace('-', ':', 1))
+        self._report_timer.start()
+
+    def _finish_research_load(self):
+        if self._report_future is None or not self._report_future.done():
+            return
+        future, self._report_future = self._report_future, None
+        self._report_timer.stop()
         try:
-            row = self.research.latest_completed_report(self.account.replace('-', ':', 1))
+            row = future.result()
         except (ValueError, OSError, sqlite3.Error) as error:
             self.status.setText(str(error)[:400])
             return
         if not row or not row.get('report'):
             self.status.setText('No completed research report is available for this account.')
             return
+        self.status.clear()
         dialog = QDialog(self)
         dialog.setWindowTitle('Latest account research')
         dialog.resize(700, 500)

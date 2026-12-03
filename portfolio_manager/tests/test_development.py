@@ -439,6 +439,24 @@ if not result.wasSuccessful() or result.testsRun != 1:
                                           expected_sha256=claim['record_sha256'],
                                           folder=other.relative_to(self.repo).as_posix())
 
+    def test_worker_dispatches_selected_projects_empty_work_folder(self):
+        old = _record(self.repo, 'FAKE-001')
+        project_dir = old.parent.parent / 'fake-001-fixture'
+        project_dir.mkdir()
+        old.rename(project_dir / 'project.md')
+        work = project_dir / 'work'
+        work.mkdir()
+        (work / '.gitkeep').write_text('', encoding='utf-8')
+        manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
+        worker = manager.register('demo', kind='background')
+        claim = manager.claim(worker['id'])
+        claim['task']['verification'] = {'kind': 'development', 'folder': work.relative_to(self.repo).as_posix()}
+        executor = Mock()
+        executor.run_development.return_value = ({'kind': 'result', 'summary': 'Fixture'}, None)
+        Supervisor(manager, executor=executor)._run_turn(worker['id'], claim, threading.Event())
+        executor.run_development.assert_called_once()
+        self.assertTrue(executor.run_development.call_args.args[1].scope.bootstrap)
+
     def test_worker_rejects_other_project_work_at_dispatch(self):
         _record(self.repo, 'FAKE-001')
         other = self.repo / 'business_portfolio/niches/example/other/work'

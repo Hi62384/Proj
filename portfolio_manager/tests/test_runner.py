@@ -156,6 +156,22 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(config.data_dir.is_relative_to(self.repo))
         self.assertEqual(config.workspace, workspace.root)
 
+    def test_conversation_wsl_home_is_stable_and_separate_from_disposable_runs(self):
+        from pathlib import PurePosixPath
+        from types import SimpleNamespace
+
+        source = PurePosixPath('/home/example/.local/share/codex-relay/codex-home')
+        binary = source.parent / 'runtime' / 'codex'
+        conversation = 'f' * 32
+        with patch.object(runner_wsl, '_owner_config', return_value=('Ubuntu', source, binary)):
+            first = runner_wsl.configure(SimpleNamespace(), conversation=conversation)
+            second = runner_wsl.configure(SimpleNamespace(), conversation=conversation)
+            independent = runner_wsl.configure(SimpleNamespace())
+        self.assertEqual(first, second)
+        self.assertIn('portfolio-manager-conversations/' + conversation, first['target_home'])
+        self.assertNotEqual(first['target_home'], independent['target_home'])
+        self.assertNotEqual(first['target_home'], str(source))
+
     @unittest.skipUnless(os.name == 'nt', 'WSL sessions require Windows')
     def test_cancelled_wait_skips_wsl_cleanup_but_partial_staging_cleans_up(self):
         workspace = IsolatedWorkspace(self.repo, self.private, self.claim, self.cancelled)

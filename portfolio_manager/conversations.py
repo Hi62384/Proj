@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
+import re
 import threading
 from uuid import uuid4
 
@@ -22,10 +23,11 @@ def _now():
 
 
 class Conversations:
-    def __init__(self, coordinator, turn, *, resources=None):
+    def __init__(self, coordinator, turn, *, resources=None, native_turn=None):
         self.coordinator = coordinator
         self.repo = coordinator.repo
         self.turn = turn
+        self.native_turn = native_turn
         self.resources = resources
         self.lock = threading.Lock()
         self.active = {}
@@ -44,6 +46,10 @@ class Conversations:
             )""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS scope_turns_one_active
                           ON scope_turns(conversation_id) WHERE status IN ('queued','running')""")
+            db.execute("""CREATE TABLE IF NOT EXISTS scope_runtime_threads (
+                conversation_id TEXT PRIMARY KEY REFERENCES scope_conversations(id),
+                thread_id TEXT NOT NULL
+            )""")
             db.execute("""UPDATE scope_turns SET status='interrupted', detail=?
                           WHERE status IN ('running','queued')""",
                        ('Portfolio Manager closed before the turn finished.',))
@@ -124,6 +130,26 @@ class Conversations:
                        (_now(), row['id']))
         self._enqueue(row['id'])
 
+    def can_rebuild(self, conversation, scope):
+        with self.coordinator._database() as db:
+            return self._rebuildable(db, conversation, scope)
+
+    @staticmethod
+    def _rebuildable(db, conversation, scope):
+        row = db.execute("""SELECT t.status FROM scope_turns t
+                            JOIN scope_conversations c ON c.id=t.conversation_id
+                            JOIN scope_runtime_threads r ON r.conversation_id=c.id
+                            WHERE c.id=? AND c.scope=? ORDER BY t.rowid DESC LIMIT 1""",
+                         (conversation, scope)).fetchone()
+        return bool(row and row['status'] in {'interrupted', 'failed'})
+
+    def rebuild_session(self, conversation, scope):
+        """Clear a saved association at the owner's request without dispatching work."""
+        with self.coordinator._database(write=True) as db:
+            if not self._rebuildable(db, conversation, scope):
+                raise ValueError('Choose a stopped conversation with a saved Codex session.')
+            db.execute('DELETE FROM scope_runtime_threads WHERE conversation_id=?', (conversation,))
+
     def stop(self, conversation, scope):
         rows = self.messages(conversation, scope)
         with self.lock:
@@ -190,9 +216,11 @@ class Conversations:
                 turn = db.execute('SELECT * FROM scope_turns WHERE id=?', (ident,)).fetchone()
                 conversation = db.execute('SELECT * FROM scope_conversations WHERE id=?',
                                           (turn['conversation_id'],)).fetchone()
-                history = db.execute("""SELECT message,reply FROM scope_turns WHERE conversation_id=?
-                                         AND status='complete' ORDER BY rowid DESC LIMIT 10""",
-                                     (conversation['id'],)).fetchall()
+                saved = db.execute('SELECT thread_id FROM scope_runtime_threads WHERE conversation_id=?',
+                                   (conversation['id'],)).fetchone() if self.native_turn else None
+                thread_id = saved['thread_id'] if saved else None
+                history = [] if thread_id else db.execute("""SELECT message,reply FROM scope_turns WHERE conversation_id=?
+                    AND status='complete' ORDER BY rowid DESC LIMIT 10""", (conversation['id'],)).fetchall()
             context = self._context(conversation)
             if 'body' in context:
                 context['body'] = context['body'][:160_000]
@@ -207,20 +235,41 @@ class Conversations:
                 if event == 'CODEX_PROGRESS':
                     with self.lock:
                         self.progress[ident] = value[-20_000:]
+
+            reported_thread = None
+
+            def save_thread(value):
+                nonlocal reported_thread
+                if not isinstance(value, str) or not re.fullmatch('[A-Za-z0-9_-]{1,128}', value):
+                    raise ValueError('Invalid Codex thread identity.')
+                if thread_id and value != thread_id:
+                    raise ValueError('Codex returned a different saved thread.')
+                reported_thread = value
+                self._update(ident, runtime_thread=value)
+
             self._update(ident, status='queued', detail='Waiting for AI capacity')
             slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
             with slot as granted:
                 if not granted or _stopped(self.coordinator):
                     raise InterruptedError('Conversation stopped before its AI turn.')
                 self._update(ident, status='running', detail='Waiting for Codex')
-                result = self.turn(ident, 'conversation', prompt, stop, emit,
-                                   lambda thread: self._update(ident, runtime_thread=thread))
+                if self.native_turn:
+                    result = self.native_turn(conversation['id'], thread_id, prompt, stop, emit, save_thread)
+                else:
+                    result = self.turn(ident, 'conversation', prompt, stop, emit, save_thread)
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Conversation stopped.')
             reply = result['summary'].strip() or result.get('question', '').strip()
             if not reply or SENSITIVE_TEXT.search(reply):
                 raise ValueError('Codex did not return a usable public reply.')
-            self._update(ident, status='complete', detail='', reply=reply)
+            with self.coordinator._database(write=True) as db:
+                if self.native_turn:
+                    if not reported_thread:
+                        raise ValueError('Codex completed the reply without a saved thread identity.')
+                    db.execute('INSERT OR IGNORE INTO scope_runtime_threads VALUES (?,?)',
+                               (conversation['id'], reported_thread))
+                db.execute("""UPDATE scope_turns SET status='complete',detail='',reply=?,updated_at=?
+                              WHERE id=?""", (reply, _now(), ident))
         except InterruptedError as error:
             self._update(ident, status='interrupted', detail=sanitize(error)[:500])
         except Exception as error:

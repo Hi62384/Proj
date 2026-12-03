@@ -1,16 +1,17 @@
 """Persistent two-pass Phase 1 research through the restricted Codex runtime."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import sqlite3
 import threading
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from business_portfolio.tools.build_browser import load_portfolio, parse_project
+from business_portfolio.tools.build_browser import linked_input, load_portfolio, parse_project
 from business_portfolio.tools.income_models import income_model
 from .project_lifecycle import project_phase, record_path
 from .project_management import _niche
@@ -207,16 +208,48 @@ class ResearchJobs:
         self.executor.shutdown(wait=False)
 
     def _official_turn(self, ident, stage, prompt, stop, emit, save_thread):
+        return self._runtime_turn(prompt, stop, emit, save_thread)
+
+    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread):
+        if not isinstance(conversation, str) or not re.fullmatch('[0-9a-f]{32}', conversation):
+            raise ValueError('Invalid conversation runtime identity.')
+        owner = self.coordinator.db_path.parent.resolve().as_uri()
+        key = uuid5(NAMESPACE_URL, owner + '/' + conversation).hex
+        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id)
+
+    @staticmethod
+    @contextmanager
+    def _conversation_lease(workspace):
+        path = workspace / 'session-lock.sqlite3'
+        try:
+            if linked_input(path):
+                raise ValueError('The conversation lock cannot use a linked file.')
+        except FileNotFoundError:
+            pass
+        with closing(sqlite3.connect(path, timeout=0)) as database:
+            try:
+                database.execute('BEGIN EXCLUSIVE')
+            except sqlite3.OperationalError as error:
+                raise ValueError('The private Codex session is busy or its local storage is unavailable.') from error
+            yield
+
+    def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None):
         private = self.coordinator.db_path.parent
         if private.resolve().is_relative_to(self.repo):
             raise ValueError('Integrated research requires private controller storage outside the repository.')
-        workspace = _ensure_private_dir(private / 'research-staging' / uuid4().hex, private)
-        (workspace / 'AGENTS.md').write_text('Public research only. Return results through the conversation.\n',
-                                            encoding='utf-8')
-        staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
-        runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=True))
-        with runner.session(staged, stop) as config:
-            return runner._turn(config, prompt, SimpleNamespace(paths=()), stop, emit, save_thread)
+        staging = 'conversation-staging' if conversation else 'research-staging'
+        workspace = _ensure_private_dir(private / staging / (conversation or uuid4().hex), private)
+        lease = self._conversation_lease(workspace) if conversation else nullcontext()
+        with lease:
+            instructions = workspace / 'AGENTS.md'
+            if not instructions.exists():
+                with instructions.open('x', encoding='utf-8') as file:
+                    file.write('Public research only. Return results through the conversation.\n')
+            staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
+            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=True))
+            with runner.session(staged, stop, conversation=conversation) as config:
+                return runner._turn(config, prompt, SimpleNamespace(paths=()), stop, emit, save_thread,
+                                    thread_id=thread_id)
 
     def _prompt(self, request, draft=None):
         key = 'verify' if draft is not None else 'idea' if request['instructions'] else 'discover'

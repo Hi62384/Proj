@@ -1,6 +1,6 @@
 """Inline account and project conversations."""
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .conversations import PURPOSES
@@ -48,9 +48,12 @@ class ConversationPanel(QWidget):
         self.send.clicked.connect(self._send)
         self.resume = QPushButton('Resume reply')
         self.resume.clicked.connect(lambda: self._control('resume'))
+        self.rebuild = QPushButton('Rebuild Codex session…')
+        self.rebuild.clicked.connect(self._rebuild_session)
+        self.rebuild.hide()
         self.stop = QPushButton('Stop reply')
         self.stop.clicked.connect(lambda: self._control('stop'))
-        for button in (self.send, self.resume, self.stop):
+        for button in (self.send, self.resume, self.stop, self.rebuild):
             actions.addWidget(button)
         actions.addStretch()
         content.addLayout(actions)
@@ -99,6 +102,8 @@ class ConversationPanel(QWidget):
         live = status in {'queued', 'running'}
         self.send.setEnabled(bool(ident) and not live)
         self.resume.setVisible(status in {'interrupted', 'failed'})
+        self.rebuild.setVisible(bool(status in {'interrupted', 'failed'} and
+                                     self.conversations.can_rebuild(ident, self.scope)))
         self.stop.setVisible(live)
         chunks = []
         for row in rows:
@@ -201,3 +206,17 @@ class ConversationPanel(QWidget):
             self.refresh()
         except (OSError, ValueError) as error:
             self.status.setText(str(error))
+
+    def _rebuild_session(self):
+        ident, scope = self.threads.currentData(), self.scope
+        response = QMessageBox.question(self, 'Rebuild Codex session',
+            'Keep the local transcript and start a new Codex thread the next time you resume?')
+        if response != QMessageBox.StandardButton.Yes or (ident, scope) != (self.threads.currentData(), self.scope):
+            return
+        try:
+            self.conversations.rebuild_session(ident, scope)
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))
+        else:
+            self.status.setText('The next resume will start a new thread with the saved transcript.')
+            self.refresh()

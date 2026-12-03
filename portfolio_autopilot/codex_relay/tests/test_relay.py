@@ -585,6 +585,20 @@ class CodexTests(unittest.TestCase):
                                             lambda *_: stopped.set(), lambda _: None)
         self.assertEqual(len(attempts), 1)
 
+    def test_resume_rejects_different_thread_before_turn_dispatch(self):
+        class WrongThread(MockRpc):
+            def request(self, method, params, **kwargs):
+                if method == 'thread/resume':
+                    self.calls.append((method, params))
+                    return {'thread': {'id': 'different-thread'}}
+                return super().request(method, params, **kwargs)
+
+        rpc = WrongThread(self.config)
+        with self.assertRaisesRegex(RelayError, 'different saved thread'):
+            Codex(self.config, lambda config, **kw: rpc, research=True).run(
+                {'thread_id': 'owner-saved-thread'}, 'Fixture', object(), threading.Event(), lambda *_: None,
+                lambda _: self.fail('A mismatched thread must never be associated.'))
+        self.assertNotIn('turn/start', [method for method, _ in rpc.calls])
     def test_app_server_start_resume_events_denials_and_schema(self):
         config=self.config;rpc=MockRpc(config);client=Codex(config,lambda c,**kw:rpc)
         class Files:

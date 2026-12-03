@@ -354,6 +354,8 @@ class Codex:
                 params["dynamicTools"] = []
                 result = self.rpc.request("thread/start", params)
             self.thread_id = result["thread"]["id"]
+            if task.get('thread_id') and self.thread_id != task['thread_id']:
+                raise RelayError('session.mismatch', 'thread/resume', 'App Server returned a different saved thread.')
             save_thread(self.thread_id)
             # Project configuration must not introduce external MCP tool capabilities.
             servers = self.rpc.request("mcpServerStatus/list", {"threadId": self.thread_id})

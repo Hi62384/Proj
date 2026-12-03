@@ -54,7 +54,8 @@ class ManagerHost:
         self.finances = Finances(self.income_accounts)
         self.account_browsers = AccountBrowsers(self.income_accounts, resources=self.resources)
         self.research = ResearchJobs(self.coordinator, resources=self.resources)
-        self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources)
+        self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources,
+                                           native_turn=self.research._conversation_turn)
         self.communications = Communications(self.coordinator)
         self.private_projects = PrivateProjects(self.coordinator)
         self.contracts = Contracts(self.private_projects)

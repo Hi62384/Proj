@@ -224,11 +224,11 @@ class OfficialExecutor:
         return Config(workspace=workspace.root, data_dir=runtime, windows_sandbox=mode)
 
     @contextmanager
-    def session(self, workspace: IsolatedWorkspace | DevelopmentWorkspace, cancelled=None):
+    def session(self, workspace: IsolatedWorkspace | DevelopmentWorkspace, cancelled=None, *, conversation=None):
         from . import runner_wsl
 
         config = self._config(workspace)
-        locations = runner_wsl.configure(config) if self._prefer_wsl and os.name == 'nt' else None
+        locations = runner_wsl.configure(config, conversation=conversation) if self._prefer_wsl and os.name == 'nt' else None
         config.validate()
         failed = False
         cleanup_required = bool(locations)
@@ -310,7 +310,7 @@ class OfficialExecutor:
             raise InterruptedError('Stopped before verifying development.')
         return response, workspace.verify(verifier) if response['kind'] == 'result' else None
 
-    def _turn(self, config, prompt, restricted, cancelled, emit, save_session):
+    def _turn(self, config, prompt, restricted, cancelled, emit, save_session, *, thread_id=None):
         codex = self._codex_factory(config)
         done = threading.Event()
 
@@ -325,7 +325,8 @@ class OfficialExecutor:
         try:
             if cancelled.is_set():
                 raise InterruptedError('Stopped before starting Codex.')
-            return codex.run({}, prompt, restricted, cancelled, emit, save_session)
+            task = {'thread_id': thread_id} if thread_id else {}
+            return codex.run(task, prompt, restricted, cancelled, emit, save_session)
         finally:
             done.set()
             interrupter.join(timeout=1)

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -47,15 +48,59 @@ def check_research(repo, private):
         deadline.cancel()
         host.close()
 
+def check_conversation(repo, private, selection):
+    marker = 'SYNTHETIC-CONTINUITY-' + uuid4().hex[:12]
+
+    def answer(host, ident, scope, prompt):
+        host.conversations.send(ident, scope, prompt)
+        deadline = time.monotonic() + 130
+        while time.monotonic() < deadline:
+            row = host.conversations.messages(ident, scope)[-1]
+            if row['status'] == 'complete':
+                return row
+            if row['status'] in {'failed', 'interrupted'}:
+                raise RuntimeError(row['detail'])
+            time.sleep(.15)
+        host.conversations.stop(ident, scope)
+        raise TimeoutError('The conversation did not finish before its disposable test deadline.')
+
+    try:
+        host = ManagerHost(repo, private)
+        try:
+            scope = host.conversations.scope(selection)
+            ident = host.conversations.create(selection, 'Research')
+            first = answer(host, ident, scope, 'Remember this fictional continuity marker ' + marker +
+                           '. Acknowledge the marker without calling tools.')
+        finally:
+            host.close()
+        host = ManagerHost(repo, private)
+        try:
+            second = answer(host, ident, scope,
+                            'Repeat exactly the fictional continuity marker from my prior message, without tools.')
+        finally:
+            host.close()
+        verified = bool(first['runtime_thread'] and first['runtime_thread'] == second['runtime_thread']
+                        and marker in second['reply'])
+        print(json.dumps({'conversation': 'passed' if verified else 'unverified',
+                          'same_thread': first['runtime_thread'] == second['runtime_thread'],
+                          'remembered_marker': marker in second['reply']}))
+        return 0 if verified else 5
+    except (RuntimeError, OSError, ValueError) as error:
+        print(json.dumps({'conversation': 'blocked', 'error': sanitize(error)}))
+        return 5
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inference', action='store_true', help='Run one synthetic ChatGPT turn after successful preflight.')
     parser.add_argument('--native', action='store_true', help='Check the native Windows backend instead of the provisioned Relay backend.')
     parser.add_argument('--research', action='store_true', help='Check one public source through the actual hosted research path.')
+    parser.add_argument('--conversation', action='store_true', help='Verify a saved conversation across a controller restart.')
     args = parser.parse_args()
     if args.research and (args.inference or args.native):
         parser.error('--research checks the production research path and is a separate mode.')
+    if args.conversation and (args.inference or args.native or args.research):
+        parser.error('--conversation checks the production conversation path and is a separate mode.')
     with tempfile.TemporaryDirectory(prefix='portfolio-manager-runtime-check-') as temp:
         base = Path(temp)
         repo = base / 'repo'
@@ -64,6 +109,8 @@ def main():
         project = _record(repo, 'FAKE-001')
         if args.research:
             return check_research(repo, base / 'state')
+        if args.conversation:
+            return check_conversation(repo, base / 'state', project.relative_to(repo).as_posix())
         expected = 'PORTFOLIO MANAGER FICTIONAL CHECK.'
         claim = {
             'project_id': 'FAKE-001', 'task_id': 'prepare',

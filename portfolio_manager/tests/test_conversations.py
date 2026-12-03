@@ -7,6 +7,7 @@ import unittest
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.conversations import Conversations
 from portfolio_manager.coordinator import Coordinator
+from portfolio_manager.research import ResearchJobs
 from portfolio_manager.tests.test_runner import _record
 
 
@@ -20,8 +21,8 @@ class ConversationTests(unittest.TestCase):
         self.other = _record(self.repo, 'TEST-002').relative_to(self.repo).as_posix()
         self.coordinator = Coordinator(self.repo, root / 'state.sqlite3')
 
-    def service(self, turn):
-        service = Conversations(self.coordinator, turn)
+    def service(self, turn, *, native_turn=None):
+        service = Conversations(self.coordinator, turn, native_turn=native_turn)
         self.addCleanup(lambda: service.executor.shutdown(wait=True))
         self.addCleanup(service.close)
         return service
@@ -61,6 +62,63 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(len(self.wait_for(restored, ident, scope, 'complete')), 2)
         self.assertIn('First question', prompts[1])
         self.assertIn('Useful answer', prompts[1])
+
+    def test_native_followups_reuse_saved_thread_and_rebuild_requires_owner_request(self):
+        calls = []
+
+        def legacy(ident, stage, prompt, stop, emit, save):
+            save('legacy-run-without-persistent-home')
+            return {'summary': 'Legacy reply'}
+
+        def native(conversation, thread, prompt, stop, emit, save):
+            calls.append((conversation, thread, prompt))
+            if len(calls) == 3:
+                raise ValueError('Saved Codex thread is unavailable.')
+            save(thread or ('native-rebuilt' if len(calls) == 4 else 'native-first'))
+            return {'summary': 'Useful reply'}
+
+        service = self.service(legacy)
+        scope = service.scope(self.project)
+        ident = service.create(self.project, 'Research')
+        service.send(ident, scope, 'Legacy question')
+        self.wait_for(service, ident, scope, 'complete')
+        service.close()
+        service.executor.shutdown(wait=True)
+        service = self.service(legacy, native_turn=native)
+        service.send(ident, scope, 'First upgraded question')
+        self.wait_for(service, ident, scope, 'complete')
+        service.close()
+        service.executor.shutdown(wait=True)
+        service = self.service(legacy, native_turn=native)
+        service.send(ident, scope, 'Native follow-up')
+        self.wait_for(service, ident, scope, 'complete')
+        self.assertEqual(calls[0][:2], (ident, None))
+        self.assertIn('Legacy question', calls[0][2])
+        self.assertEqual(calls[1][:2], (ident, 'native-first'))
+        self.assertNotIn('Legacy question', calls[1][2])
+        self.assertNotIn('First upgraded question', calls[1][2])
+        service.send(ident, scope, 'Interrupted follow-up')
+        self.wait_for(service, ident, scope, 'failed')
+        self.assertTrue(service.can_rebuild(ident, scope))
+        self.assertFalse(service.can_rebuild(ident, service.scope(self.other)))
+        service.rebuild_session(ident, scope)
+        self.assertEqual(len(calls), 3)
+        service.resume(ident, scope)
+        saved = self.wait_for(service, ident, scope, 'complete')
+        self.assertEqual(calls[3][:2], (ident, None))
+        self.assertIn('Native follow-up', calls[3][2])
+        self.assertEqual(saved[-1]['runtime_thread'], 'native-rebuilt')
+        self.assertEqual(len(saved), 4)
+
+    def test_runtime_lease_rejects_a_second_owner_until_released(self):
+        directory = self.repo.parent / 'disposable-conversation'
+        directory.mkdir()
+        with ResearchJobs._conversation_lease(directory):
+            with self.assertRaisesRegex(ValueError, 'busy'):
+                with ResearchJobs._conversation_lease(directory):
+                    self.fail('A second owner opened the same native conversation.')
+        with ResearchJobs._conversation_lease(directory):
+            self.assertTrue((directory / 'session-lock.sqlite3').is_file())
 
     def test_stop_and_retry_preserve_one_turn_and_account_privacy(self):
         account = Accounts(self.coordinator).create('N-demo', 'Account', 'Private reference')

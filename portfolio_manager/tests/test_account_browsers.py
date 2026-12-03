@@ -146,6 +146,18 @@ class RealAccountBrowserTests(unittest.TestCase):
                     from portfolio_manager.worker_browser import WorkerBrowser
                     worker = WorkerBrowser(coordinator, browsers)
                     self.assertEqual(worker.available('FAKE-001'), (first, token))
+                    from base64 import b64decode
+                    from PySide6.QtGui import QImage
+                    session = browsers._sessions[first]
+                    position = session.executor.submit(lambda: session.browser.page.evaluate(
+                        "() => { const e=document.querySelector('input[name=draft]'); e.value='Private value'; "
+                        "const r=e.getBoundingClientRect(); return {x:Math.floor(r.left+r.width/2),y:Math.floor(r.top+r.height/2)}; }")).result(timeout=10)
+                    screenshot = worker.command('FAKE-001', first, token,
+                        {'operation': 'screenshot', 'observation': '', 'element': 0}, Event())
+                    image = QImage.fromData(b64decode(screenshot.url.split(',', 1)[1]), 'PNG')
+                    self.assertFalse(image.isNull())
+                    pixel = image.pixelColor(position['x'], position['y'])
+                    self.assertEqual((pixel.red(), pixel.green(), pixel.blue()), (0, 0, 0))
                     page = worker.command('FAKE-001', first, token,
                         {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
                     self.assertNotIn('controls', page)
@@ -153,7 +165,6 @@ class RealAccountBrowserTests(unittest.TestCase):
                     followed = worker.command('FAKE-001', first, token,
                         {'operation': 'follow', 'observation': page['observation'], 'element': link['element']}, Event())
                     self.assertEqual(followed['url'], address + '/view')
-                    session = browsers._sessions[first]
                     session.executor.submit(lambda: session.browser.page.evaluate(
                         "() => { const a=document.createElement('a'); a.href='/safe-looking'; a.textContent='Delete'; document.body.append(a); }")).result(timeout=10)
                     raw_page = browsers.read(first, 'inspect').result(timeout=20)

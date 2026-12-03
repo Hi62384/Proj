@@ -67,7 +67,8 @@ class AccountBrowserPanel(QWidget):
         self.navigation.setMenu(menu)
         actions.addWidget(self.navigation)
         self.agent_share = QCheckBox('Share this site with its project workers')
-        self.agent_share.setToolTip('Shared page text and link labels may be sent to hosted Codex. '
+        self.agent_share.setToolTip('Shared page text, screenshots, and link labels may be sent to hosted Codex. '
+                                    'Screenshot form controls are masked, but other private page content may be visible. '
                                     'Workers can inspect and follow GET links on this origin; known action URLs are blocked, '
                                     'but a site can still attach side effects to a GET. Forms and POST submissions remain blocked. '
                                     'Share before starting a worker or its next turn.')

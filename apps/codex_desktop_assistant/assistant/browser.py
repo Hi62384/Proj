@@ -408,7 +408,7 @@ class Browser:
             return created.value
         finally:session.detach()
 
-    def screenshot(self):
+    def screenshot(self, *, mask_all_forms=False):
         if not self.permissions.observe:raise Denied('Observation consent is off')
         self.authorize(self.effective_url(),'Capture this authorized website.')
         if re.search(r'/(?:login|signin|sign-in|oauth|challenge|captcha|mfa)(?:/|$)',urlsplit(self.page.url).path,re.I):raise Denied('Authentication screenshots require manual handling')
@@ -416,7 +416,10 @@ class Browser:
         for frame in self.page.frames:
             url=frame.url if frame.url.startswith(('http://','https://')) else self.effective_url()
             if not self.access.available(url,self.tab_id()) and origin(url) not in self.access.resources.get(self.tab_id(),set()):masks.append(frame.locator(':root'))
-            else:masks.append(frame.locator('input[type=password],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],input[autocomplete="cc-csc"],input[name*=token i],input[name*=secret i]'))
+            else:
+                selector = ('input,textarea,select,[contenteditable]:not([contenteditable="false"])' if mask_all_forms else
+                            'input[type=password],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],input[autocomplete="cc-csc"],input[name*=token i],input[name*=secret i]')
+                masks.append(frame.locator(selector))
         return self.page.screenshot(type='png',full_page=False,mask=masks,mask_color='#000000')
 
     def goto(self,url,reason='Navigate to this website.',force=False):

@@ -54,3 +54,14 @@ class WorkerBrowserTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'account changed'):
                 self.service.command('P-001', self.account, 'share-token',
                                      {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
+
+    def test_shared_screenshot_is_returned_as_a_bounded_image(self):
+        future = Future(); future.set_result(b'\x89PNG\r\n\x1a\nfixture')
+        self.browsers.agent_command.return_value = future
+        result = self.service.command('P-001', self.account, 'share-token',
+                                      {'operation': 'screenshot', 'observation': '', 'element': 0}, Event())
+        self.assertTrue(result.url.startswith('data:image/png;base64,'))
+        self.browsers.agent_share_token.return_value = None
+        with self.assertRaisesRegex(ValueError, 'revoked'):
+            self.service.command('P-001', self.account, 'share-token',
+                                 {'operation': 'screenshot', 'observation': '', 'element': 0}, Event())

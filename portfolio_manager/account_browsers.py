@@ -22,6 +22,15 @@ class ReadOnlyNetworkBrowser(Browser):
     preparing = False
     staged_upload = None
 
+    def agent_screenshot(self, _command):
+        if self.preparing:
+            raise Denied('Close the prepared form before sharing an account screenshot.')
+        from .runner import SENSITIVE_TEXT
+        page = self.inspect()
+        if SENSITIVE_TEXT.search(page.get('text') or ''):
+            raise Denied('The page appears to contain protected credentials or links; no screenshot was shared.')
+        return self.screenshot(mask_all_forms=True)
+
     def inspect(self):
         result = super().inspect()
         self.download_links = {}
@@ -280,10 +289,11 @@ class AccountBrowsers:
                 browser.preparing = True
             if agent_token is not None and action == 'follow_link':
                 command = {**command, 'agent_guard': True}
-            direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link, 'stage_upload': browser.stage_attachment,
+            direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link,
+                      'agent_screenshot': browser.agent_screenshot, 'stage_upload': browser.stage_attachment,
                       'send_upload': browser.send_attachment, 'worker_stage_upload': browser.prepare_worker_upload}
             if action in {'navigate', 'inspect', 'reload', 'back', 'forward', 'fill', 'check', 'select',
-                          'download_link', 'follow_link', 'send_upload'}:
+                          'download_link', 'follow_link', 'agent_screenshot', 'send_upload'}:
                 session.upload_targets = ()
             result = direct[action](command) if action in direct else browser.call(command)
             session.page_origin = origin(browser.page.url) if browser.page and browser.page.url.startswith(('http://', 'https://')) else None
@@ -374,6 +384,8 @@ class AccountBrowsers:
                 raise ValueError('This account browser is no longer shared with its project worker.')
             if operation == 'inspect':
                 command = {'operation': 'inspect'}
+            elif operation == 'screenshot':
+                command = {'operation': 'agent_screenshot'}
             elif operation == 'follow' and isinstance(observation, str) and type(element) is int:
                 command = {'operation': 'follow_link', 'observation': observation, 'element': element}
             else:

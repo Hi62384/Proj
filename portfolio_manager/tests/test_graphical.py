@@ -114,6 +114,27 @@ class GraphicalDisplayTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('PM_TEST_BLENDER') == '1', 'Explicit isolated Blender fixture opt-in')
 class BlenderDisplayTests(unittest.TestCase):
+    def test_missing_camera_reports_actionable_error(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            work = project_fixture(repo, 'FAKE-001', 'Fixture').parent
+            fixture = work / 'no-camera.blend'
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            workers = GraphicalWorkers(coordinator, ResourceLimits(coordinator))
+            prefix = ['wsl.exe', '-d', workers.distribution, '--exec'] if os.name == 'nt' else []
+            mapped = (subprocess.check_output([*prefix, '/usr/bin/wslpath', '-a', '-u', str(fixture)],
+                                              timeout=20).decode().strip() if prefix else str(fixture))
+            subprocess.run([*prefix, '/usr/bin/blender', '--background', '--factory-startup', '--disable-autoexec',
+                            '-noaudio', '--threads', '2', '--python-expr',
+                            'import bpy,sys; bpy.context.scene.camera=None; bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])',
+                            '--', mapped], check=True, capture_output=True, timeout=60)
+            try:
+                with self.assertRaisesRegex(ValueError, 'no active camera'):
+                    workers.start('FAKE-001', 'blender_render', fixture).result(timeout=110)
+            finally:
+                workers.close()
+
     def run_fixture(self, application):
         with TemporaryDirectory() as temp:
             root = Path(temp)

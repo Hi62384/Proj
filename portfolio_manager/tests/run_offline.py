@@ -178,6 +178,12 @@ def run_batch(batch: Batch, report: Path, environment, timeout: float):
     return summary
 
 
+def write_report(path: Path | None, report) -> None:
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--module", action="append", default=[], help="Run only this test module (repeatable)")
@@ -205,6 +211,9 @@ def main(argv=None) -> int:
     try:
         batches = discover(args.module)
     except Exception as exc:
+        write_report(args.report, dict(expected=0, counts={field: 0 for field in COUNT_FIELDS},
+                     failed_batches=[], successful=False, seconds=0, batches=[],
+                     discovery_error=f"{type(exc).__name__}: {exc}"))
         print(f"Discovery failed: {exc}", file=sys.stderr)
         return 1
     expected = sum(batch.expected for batch in batches)
@@ -223,9 +232,7 @@ def main(argv=None) -> int:
     report = dict(expected=expected, counts=counts, failed_batches=failed_batches,
                   successful=not failed_batches,
                   seconds=round(time.monotonic() - started, 3), batches=results)
-    if args.report:
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    write_report(args.report, report)
     print("\nTOTAL " + ", ".join(f"{key}={value}" for key, value in counts.items())
           + f", failed_processes={len(failed_batches)}, elapsed={report['seconds']:.2f}s", flush=True)
     return 0 if report["successful"] else 1

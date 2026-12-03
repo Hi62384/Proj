@@ -64,6 +64,18 @@ class OfflineSuiteTests(unittest.TestCase):
         with self.assertRaisesRegex(ImportError, "missing fixture dependency"):
             self.discover()
 
+    def test_discovery_failure_still_writes_an_unsuccessful_report(self):
+        for error in (ImportError("missing fixture dependency"), ValueError("No test modules discovered")):
+            with self.subTest(error=type(error).__name__):
+                report = self.root / "reports" / "discovery.json"
+                with patch.object(run_offline, "discover", side_effect=error), \
+                     patch.dict(run_offline.os.environ), redirect_stderr(io.StringIO()):
+                    self.assertEqual(run_offline.main(["--report", str(report)]), 1)
+                summary = json.loads(report.read_text(encoding="utf-8"))
+                self.assertFalse(summary["successful"])
+                self.assertEqual(summary["counts"]["tests_run"], 0)
+                self.assertEqual(summary["discovery_error"], f"{type(error).__name__}: {error}")
+
     def test_local_integrations_require_explicit_runner_opt_in(self):
         environment = {name: "1" for name in run_offline.OPT_IN_VARIABLES}
         environment["QT_QPA_PLATFORM"] = "xcb"

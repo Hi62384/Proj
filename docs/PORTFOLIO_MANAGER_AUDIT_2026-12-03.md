@@ -94,17 +94,35 @@ Two Windows fixture modules previously failed import on Linux because they
 loaded `msvcrt` before their tests could be skipped. Their platform guards now
 leave the tests discoverable and explicitly skipped on unsupported hosts.
 
-The CI workflow uses read-only repository permissions, checks the deterministic
-browser/index against committed output, runs both offline suites and uploads the
-Portfolio Manager JSON report. It no longer writes directly to `main`.
+The CI workflow uses read-only repository permissions, installs the shared
+application requirements, checks the deterministic browser/index against
+committed output, runs both offline suites and uploads the Portfolio Manager
+JSON report. Discovery failures also write an unsuccessful report with their
+error, so a missing dependency remains visible in the artifact. It no longer
+writes directly to `main`.
 
-The combined offline verification after the audit fixes completed successfully
-on Linux with Python 3.12.16, PySide6 6.12.1 and Node 24.22.3:
+The first expanded GitHub run exposed a CI-only missing Pillow dependency;
+installing only Qt had been sufficient for the old selected tests. CI now uses
+`apps/codex_desktop_assistant/requirements.txt` rather than maintaining a second
+incomplete dependency list. A separate pre-existing factory-drafts workflow
+failed before creating any jobs because it referenced `runner.temp` in job-level
+environment variables. Its workspace setting now lives in the build step's
+environment, as permitted by GitHub's
+[context-availability rules](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
+The manual trigger and factory validation/generation steps are preserved. All
+40 factory tests passed locally, and the exact build-step script produced 69
+synthetic artifact files with the default dispatch inputs in a disposable
+workspace. This verification did not dispatch or publish the workflow remotely.
+
+The final combined offline verification completed successfully in a clean Linux
+virtual environment, with system and user site packages disabled, after
+installing the shared requirements. `pip check` reported no broken requirements.
+The environment used Python 3.12.16, PySide6 6.12.1, Pillow 12.3.0 and Node 24.22.3:
 
 | Check | Observed result |
 | --- | --- |
-| All Portfolio Manager regressions | 443 tests executed: 380 passed, 63 skipped, zero failures/errors; 158 isolated processes; 66.24 seconds. |
-| Final UI and lifecycle regression rerun | After the narrow-window fixes and deadline provenance adjustment: 94 tests executed, 92 passed, two Windows-only skips, zero failures/errors; includes the new layout regression. These overlap the full suite above and are not additional unique tests. |
+| All Portfolio Manager regressions | 445 tests executed: 382 passed, 63 skipped, zero failures/errors; 159 isolated processes; 58.745 seconds. |
+| UI and lifecycle targeted verification | After the narrow-window fixes and deadline provenance adjustment: 94 tests executed, 92 passed, two Windows-only skips, zero failures/errors; includes the new layout regression. These cases are included in the subsequent full suite above and are not additional unique tests. |
 | Business portfolio regressions | 108 tests executed: 107 passed, one Windows CMD case skipped; zero failures/errors. |
 | Python compilation | `compileall` passed for Portfolio Manager and business portfolio tools/tests. |
 | Generated views | `build_browser.py --check` passed: one active project, 24 niche nodes and 140 source records. |
@@ -136,8 +154,9 @@ python -m unittest discover -s business_portfolio/tests -v
 python -m portfolio_manager.tests.run_offline --report /tmp/portfolio-manager-regressions.json
 ```
 
-Install the application's Python dependencies before running the suite; the
-headless UI checks require PySide6. Node 22 or later exercises the real Node test
+Install `apps/codex_desktop_assistant/requirements.txt` before running the suite;
+the complete shared runtime includes both headless Qt and document/image helpers
+imported by integration tests. Node 22 or later exercises the real Node test
 protocol fixture. A missing Node runtime is reported as a skip, so it should be
 installed for complete offline verification. CI installs Node explicitly.
 

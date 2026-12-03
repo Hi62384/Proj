@@ -626,7 +626,8 @@ class Coordinator:
             if expected_sha256 != lease['record_sha256']:
                 raise CoordinatorError('The project record hash changed. Refresh the task before configuring it')
             record = self._record_path(lease)
-            if scope.bootstrap and (self.repo / scope.folder).resolve() != (record.parent / 'work').resolve():
+            if (scope.folder.startswith('business_portfolio/niches/') and scope.folder.endswith('/work')
+                    and (self.repo / scope.folder).resolve() != (record.parent / 'work').resolve()):
                 raise CoordinatorError('A first build must use the selected project’s own work folder')
             verification = {'kind': 'development', 'folder': scope.folder}
             db.execute('UPDATE tasks SET verification=?,updated_at=? WHERE project_id=? AND id=?',

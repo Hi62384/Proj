@@ -124,9 +124,15 @@ class DevelopmentScope:
         if (not folder_path.parts or folder_path.is_absolute() or str(folder_path) != folder
                 or any(part.startswith('.') for part in folder_path.parts)):
             raise DevelopmentError('Choose a specific repository folder for development.')
+        parts = folder_path.parts
+        work = repo.joinpath(*parts)
+        project_work = (len(parts) >= 5 and parts[:2] == ('business_portfolio', 'niches')
+                        and parts[-1] == 'work' and (work.parent / 'project.md').is_file()
+                        and work.is_dir() and _ordinary(work))
         try:
+            options = ['--cached', '--others', '--exclude-standard'] if project_work else []
             output = subprocess.check_output(
-                ['git', '--literal-pathspecs', '-C', str(repo), 'ls-files', '-z', '--', folder],
+                ['git', '--literal-pathspecs', '-C', str(repo), 'ls-files', '-z', *options, '--', folder],
                 timeout=10,
             )
             names = output.decode('utf-8').split('\0')
@@ -147,12 +153,7 @@ class DevelopmentScope:
             else:
                 editable.append(name)
         # Only an empty canonical project work directory may bootstrap its own tests.
-        parts = folder_path.parts
-        work = repo.joinpath(*parts)
-        bootstrap = (len(parts) >= 5 and parts[:2] == ('business_portfolio', 'niches')
-                     and parts[-1] == 'work' and (work.parent / 'project.md').is_file()
-                     and work.is_dir() and _ordinary(work)
-                     and all(p.name == '.gitkeep' and p.is_file() and _ordinary(p)
+        bootstrap = (project_work and all(p.name == '.gitkeep' and p.is_file() and _ordinary(p)
                              for p in work.iterdir()))
         scope = cls(folder, tuple(sorted(readonly)), tuple(sorted(editable)), tuple(sorted(tests)), bootstrap)
         scope.validate()
@@ -216,8 +217,11 @@ class DevelopmentWorkspace(Workspace):
                     raise DevelopmentError('A required source or trusted test is missing.')
                 source[name] = None
                 continue
-            if name not in tracked or path.stat().st_size > _MAX_FILE:
-                raise DevelopmentError('Only bounded tracked input files can enter this workspace.')
+            project_work = (PurePosixPath(scope.folder).parts[:2] == ('business_portfolio', 'niches')
+                            and PurePosixPath(scope.folder).name == 'work'
+                            and (self.repo / scope.folder).parent.joinpath('project.md').is_file())
+            if (name not in tracked and not project_work) or path.stat().st_size > _MAX_FILE:
+                raise DevelopmentError('Only bounded tracked or project-owned input files can enter this workspace.')
             raw = path.read_bytes()
             _text(raw)
             source[name] = raw

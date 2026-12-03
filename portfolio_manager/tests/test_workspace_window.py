@@ -101,6 +101,26 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(selected[2]['account_id'], account['id'])
             window._test_close()
 
+    def test_account_history_displays_completed_record_and_legacy_entries(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-096')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Fixture account')
+            history = window.host.income_accounts
+            history.record_event(account, 'completed:new', 'project_completed',
+                                 {'title': 'New project', 'completed_at': '2026-01-01',
+                                  'description': 'Delivered', 'completed_record': 'Evidence: verified fixture'})
+            history.record_event(account, 'completed:old', 'project_completed',
+                                 {'title': 'Old project', 'completed_at': '2025-01-01', 'description': 'Earlier'})
+            self.assertTrue(window.select('business_portfolio/niches/demo'))
+            window._show_income_account()
+            text = window.account_history.toPlainText()
+            self.assertIn('Evidence: verified fixture', text)
+            self.assertIn('Old project', text)
+            window._test_close()
+
     def test_niche_discovery_accepts_blank_instructions_and_owner_limits(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

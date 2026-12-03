@@ -148,7 +148,7 @@ class ResearchJobTests(unittest.TestCase):
             url = 'https://example.test/' + stage
             emit('RESEARCH_SOURCE_OPENED', url)
             project = dict(title='Test Utility', body=VERIFIED_BODY + '\n' + url,
-                           deadline_days=7, cost_cad='20.00', priority='P2', platforms=['GitHub'],
+                           deadline_days=7, deadline_rationale='Seven days accounts for the known workload; capacity is uncertain.', cost_cad='20.00', priority='P2', platforms=['GitHub'],
                            checks=verified_fields()['research_verification'])
             result = dict(verdict='GO', report='Verified proposal ' + url, candidates=[
                 dict(kind='project', niche='demo', project=project),
@@ -173,6 +173,7 @@ class ResearchJobTests(unittest.TestCase):
         created = [row for row in load_portfolio(self.repo / 'business_portfolio')['records']
                    if row['origin'] == 'integrated_discovery']
         self.assertEqual({row['title'] for row in created}, {'Test Utility', 'Prepare first release'})
+        self.assertTrue(all('Seven days accounts for the known workload' in (self.repo / 'business_portfolio' / row['path']).read_text(encoding='utf-8') for row in created))
         self.assertTrue(all(row['project_phase'] == 'working_phase_2' and not row['execution_authorized'] for row in created))
         self.assertEqual(next(row['account_id'] for row in created if row['title'] == 'Prepare first release'), account['id'])
         jobs.start_discovery(selection, budget='50', days=14)

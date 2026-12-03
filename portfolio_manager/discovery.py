@@ -25,6 +25,7 @@ class VerifiedProject:
     priority: str
     checks: dict
     platforms: tuple
+    deadline_rationale: str = ''
 
 
 def cited_source_urls(text):
@@ -41,11 +42,14 @@ def cited_source_urls(text):
 
 def _validate_project(raw, niche, run_id, account_title, opened, request):
     allowed = {'title', 'body', 'deadline_days', 'cost_cad', 'priority', 'checks', 'platforms'}
-    if not isinstance(raw, dict) or set(raw) != allowed:
+    if not isinstance(raw, dict) or not allowed <= set(raw) or set(raw) - allowed - {'deadline_rationale'}:
         raise ValueError('Each verified project must contain exactly the requested plan fields.')
     title = _title(raw['title'])
     body = raw['body']
     days, cost = raw['deadline_days'], raw['cost_cad']
+    rationale = raw.get('deadline_rationale', '')
+    if not isinstance(rationale, str) or len(rationale) > 1200:
+        raise ValueError('Deadline rationale must be at most 1,200 characters.')
     if not isinstance(body, str) or not 80 <= len(body) <= 150_000:
         raise ValueError('Include a complete public project plan.')
     if type(days) is not int or not 1 <= days <= request['days']:
@@ -64,7 +68,7 @@ def _validate_project(raw, niche, run_id, account_title, opened, request):
     validate_verified_research(meta, meta, body)
     key = hashlib.sha256(json.dumps([niche, account_title.casefold(), title.casefold()]).encode()).hexdigest()
     return VerifiedProject(key, run_id, niche, title, body, days, cost, raw['priority'],
-                           checks, tuple(normalize_platform_tags(raw['platforms'])))
+                           checks, tuple(normalize_platform_tags(raw['platforms'])), rationale.strip())
 
 
 def validate_discovery(repo, report, run_id, request, opened, *, bound_account=None):

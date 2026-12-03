@@ -1045,8 +1045,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             result = json.dumps({'files': [{'path': 'hello.py', 'content': 'print(1)\n'},
                                            {'path': 'test_hello.py', 'content': 'import unittest\n'}], 'notes': 'Unverified'})
             panel._refresh_draft()
+            host.private_drafts._recovery_stop.set()
+            host.private_drafts._recovery_thread.join(timeout=2)
             with patch.object(host.private_drafts, 'turn', return_value={'kind': 'result', 'summary': result}), \
                  patch.object(QInputDialog, 'getMultiLineText', return_value=('Prepare files', True)), \
+                 patch.object(host.private_drafts, '_enqueue_application'), \
                  patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1):
                 panel.start_files.click()
                 deadline = time.monotonic() + 5
@@ -1054,6 +1057,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                     time.sleep(.02)
             bundle = host.private_projects.work_folder(ident) / ('draft-files-' + host.private_drafts.latest(ident)['id'])
             self.assertEqual((bundle / 'hello.py').read_text(), 'print(1)\n')
+            with host.coordinator._database(write=True) as db:
+                db.execute('UPDATE private_draft_jobs SET auto_apply=0 WHERE project_id=?', (ident,))
             panel._refresh_draft()
             with patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1):
                 panel.check_files.click()

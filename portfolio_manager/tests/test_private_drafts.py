@@ -14,6 +14,62 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateDraftTests(unittest.TestCase):
+    def test_passing_private_draft_auto_applies_recovers_and_preserves_conflicts(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'TEST-001')
+            host = ManagerHost(repo, root / 'state')
+            host.private_drafts._recovery_stop.set(); host.private_drafts._recovery_thread.join(timeout=2)
+            account = host.income_accounts.create('N-demo', 'Account')
+            project = 'b' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,'Task',NULL,'working','','fixture')''', (project, account))
+            content = json.dumps({'files': [{'path': 'calc.py', 'content': 'VALUE = 2\n'},
+                {'path': 'test_calc.py', 'content': 'import unittest\n'}], 'notes': 'Draft tests.'})
+            drafts = PrivateDrafts(host.private_projects, lambda *_: {'kind': 'result', 'summary': content})
+            def wait_for(value):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    row = drafts.latest(project)
+                    if row and row['auto_apply'] == value:
+                        return row
+                    time.sleep(.03)
+                self.fail('Automatic handoff did not reach expected state: ' + str(drafts.latest(project)) +
+                          ' active=' + str(list(drafts.auto_applications)) + ' retry=' + str(bool(drafts.auto_retry_after)) +
+                          ' monitor=' + str(drafts._recovery_thread.is_alive()))
+            try:
+                with patch.object(drafts, '_enqueue'), patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1):
+                    job = drafts.start(project, 'Prepare files', mode='files')
+                    drafts._run(job, Event())
+                    wait_for(2)
+                folder = host.private_projects.work_folder(project)
+                self.assertEqual((folder / 'calc.py').read_text(), 'VALUE = 2\n')
+                drafts._recovery_stop.set(); drafts._recovery_thread.join(timeout=2)
+                with host.coordinator._database(write=True) as db:
+                    db.execute('UPDATE private_draft_jobs SET auto_apply=1 WHERE id=?', (job,))
+                self.assertEqual(drafts.summaries()[project]['status'], 'queued')
+                drafts.stop(project)
+                self.assertEqual(drafts.latest(project)['auto_apply'], 3)
+                self.assertEqual(drafts.summaries()[project]['status'], 'failed')
+                (folder / 'test_calc.py').unlink()
+                with host.coordinator._database(write=True) as db:
+                    db.execute('UPDATE private_draft_jobs SET auto_apply=1 WHERE id=?', (job,))
+                drafts.close(); drafts.executor.shutdown(wait=True)
+                drafts = PrivateDrafts(host.private_projects, lambda *_: {'kind': 'result', 'summary': content})
+                wait_for(2)
+                self.assertEqual((folder / 'test_calc.py').read_text(), 'import unittest\n')
+                (folder / 'calc.py').write_text('Owner work', encoding='utf-8')
+                with patch.object(drafts, '_enqueue'), patch('portfolio_manager.development.BubblewrapVerifier.run', return_value=1):
+                    job = drafts.start(project, 'Prepare another draft', mode='files')
+                    drafts._run(job, Event())
+                    wait_for(3)
+                self.assertEqual((folder / 'calc.py').read_text(), 'Owner work')
+                self.assertIn('needs review', drafts.latest(project)['detail'])
+            finally:
+                drafts.close(); drafts.executor.shutdown(wait=True); host.close()
+
     def test_file_draft_checks_exact_snapshot_and_detects_edits_during_test(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'
@@ -32,10 +88,11 @@ class PrivateDraftTests(unittest.TestCase):
             try:
                 with patch.object(drafts, '_enqueue'):
                     job = drafts.start(project, 'Prepare code', mode='files')
-                with patch.object(drafts, '_check_files', return_value={'status': 'passed'}) as auto_check:
+                with patch.object(drafts, '_check_files', return_value={'status': 'failed'}) as auto_check:
                     drafts._run(job, Event())
                 auto_check.assert_called_once()
                 row = drafts.latest(project)
+                self.assertEqual(row['auto_apply'], 0)
                 source = host.private_projects.work_folder(project) / ('draft-files-' + job)
                 def verify(workspace, stop):
                     self.assertEqual((workspace.root / 'bundle/calc.py').read_text(), 'VALUE = 2\n')
@@ -144,6 +201,7 @@ class PrivateDraftTests(unittest.TestCase):
                 self.assertEqual((partial / 'DRAFT_NOTES.md').read_text(), 'Check before using.')
                 drafts._run(job, Event())
                 self.assertEqual(drafts.latest(project)['status'], 'complete')
+                self.assertEqual(drafts.latest(project)['auto_apply'], 0)
                 self.assertEqual(len(prompts), 1)
                 self.assertIn('Approved excerpt', prompts[0])
                 folder = host.private_projects.work_folder(project) / ('draft-files-' + job)

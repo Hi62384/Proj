@@ -171,20 +171,23 @@ class PrivateProjectPanel(QWidget):
                 self.status.setText(str(error)[:400])
             future = None
         checking = bool(future)
+        handing_off = bool(row and row.get('auto_apply') == 1)
         can_start = not live and bool(self.record) and self.record['state'] != 'complete'
         self.start_draft.setVisible(can_start)
         self.continue_draft.setVisible(can_start)
         self.start_files.setVisible(can_start)
         self.start_files_from_file.setVisible(can_start)
         self.resume_draft.setVisible(can_start and state in {'failed', 'interrupted'})
-        self.stop_draft.setVisible(live or checking)
+        self.stop_draft.setVisible(live or checking or handing_off)
         self.check_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and not live))
         self.check_files.setEnabled(not checking)
         self.apply_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and can_start))
-        self.apply_files.setEnabled(not checking)
+        self.apply_files.setEnabled(not checking and not handing_off)
         detail = (state.title() + ' · ' + row['detail']) if row else ''
         if checking:
             detail += '\nChecking an isolated snapshot…'
+        elif handing_off:
+            detail += '\nAutomatic file handoff is pending or running.'
         elif row:
             check = self.drafts.latest_check(self.ident)
             if check and check['job_id'] == row['id']:

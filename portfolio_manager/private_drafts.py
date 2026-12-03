@@ -8,9 +8,11 @@ import os
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 import re
+import sqlite3
 import stat
 import tempfile
 import threading
+import time
 import unicodedata
 from uuid import uuid4
 
@@ -35,7 +37,10 @@ class PrivateDrafts:
         self.lock = threading.Lock()
         self.active = {}
         self.checks = {}
+        self.auto_applications = {}
+        self.auto_retry_after = {}
         self.closed = False
+        self._recovery_stop = threading.Event()
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='private-draft')
         with self.coordinator._database(write=True) as db:
             db.execute('''CREATE TABLE IF NOT EXISTS private_draft_jobs (
@@ -47,6 +52,8 @@ class PrivateDrafts:
                 db.execute("ALTER TABLE private_draft_jobs ADD COLUMN context TEXT NOT NULL DEFAULT ''")
             if 'mode' not in columns:
                 db.execute("ALTER TABLE private_draft_jobs ADD COLUMN mode TEXT NOT NULL DEFAULT 'text'")
+            if 'auto_apply' not in columns:
+                db.execute('ALTER TABLE private_draft_jobs ADD COLUMN auto_apply INTEGER NOT NULL DEFAULT 0')
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_active_private_draft
                           ON private_draft_jobs(project_id) WHERE status IN ('queued','running')""")
             db.execute('CREATE INDEX IF NOT EXISTS private_draft_project_history ON private_draft_jobs(project_id)')
@@ -61,6 +68,9 @@ class PrivateDrafts:
             db.execute("""UPDATE private_draft_jobs SET status='interrupted', detail=?
                           WHERE status IN ('queued','running')""",
                        ('The controller stopped before the draft was saved. Resume to continue.',))
+        self._recovery_thread = threading.Thread(target=self._recover_applications,
+                                                 name='private-draft-handoffs', daemon=True)
+        self._recovery_thread.start()
 
     def latest(self, project_id):
         with self.coordinator._database() as db:
@@ -71,10 +81,17 @@ class PrivateDrafts:
     def summaries(self):
         """Return the latest state per project without task text or draft content."""
         with self.coordinator._database() as db:
-            rows = db.execute('''SELECT j.project_id,j.status,j.updated_at FROM private_draft_jobs j
+            rows = db.execute('''SELECT j.project_id,j.status,j.updated_at,j.auto_apply FROM private_draft_jobs j
                 WHERE j.rowid=(SELECT MAX(other.rowid) FROM private_draft_jobs other
                                WHERE other.project_id=j.project_id)''').fetchall()
-        return {row['project_id']: dict(row) for row in rows}
+        with self.lock:
+            running = set(self.auto_applications)
+        result = {}
+        for row in rows:
+            status = ('running' if row['project_id'] in running else 'queued') if row['auto_apply'] == 1 else (
+                'failed' if row['auto_apply'] == 3 else row['status'])
+            result[row['project_id']] = {'project_id': row['project_id'], 'status': status, 'updated_at': row['updated_at']}
+        return result
 
     def project_text(self, project_id, path):
         """Read one ordinary, bounded project-owned text file for owner review."""
@@ -138,6 +155,10 @@ class PrivateDrafts:
                 self.active[row['id']].set()
             if project_id in self.checks:
                 self.checks[project_id].set()
+            if project_id in self.auto_applications:
+                self.auto_applications[project_id].set()
+        if row and row.get('auto_apply') == 1:
+            self._finish_application(row['id'], 3, 'Automatic handoff stopped; review and add files manually if desired.')
 
     def stop_all(self):
         with self.lock:
@@ -145,12 +166,79 @@ class PrivateDrafts:
                 stop.set()
             for stop in self.checks.values():
                 stop.set()
+            for stop in self.auto_applications.values():
+                stop.set()
 
     def close(self):
         with self.lock:
             self.closed = True
+        self._recovery_stop.set()
         self.stop_all()
+        self._recovery_thread.join(timeout=1)
         self.executor.shutdown(wait=False)
+
+    def _recover_applications(self):
+        while not self._recovery_stop.wait(2):
+            try:
+                if _stopped(self.coordinator):
+                    continue
+                with self.coordinator._database() as db:
+                    rows = [dict(row) for row in db.execute('''SELECT id, project_id FROM private_draft_jobs
+                        WHERE status='complete' AND auto_apply=1 ORDER BY rowid''')]
+                for row in rows:
+                    self._enqueue_application(row['project_id'], row['id'])
+            except (OSError, sqlite3.Error, RuntimeError):
+                continue
+
+    def _enqueue_application(self, project_id, job_id):
+        with self.lock:
+            if (self.closed or project_id in self.auto_applications or
+                    self.auto_retry_after.get(project_id, 0) > time.monotonic()):
+                return
+            stop = self.auto_applications[project_id] = threading.Event()
+            try:
+                future = self.executor.submit(self._auto_apply, project_id, job_id, stop)
+                future.add_done_callback(lambda done: self._application_finished(job_id, done))
+            except RuntimeError:
+                self.auto_applications.pop(project_id, None)
+
+    def _application_finished(self, job_id, future):
+        try:
+            future.result()
+        except Exception as error:
+            try:
+                self._finish_application(job_id, 3,
+                                         'Draft saved; automatic handoff needs review: ' + sanitize(error)[:320])
+            except (OSError, sqlite3.Error):
+                pass  # Pending intent remains available for recovery.
+
+    def _auto_apply(self, project_id, job_id, stop):
+        try:
+            if stop.is_set() or _stopped(self.coordinator):
+                return
+            preview = self.preview_application(project_id)
+            if preview['job_id'] != job_id:
+                raise ValueError('A newer draft exists. Review the earlier handoff manually.')
+            result = self.apply_files(project_id, job_id=job_id,
+                                      snapshot_sha256=preview['snapshot_sha256'], cancelled=stop)
+            self._finish_application(job_id, 2,
+                                     f"Added or confirmed {result['files']} private project files after draft-supplied tests passed.")
+        except InterruptedError:
+            pass  # The journal and pending intent allow safe recovery after resume.
+        except (OSError, sqlite3.Error):
+            with self.lock:
+                self.auto_retry_after[project_id] = time.monotonic() + 5
+        except (ValueError, RuntimeError) as error:
+            self._finish_application(job_id, 3,
+                                     'Draft saved; automatic handoff needs review: ' + sanitize(error)[:320])
+        finally:
+            with self.lock:
+                self.auto_applications.pop(project_id, None)
+
+    def _finish_application(self, job_id, state, detail):
+        with self.coordinator._database(write=True) as db:
+            db.execute('''UPDATE private_draft_jobs SET auto_apply=?,detail=?,updated_at=?
+                          WHERE id=? AND auto_apply=1''', (state, detail, _now(), job_id))
 
     def _update(self, ident, **fields):
         fields['updated_at'] = _now()
@@ -365,10 +453,12 @@ class PrivateDrafts:
             raise ValueError('The draft changed since testing. Run its isolated tests again.')
         return {'project_id': project_id, 'job_id': row['id'], 'snapshot_sha256': snapshot, 'files': files}
 
-    def apply_files(self, project_id, *, job_id, snapshot_sha256):
+    def apply_files(self, project_id, *, job_id, snapshot_sha256, cancelled=None):
         """Add reviewed files once, with a durable journal for interrupted writes."""
         from portfolio_autopilot.codex_relay.config import safe_path
         from .runner import _ensure_private_dir
+        if cancelled is not None and (cancelled.is_set() or _stopped(self.coordinator)):
+            raise InterruptedError('The private file handoff was stopped.')
         preview = self.preview_application(project_id)
         if (preview['job_id'], preview['snapshot_sha256']) != (job_id, snapshot_sha256):
             raise ValueError('The draft changed after review. Review it again.')
@@ -384,6 +474,8 @@ class PrivateDrafts:
             if not state or state['state'] == 'complete' or self.projects._active_draft(db, project_id):
                 raise ValueError('The project changed. Reopen it and review the draft again.')
             for item in preview['files']:
+                if cancelled is not None and (cancelled.is_set() or _stopped(self.coordinator)):
+                    raise InterruptedError('The private file handoff was stopped.')
                 raw = item['content'].encode('utf-8')
                 target = self._application_target(root, job_id, item['path'], raw, recover=True)
                 _ensure_private_dir(target.parent, root)
@@ -411,6 +503,8 @@ class PrivateDrafts:
                 finally:
                     if owned_temporary:
                         temporary.unlink(missing_ok=True)
+            if cancelled is not None and (cancelled.is_set() or _stopped(self.coordinator)):
+                raise InterruptedError('The private file handoff was stopped.')
             db.execute('''UPDATE private_draft_applications SET status='complete', updated_at=?
                 WHERE project_id=? AND job_id=? AND snapshot_sha256=?''',
                 (_now(), project_id, job_id, snapshot_sha256))
@@ -538,6 +632,7 @@ class PrivateDrafts:
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Draft preparation stopped before saving.')
             filename, digest = self._save_files(row, content) if row['mode'] == 'files' else self._save(row, content)
+            auto_apply = False
             if row['mode'] == 'files':
                 from .development import _test_kind
                 if any(_test_kind(name) for name, _ in self._file_plan(content)):
@@ -545,13 +640,17 @@ class PrivateDrafts:
                     with self.lock:
                         self.checks[row['project_id']] = stop
                     try:
-                        self._check_files({**row, 'result': content}, stop)
+                        checked = self._check_files({**row, 'result': content}, stop)
                     finally:
                         with self.lock:
                             self.checks.pop(row['project_id'], None)
                     if stop.is_set() or _stopped(self.coordinator):
                         raise InterruptedError('The draft was saved but its isolated check was stopped.')
-            self._update(ident, status='complete', detail='Unverified draft saved in private project files: ' + filename, sha256=digest)
+                    auto_apply = checked.get('status') == 'passed'
+            self._update(ident, status='complete', detail='Unverified draft saved in private project files: ' + filename,
+                         sha256=digest, auto_apply=1 if auto_apply else 0)
+            if auto_apply:
+                self._enqueue_application(row['project_id'], ident)
         except InterruptedError as error:
             self._update(ident, status='interrupted', detail=sanitize(error)[:500])
         except Exception as error:

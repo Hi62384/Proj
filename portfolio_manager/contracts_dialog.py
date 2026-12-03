@@ -195,7 +195,11 @@ class ContractsDialog(QDialog):
         if saved:
             self._reload(results[0]['id'] if results else None)
             created = sum(result['created'] for result in results)
-            self.status.setText(f'{created} new findings saved as unverified; existing opportunities were preserved.')
+            existing = len(results) - created
+            message = f'{created} new findings saved as unverified.'
+            if existing:
+                message += f' {existing} existing opportunities were unchanged; new evidence was not merged.'
+            self.status.setText(message)
 
     def _add(self):
         labels = {label: key for key, label in KINDS.items()}

@@ -630,6 +630,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(len(window.host.contracts.list(account)), 1)
             self.assertEqual(dialog.entry['stage'], 'discovered')
             self.assertEqual(dialog.entry['evidence']['scope'], 'Reported scope')
+            self.assertIn('new evidence was not merged', dialog.status.text())
             dialog.reject()
             window._test_close()
 

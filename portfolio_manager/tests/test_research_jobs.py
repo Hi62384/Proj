@@ -106,6 +106,22 @@ class ResearchJobTests(unittest.TestCase):
         self.assertIn('No direct page opens', row['detail'])
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_discovery_workload_counts_public_projects_only_before_truncation(self):
+        records = [{'id': f'PUB-{index:03}', 'title': f'Public {index}', 'niche_path': 'demo',
+                    'work_state': 'active', 'privacy': 'public'} for index in range(105)]
+        records.append({'id': 'PRIVATE-001', 'title': 'Secret private fixture', 'niche_path': 'demo',
+                        'work_state': 'active', 'privacy': 'private'})
+        catalog = {'records': records, 'niches': [{'path': 'demo', 'working': True}]}
+        request = {'instructions': '', 'days': 21, 'discovery': True, 'niche': '', 'model': 'product', 'budget': '100'}
+        jobs = self.jobs(lambda *args: None)
+        with patch('portfolio_manager.research.load_portfolio', return_value=catalog):
+            prompt = jobs._prompt(request)
+        context = json.loads(prompt.rsplit('\n\n', 1)[1])
+        self.assertEqual(context['public_active_project_count'], 105)
+        self.assertEqual(len(context['public_projects']), 100)
+        self.assertNotIn('Secret private fixture', prompt)
+        self.assertIn('private commitments', context['workload_context_note'])
+
     def test_portfolio_discovery_saves_report_without_creating_project(self):
         original = self.path.read_bytes()
 

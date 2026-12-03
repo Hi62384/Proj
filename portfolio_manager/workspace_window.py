@@ -778,10 +778,10 @@ class WorkspaceWindow(QMainWindow):
         self.niche_accounts = QWidget()
         accounts_layout = QFormLayout(self.niche_accounts)
         self.account_choice = QComboBox()
-        self.account_choice.setAccessibleName('Ongoing accounts in this niche')
+        self.account_choice.setAccessibleName('Franchises in this niche')
         accounts_layout.addRow('Franchises', self.account_choice)
         self.account_history = QPlainTextEdit()
-        self.account_history.setAccessibleName('Selected account history')
+        self.account_history.setAccessibleName('Selected franchise history')
         self.account_history.setReadOnly(True)
         self.account_history.setMaximumHeight(145)
         accounts_layout.addRow(self.account_history)
@@ -798,10 +798,10 @@ class WorkspaceWindow(QMainWindow):
             lambda: self.new_account_project.setEnabled(self.account_choice.currentData() is not None))
         self.new_account_project.setEnabled(False)
         accounts_layout.addRow(self.new_account_project)
-        self.edit_account_platforms = QPushButton('Edit account platform tags')
+        self.edit_account_platforms = QPushButton('Edit franchise platform tags')
         self.edit_account_platforms.clicked.connect(self._edit_account_tags)
         accounts_layout.addRow(self.edit_account_platforms)
-        self.edit_account_status = QPushButton('Change account status…')
+        self.edit_account_status = QPushButton('Change franchise status…')
         self.edit_account_status.clicked.connect(self._edit_account_status)
         accounts_layout.addRow(self.edit_account_status)
         self.move_franchise = QPushButton('Move Franchise…')
@@ -821,6 +821,16 @@ class WorkspaceWindow(QMainWindow):
         self.creation_idea.setMaximumHeight(75)
         creation_form.addRow('New record name', self.creation_name)
         creation_form.addRow('Initial idea (optional)', self.creation_idea)
+        self.private_creation_actions = QWidget()
+        private_actions = QHBoxLayout(self.private_creation_actions)
+        private_actions.setContentsMargins(0, 0, 0, 0)
+        private_child = QPushButton('Create Subproject')
+        private_child.clicked.connect(self._new_private_subproject)
+        private_franchise = QPushButton('Create Subfranchise')
+        private_franchise.clicked.connect(self._new_income_account)
+        private_actions.addWidget(private_child)
+        private_actions.addWidget(private_franchise)
+        creation_form.addRow(self.private_creation_actions)
         details.addWidget(self.creation_fields)
         self.schedule_reviews = QPushButton('Scheduled reviews…')
         self.schedule_reviews.clicked.connect(self._edit_schedules)
@@ -1133,6 +1143,7 @@ class WorkspaceWindow(QMainWindow):
                     item.setData(0, ROLE, account['id'].replace('-', ':', 1))
                     item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
                     account_items[account['id']] = item
+                private_items = {}
                 for project in self._private_projects:
                     if project['state'] == 'complete':
                         continue
@@ -1141,13 +1152,23 @@ class WorkspaceWindow(QMainWindow):
                         continue
                     state = project['state']
                     text = project['title'] + ' · ' + PRIVATE_PROJECT_STATES[state]
+                    estimate = project['progress_percent']
+                    if estimate is not None:
+                        text += f' · {estimate}% estimated'
                     if project['due_date']:
                         text += ' · Due ' + project['due_date']
                     item = QTreeWidgetItem(parent, [text])
+                    private_items[project['id']] = item
                     item.setData(0, ROLE, 'private-project:' + project['id'])
-                    item.setData(0, RECORD_FILTER_ROLE, ('finished' if state == 'complete' else 'finite', []))
+                    item.setData(0, RECORD_FILTER_ROLE, ('finite', project['platform_tags']))
                     item.setIcon(0, self._phase_icons['complete'] if state == 'complete' else self._file_icon)
                     item.setToolTip(0, 'Private account project')
+                for project in self._private_projects:
+                    item = private_items.get(project['id'])
+                    parent = private_items.get(project.get('parent_id'))
+                    if item is not None and parent is not None:
+                        item.parent().removeChild(item)
+                        parent.addChild(item)
                 records = {}
                 for item in nodes.values():
                     relation = item.data(0, PROJECT_RELATION_ROLE)
@@ -1170,7 +1191,8 @@ class WorkspaceWindow(QMainWindow):
                     item = account_items.get(account['id'])
                     parent_id = account.get('parent_id')
                     parent_record = records.get(parent_id)
-                    parent = parent_record[0] if parent_record else account_items.get(parent_id)
+                    parent = parent_record[0] if parent_record else (
+                        account_items.get(parent_id) or private_items.get(parent_id))
                     if item is None or parent is None:
                         continue
                     ancestor = parent
@@ -1960,10 +1982,14 @@ class WorkspaceWindow(QMainWindow):
         selected_receipt = selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json')
         accounts = {account['id']: account for account in self._account_rows}
         try:
-            hierarchy = FranchiseHierarchy(projects.values(), accounts.values())
+            private_records = [dict(id=row['id'], niche_id=accounts[row['account_id']]['niche_id'],
+                                    parent_id=row.get('parent_id') or row['account_id'])
+                               for row in self._private_projects
+                               if row['state'] != 'complete' and row['account_id'] in accounts]
+            hierarchy = FranchiseHierarchy([*projects.values(), *private_records], accounts.values())
         except ValueError:
             hierarchy = None
-        scope_id = selected_account or selected_project
+        scope_id = selected_account or selected_project or selected_private
         scoped = None
         if hierarchy is not None and scope_id:
             children = {}
@@ -2003,7 +2029,7 @@ class WorkspaceWindow(QMainWindow):
                 owner = hierarchy.owning_franchise(ident) if hierarchy else account_owner(meta, projects)
             except ValueError:
                 continue
-            if selected_receipt or selected_private or (scoped is not None and ident not in scoped):
+            if selected_receipt or (selected_private and scoped is None) or (scoped is not None and ident not in scoped):
                 continue
             if scoped is None and selected_account and owner != selected_account:
                 continue
@@ -2059,9 +2085,9 @@ class WorkspaceWindow(QMainWindow):
                     continue
                 ident, owner = project['id'], project['account_id']
                 account = accounts.get(owner)
-                if account is None or (scoped is not None and owner not in scoped) or (
+                if account is None or (scoped is not None and ident not in scoped) or (
                         scoped is None and selected_account and selected_account != owner) or (
-                        selected_private and selected_private != ident):
+                        scoped is None and selected_private and selected_private != ident):
                     continue
                 niche_path = niche_paths.get(account['niche_id'], '')
                 if niche_scope and not (niche_path == niche_scope or niche_path.startswith(niche_scope + '/')):
@@ -2077,17 +2103,18 @@ class WorkspaceWindow(QMainWindow):
                         status == 'finished' and kind == 'finished'):
                     continue
                 finished = state == 'complete'
-                if include('finished' if finished else 'finite', [], status, due=due):
+                if include('finished' if finished else 'finite', project['platform_tags'], status, due=due):
                     details = [PRIVATE_PROJECT_STATES[state], account['title']]
                     if draft_state:
                         details.append('Private draft: ' + draft_state.title())
                         details.append('Draft updated ' + draft['updated_at'][:10])
                     if due:
                         details.append(('Deadline ' if finished else 'Overdue ' if due < today else 'Due ') + due)
-                    add_row((project['title'], ident, 'private-project:' + ident, 100 if finished else None,
-                             finished, ' · '.join(details)), status, due)
+                    estimate = project['progress_percent']
+                    add_row((project['title'], ident, 'private-project:' + ident, 100 if finished else estimate,
+                             finished or estimate is not None, ' · '.join(details)), status, due)
             for ident, account in accounts.items():
-                if selected_private:
+                if selected_private and scoped is None:
                     continue
                 if scoped is not None and ident not in scoped:
                     continue
@@ -2158,7 +2185,11 @@ class WorkspaceWindow(QMainWindow):
         self.new_account.setVisible(bool(niche or account_id))
         self.new_account.setText('Create Subfranchise' if account_id else 'Create Franchise')
         active = current is not None and current[3] != 'complete'
-        self.creation_fields.setVisible(bool(niche or account_id or active))
+        private_id = private_project_id(selection)
+        private_active = any(row['id'] == private_id and row['state'] != 'complete'
+                             for row in self._private_projects)
+        self.creation_fields.setVisible(bool(niche or account_id or active or private_active))
+        self.private_creation_actions.setVisible(private_active)
         if getattr(self, '_creation_field_scope', None) != selection:
             self._creation_field_scope = selection
             self.creation_name.clear()
@@ -2254,8 +2285,8 @@ class WorkspaceWindow(QMainWindow):
                 if widget.text() != value:
                     with QSignalBlocker(widget):
                         widget.setText(value)
-        self.start_research.setText('Research my idea' if selected_account else
-                                    'Research opportunities' if discovery else 'Start integrated research')
+        self.start_research.setText('Research My Idea' if selected_account else
+                                    'Research' if discovery else 'Start integrated research')
         self.start_research.setVisible(is_research and not live)
         self.manage_account_research.setVisible(bool(selected_account) and not live)
         self.resume_research.setVisible(is_research and status in {'failed', 'interrupted'})
@@ -2990,12 +3021,19 @@ class WorkspaceWindow(QMainWindow):
                 return
         try:
             parent_id = account_selection_id(selection)
+            private_id = private_project_id(selection)
             current = self._current_project(selection) if not parent_id else None
             if parent_id:
                 parent = self.host.income_accounts.get(parent_id)
                 if not parent:
                     raise ValueError('The parent franchise is unavailable.')
                 niche_id = parent['niche_id']
+            elif private_id:
+                project = self.host.private_projects.get(private_id)
+                if project['state'] == 'complete':
+                    raise ValueError('Reopen the completed project before adding a subfranchise.')
+                parent_id = private_id
+                niche_id = self.host.income_accounts.get(project['account_id'])['niche_id']
             elif current:
                 if current[3] == 'complete':
                     raise ValueError('Reopen the finished project before adding a subfranchise.')
@@ -3014,6 +3052,21 @@ class WorkspaceWindow(QMainWindow):
                 self.account_choice.setCurrentIndex(self.account_choice.findData(ident))
         except (OSError, ValueError, sqlite3.Error) as error:
             self.notice.setText('Could not create account: ' + str(error)[:400])
+            self.notice.show()
+
+    def _new_private_subproject(self):
+        from datetime import datetime, timedelta, timezone
+        ident = private_project_id(self.workspace_state['selection'])
+        if not ident:
+            return
+        try:
+            due = datetime.now(timezone.utc).date() + timedelta(days=int(self._load_project_days()))
+            child = self.host.private_projects.create_child(
+                ident, self.creation_name.text().strip() or 'Empty project',
+                due=due.isoformat(), notes=self.creation_idea.toPlainText())
+            self._open_private_project(child)
+        except (OSError, ValueError, OverflowError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
             self.notice.show()
 
     def _new_project(self, *, nested=False, for_account=False):

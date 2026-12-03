@@ -141,7 +141,7 @@ def build_evidence(host, account):
     franchises = host.income_accounts.list()
     if any(row.get('parent_id') for row in franchises):
         records, _ = host.coordinator._catalog()
-        graph = FranchiseHierarchy(records.values(), franchises)
+        graph = FranchiseHierarchy([*records.values(), *host.income_accounts.private_hierarchy_records()], franchises)
         children = {}
         for ident, parent in graph.parents.items():
             children.setdefault(parent, []).append(ident)

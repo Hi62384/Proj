@@ -376,7 +376,7 @@ def move_project(repo, selection, parent_id, *, accounts, expected_sha256):
         if previous == parent_id:
             return {}
         projects[meta['id']] = dict(meta, **fields)
-        FranchiseHierarchy(projects.values(), franchises)
+        FranchiseHierarchy([*projects.values(), *accounts.private_hierarchy_records()], franchises)
         history = meta.get('relocation_history', [])
         if not isinstance(history, list):
             raise ValueError('The relocation history is invalid. Review it before moving this project.')

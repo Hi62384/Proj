@@ -204,7 +204,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             selection = 'business_portfolio/niches/demo'
             self.assertTrue(window.select(selection))
             self.assertFalse(window.discovery_settings.isHidden())
-            self.assertEqual(window.start_research.text(), 'Research opportunities')
+            self.assertEqual(window.start_research.text(), 'Research')
             window.discovery_budget.setText('45.50')
             window.discovery_days.setText('17')
             with patch.object(window, '_ask_idea', return_value=('', True)), patch.object(
@@ -1001,10 +1001,15 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertFalse(window.conversation_panel.isHidden())
             self.assertFalse(window.conversation_panel.private_notice.isHidden())
             private.state.setCurrentIndex(private.state.findData('working'))
+            private.progress.setValue(35)
+            private.platforms.setText('Godot, GitHub')
             private.notes.setPlainText('Private acceptance evidence')
             private.save.click()
             window.sync()
             self.assertIn('Working', window.tree.currentItem().text(0))
+            self.assertIn('35% estimated', window.tree.currentItem().text(0))
+            self.assertEqual(window.tree.currentItem().data(0, ROLE + 5),
+                             ('finite', ['Godot', 'GitHub']))
             private.notes.setPlainText('Private acceptance evidence with pending notes')
             host.communications.save_assignment(account, followup[0], 'Changed terms', '2030-02-03')
             window._sync_account_tree()
@@ -1019,6 +1024,17 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(window.workspace_state['selection'], selection)
             self.assertEqual(private.notes.toPlainText(), 'Private acceptance evidence with pending notes')
             self.assertEqual(len(host.private_projects.list()), 1)
+            self.assertFalse(window.private_creation_actions.isHidden())
+            window.creation_name.setText('Assignment follow-up')
+            window.creation_idea.setPlainText('Keep this inside the private workspace.')
+            window._new_private_subproject()
+            self.assertEqual(window.tree.currentItem().parent().data(0, ROLE), selection)
+            self.assertEqual(private.title.text(), 'Assignment follow-up')
+            self.assertEqual(private.notes.toPlainText(), 'Keep this inside the private workspace.')
+            window.creation_name.setText('Ongoing support')
+            previous = window.workspace_state['selection']
+            window._new_income_account()
+            self.assertEqual(window.tree.currentItem().parent().data(0, ROLE), previous)
             window._test_close()
 
     def test_private_project_can_start_and_display_background_draft(self):

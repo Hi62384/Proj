@@ -6,6 +6,10 @@ Franchises retain their existing account IDs and storage. Structural moves do no
 rename project folders or move conversations. On franchise-owned project completion,
 direct subfranchises move to the nearest surviving parent with the relocation recorded
 in the completion journal. Historical ledger entries retain their original attribution.
+Private assignment and delivery projects can also contain private subprojects and
+subfranchises. Their estimates and instructions stay in local controller storage.
+Private project completion records child outcomes and relocates continuing franchises
+in the same transaction as the completion event.
 
 FREE CANDY (BOOK-001) remains a standalone project. The migration assigns a planning
 deadline of December 24, 2026 without changing its publishing phase or evidence.

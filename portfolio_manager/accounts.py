@@ -13,6 +13,16 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+def private_hierarchy_records(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_account_projects'").fetchone():
+        return []
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(private_account_projects)')}
+    parent = 'COALESCE(p.parent_id,p.account_id)' if 'parent_id' in columns else 'p.account_id'
+    return [dict(row) for row in db.execute(f"""SELECT p.id, a.niche_id, p.state,
+        {parent} AS parent_id FROM private_account_projects p
+        JOIN income_accounts a ON p.account_id=a.id WHERE p.state!='complete'""")]
+
+
 def normalize_platform_tags(platforms):
     tags = {}
     if not isinstance(platforms, (list, tuple)) or not all(isinstance(tag, str) for tag in platforms):
@@ -73,7 +83,7 @@ class Accounts:
                         raise ValueError('Resume the parent project completion before adding a subfranchise.')
                 franchises = [dict(row) for row in db.execute('SELECT id, niche_id, parent_id FROM income_accounts')]
                 franchises.append(dict(id=ident, niche_id=niche_id, parent_id=parent_id))
-                FranchiseHierarchy(projects.values(), franchises)
+                FranchiseHierarchy([*projects.values(), *private_hierarchy_records(db)], franchises)
             if reuse_existing:
                 matches = [row['id'] for row in db.execute(
                     'SELECT id, title FROM income_accounts WHERE niche_id=? AND parent_id IS ?', (niche_id, parent_id))
@@ -87,6 +97,10 @@ class Accounts:
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                        (ident, niche_id, title, purpose, 'planning', json.dumps(tags), _now(), parent_id))
         return ident
+
+    def private_hierarchy_records(self):
+        with self.coordinator._database() as db:
+            return private_hierarchy_records(db)
 
     def list(self, niche_id=None):
         with self.coordinator._database() as db:
@@ -123,7 +137,7 @@ class Accounts:
                     (portfolio / '.local/account_completions' / parent_id / 'completion.json').exists()):
                 raise ValueError('Select an active project with no pending completion.')
             record['parent_id'] = parent_id
-            FranchiseHierarchy(projects.values(), franchises.values())
+            FranchiseHierarchy([*projects.values(), *private_hierarchy_records(db)], franchises.values())
             db.execute('UPDATE income_accounts SET parent_id=? WHERE id=?', (parent_id, ident))
             payload = json.dumps({'from': expected_parent, 'to': parent_id})
             db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',

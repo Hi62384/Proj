@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+                               QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
 from .record_form import edit_record
@@ -47,6 +47,14 @@ class PrivateProjectPanel(QWidget):
         for key, label in STATES.items():
             self.state.addItem(label, key)
         form.addRow('Status', self.state)
+        self.progress = QSpinBox()
+        self.progress.setRange(-1, 99)
+        self.progress.setSpecialValueText('Unknown')
+        self.progress.setSuffix('%')
+        form.addRow('Progress estimate', self.progress)
+        self.platforms = QLineEdit()
+        self.platforms.setPlaceholderText('Platforms, comma-separated')
+        form.addRow('Platform tags', self.platforms)
         self.notes = QPlainTextEdit()
         self.notes.setAccessibleName('Private project notes and evidence')
         self.notes.setPlaceholderText('Tasks, progress, delivery evidence, and next step')
@@ -144,6 +152,9 @@ class PrivateProjectPanel(QWidget):
         self.title.setText(record['title'])
         self.due.setText(record['due_date'] or '')
         self.state.setCurrentIndex(self.state.findData(record['state']))
+        estimate = record['progress_percent']
+        self.progress.setValue(-1 if estimate is None else estimate)
+        self.platforms.setText(', '.join(record['platform_tags']))
         self.notes.setPlainText(record['notes'])
         self._show_source()
         self.save.setEnabled(True)
@@ -406,6 +417,8 @@ class PrivateProjectPanel(QWidget):
             result = self.store.save(self.ident, revision=record['revision'], title=self.title.text(),
                             due=self.due.text().strip(), state=self.state.currentData(),
                             notes=self.notes.toPlainText(),
+                            progress=self.progress.value(),
+                            platforms=[tag.strip() for tag in self.platforms.text().split(',') if tag.strip()],
                             accept_assignment=record['latest_version'] if accept else None)
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error))

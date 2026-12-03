@@ -56,6 +56,13 @@ class PrivateProjects:
                 if legacy:
                     db.execute('INSERT INTO private_account_projects SELECT * FROM mailbox_project_migration')
                     db.execute('DROP TABLE mailbox_project_migration')
+                columns = {row['name'] for row in db.execute('PRAGMA table_info(private_account_projects)')}
+                if 'parent_id' not in columns:
+                    db.execute('ALTER TABLE private_account_projects ADD COLUMN parent_id TEXT')
+                if 'progress_percent' not in columns:
+                    db.execute('ALTER TABLE private_account_projects ADD COLUMN progress_percent INTEGER')
+                if 'platform_tags' not in columns:
+                    db.execute("ALTER TABLE private_account_projects ADD COLUMN platform_tags TEXT NOT NULL DEFAULT '[]'")
                 # Preserve previously completed private work before hiding it from active navigation.
                 timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 for row in db.execute("SELECT * FROM private_account_projects WHERE state='complete'").fetchall():
@@ -116,8 +123,24 @@ class PrivateProjects:
         if not self.available:
             return []
         with self.coordinator._database() as db:
-            return [dict(row) for row in db.execute("""SELECT id, account_id, title, due_date, state
+            return [dict(row, platform_tags=json.loads(row['platform_tags'])) for row in db.execute("""
+                SELECT id, account_id, title, due_date, state, parent_id, progress_percent, platform_tags
                 FROM private_account_projects ORDER BY title COLLATE NOCASE,id""")]
+
+    def create_child(self, parent_id, title, *, due, notes=''):
+        self._require_private_storage()
+        title, due = _title(title), _due(due)
+        if not due or not isinstance(notes, str) or len(notes) > 20_000:
+            raise ValueError('Provide a deadline and up to 20,000 characters of initial instructions.')
+        with self.coordinator._database(write=True) as db:
+            parent = db.execute("SELECT account_id FROM private_account_projects WHERE id=? AND state!='complete'",
+                                (parent_id,)).fetchone()
+            if not parent:
+                raise ValueError('Select an active private parent project.')
+            ident = self._insert(db, parent['account_id'], None, title, due, 'owner-created')
+            db.execute('UPDATE private_account_projects SET parent_id=?,notes=? WHERE id=?',
+                       (parent_id, notes, ident))
+        return ident
 
     def get(self, ident):
         self._require_private_storage()
@@ -127,10 +150,12 @@ class PrivateProjects:
                 raise ValueError('The private project is unavailable.')
             if row['thread_key'] is None:
                 delivery = db.execute('SELECT * FROM contract_deliveries WHERE project_id=?', (ident,)).fetchone()
-                return {**dict(row), 'delivery': dict(delivery) if delivery else None,
+                return {**dict(row), 'platform_tags': json.loads(row['platform_tags']),
+                        'delivery': dict(delivery) if delivery else None,
                         'latest_version': row['source_version']}
             source = self._source(db, row['account_id'], row['thread_key'])
-            return {**dict(row), 'latest_title': source['title'], 'latest_due': source['due_date'],
+            return {**dict(row), 'platform_tags': json.loads(row['platform_tags']),
+                    'latest_title': source['title'], 'latest_due': source['due_date'],
                     'latest_version': _version(source)}
 
     def work_folder(self, ident):
@@ -181,20 +206,24 @@ class PrivateProjects:
             except (OSError, ValueError):
                 pass  # The account remains available; opening its files reports the problem.
 
-    def save(self, ident, *, revision, title, due, state, notes, accept_assignment=None):
+    def save(self, ident, *, revision, title, due, state, notes, accept_assignment=None, progress=None, platforms=None):
         self._require_private_storage()
         title, due = _title(title), _due(due)
         if state not in STATES or not isinstance(notes, str) or len(notes) > 20_000:
             raise ValueError('Choose a project status and use up to 20,000 characters for private notes.')
         if state == 'complete' and not notes.strip():
             raise ValueError('Save the result and its evidence in private notes before completing the project.')
+        if progress is not None and (type(progress) is not int or not -1 <= progress <= 99):
+            raise ValueError('Use a progress estimate between 0 and 99, or leave it unknown.')
+        from .accounts import normalize_platform_tags
+        tags = json.dumps(normalize_platform_tags(platforms)) if platforms is not None else None
         with self.coordinator._database(write=True) as db:
             row = db.execute('SELECT * FROM private_account_projects WHERE id=?', (ident,)).fetchone()
             if not row or row['revision'] != revision:
                 raise ValueError('The project changed. Reload it before saving.')
             if (state == 'complete') != (row['state'] == 'complete') and self._active_draft(db, ident):
                 raise ValueError('Stop the private draft and wait for it to finish before changing completion status.')
-            if row['thread_key'] is None and state == 'complete':
+            if row['thread_key'] is None and state == 'complete' and row['source_version'] != 'owner-created':
                 accepted = db.execute("""SELECT 1 FROM contract_deliveries
                                          WHERE project_id=? AND acceptance!=''""", (ident,)).fetchone()
                 if not accepted:
@@ -206,14 +235,33 @@ class PrivateProjects:
                     raise ValueError('The assignment changed again. Review the new version before saving.')
                 version = accept_assignment
                 due = source['due_date']
-            db.execute("""UPDATE private_account_projects SET title=?,due_date=?,state=?,notes=?,
+            estimate = row['progress_percent'] if progress is None else (None if progress == -1 else progress)
+            tags = row['platform_tags'] if tags is None else tags
+            db.execute("""UPDATE private_account_projects SET title=?,due_date=?,state=?,notes=?,progress_percent=?,
+                          platform_tags=?,
                           source_version=?,revision=revision+1 WHERE id=?""",
-                       (title, due, state, notes, version, ident))
+                       (title, due, state, notes, estimate, tags, version, ident))
+            if row['state'] == 'complete' and state != 'complete' and row['parent_id']:
+                if not db.execute("SELECT 1 FROM private_account_projects WHERE id=? AND state!='complete'",
+                                  (row['parent_id'],)).fetchone():
+                    db.execute('UPDATE private_account_projects SET parent_id=NULL WHERE id=?', (ident,))
             if state == 'complete':
+                if db.execute("SELECT 1 FROM private_account_projects WHERE parent_id=? AND state!='complete'",
+                              (ident,)).fetchone():
+                    raise ValueError('Finish active subprojects before completing this project.')
+                destination = row['parent_id'] or row['account_id']
+                relocations = [{'id': child['id'], 'from': ident, 'to': destination}
+                               for child in db.execute('SELECT id FROM income_accounts WHERE parent_id=?', (ident,))]
+                db.execute('UPDATE income_accounts SET parent_id=? WHERE parent_id=?', (destination, ident))
                 timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 payload = {'id': ident, 'title': title, 'due_date': due, 'notes': notes,
                            'source_version': version, 'thread_key': row['thread_key'],
+                           'parent_project': row['parent_id'], 'franchise_relocations': relocations,
+                           'platform_tags': json.loads(tags),
                            'revision': revision + 1, 'completed_at': timestamp}
+                payload['completed_children'] = [dict(child) for child in db.execute(
+                    """SELECT id,title,revision FROM private_account_projects
+                       WHERE parent_id=? AND state='complete' ORDER BY id""", (ident,))]
                 db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
                            (row['account_id'], f'private-completed:{ident}:{revision + 1}',
                             'private_project_completed', json.dumps(payload, ensure_ascii=False, sort_keys=True), timestamp))

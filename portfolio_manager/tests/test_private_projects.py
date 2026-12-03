@@ -13,6 +13,37 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class PrivateProjectTests(unittest.TestCase):
+    def test_private_subprojects_and_franchises_survive_parent_completion(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            host = ManagerHost(repo, root / 'state')
+            try:
+                owner = host.income_accounts.create('N-demo', 'Fixture')
+                parent = 'a' * 32
+                with host.coordinator._database(write=True) as db:
+                    host.private_projects._insert(db, owner, None, 'Seed project', '2030-04-01', 'owner-created')
+                    parent = db.execute('SELECT id FROM private_account_projects').fetchone()['id']
+                child = host.private_projects.create_child(parent, 'Child', due='2030-04-01', notes='Private idea')
+                franchise = host.income_accounts.create('N-demo', 'Continuing operation', parent_id=parent)
+                with self.assertRaisesRegex(ValueError, 'Finish active subprojects'):
+                    host.private_projects.save(parent, revision=0, title='Seed project', due='2030-04-01',
+                                               state='complete', notes='Evidence')
+                host.private_projects.save(child, revision=0, title='Child', due='2030-04-01',
+                                           state='complete', notes='Child evidence')
+                host.private_projects.save(parent, revision=0, title='Seed project', due='2030-04-01',
+                                           state='complete', notes='Parent evidence')
+                self.assertEqual(host.income_accounts.get(franchise)['parent_id'], owner)
+                outcomes = {row['id']: row for row in host.income_accounts.completed_private_projects(owner)}
+                self.assertEqual(outcomes[parent]['completed_children'][0]['id'], child)
+                self.assertEqual(outcomes[child]['notes'], 'Child evidence')
+                host.private_projects.save(child, revision=1, title='Child', due='2030-04-01',
+                                           state='working', notes='Follow-up')
+                self.assertIsNone(host.private_projects.get(child)['parent_id'])
+            finally:
+                host.close()
+
     def test_controller_restart_recovers_interrupted_file_move(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

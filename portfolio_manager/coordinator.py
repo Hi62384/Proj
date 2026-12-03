@@ -614,7 +614,9 @@ class Coordinator:
         from .development import DevelopmentError, DevelopmentScope
         try:
             scope = DevelopmentScope.discover(self.repo, folder)
-        except (DevelopmentError, TypeError, OSError) as error:
+        except DevelopmentError as error:
+            raise CoordinatorError(str(error)) from error
+        except (TypeError, OSError) as error:
             raise CoordinatorError('Choose a tracked source folder with supported tests') from error
         with self._database(write=True) as db:
             lease = self._lease(db, worker_id, lease_token)

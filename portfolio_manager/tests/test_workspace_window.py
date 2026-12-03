@@ -488,7 +488,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             window._test_close()
 
     def test_contract_tracker_displays_selected_accounts_saved_research(self):
-        from PySide6.QtWidgets import QDialog, QPlainTextEdit
+        from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import contract_fixture
         with TemporaryDirectory() as temp:
@@ -500,8 +500,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
             def inspect(report_dialog):
                 self.assertEqual(report_dialog.findChild(QPlainTextEdit).toPlainText(), 'Saved fixture findings')
+                self.assertIn('failed', report_dialog.findChild(QLabel).text())
                 return 0
-            with patch.object(window.host.research, 'latest', return_value={'report': 'Saved fixture findings'}) as latest, \
+            with patch.object(window.host.research, 'latest', return_value={'report': 'Saved fixture findings', 'status': 'failed'}) as latest, \
                  patch.object(QDialog, 'exec', inspect):
                 dialog._view_research()
             latest.assert_called_once_with(account.replace('-', ':', 1))

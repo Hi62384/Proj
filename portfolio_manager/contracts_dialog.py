@@ -130,6 +130,12 @@ class ContractsDialog(QDialog):
         dialog.setWindowTitle('Latest account research')
         dialog.resize(700, 500)
         layout = QVBoxLayout(dialog)
+        status = QLabel('Research status: ' + str(row.get('status') or 'unknown') +
+                        ' · Updated: ' + str(row.get('updated_at') or 'unknown') +
+                        '\nReview source evidence and current availability before relying on findings.')
+        status.setTextFormat(Qt.TextFormat.PlainText)
+        status.setWordWrap(True)
+        layout.addWidget(status)
         text = QPlainTextEdit()
         text.setReadOnly(True)
         text.setAccessibleName('Saved account research report')

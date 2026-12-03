@@ -838,6 +838,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('(UTC)', window.deadline_label.text())
             self.assertIn('Fixture schedule depends', window.deadline_rationale.text())
             self.assertIn('unverified', window.deadline_rationale.text())
+            self.assertTrue(window.select(parent['path']))
+            self.assertTrue(window.deadline_rationale.isHidden())
+            self.assertNotIn('Fixture schedule depends', window.deadline_rationale.text())
             window._test_close()
 
     def test_working_projects_persist_and_open_in_tree(self):

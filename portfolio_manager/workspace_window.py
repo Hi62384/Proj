@@ -987,6 +987,9 @@ class WorkspaceWindow(QMainWindow):
                 label += ' · Due ' + meta['due_date']
                 if meta['due_date'] < time.strftime('%Y-%m-%d', time.gmtime()):
                     label += ' · Overdue'
+            else:
+                label += ' · No deadline'
+                tooltip += '\nNo deadline set'
             if meta.get('work_state') == 'blocked':
                 label += ' · Blocked'
         return label, tooltip, ('finished' if stage == 'complete' else 'finite', _project_platforms(meta))
@@ -1918,7 +1921,7 @@ class WorkspaceWindow(QMainWindow):
             details = [priority, status.title(),
                        f'{milestone:g}% of milestone weight verified' if milestone is not None else '',
                        'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
-                       ('Overdue ' if due < today else 'Due ') + due if due else '',
+                       ('Overdue ' if due < today else 'Due ') + due if due else ('No deadline' if not finished else ''),
                        parent['title'] if parent else '', ', '.join(dict.fromkeys(platforms)),
                        'Updated ' + meta['last_reviewed'] if meta.get('last_reviewed') else '',
                        meta.get('next_action', '') if status == 'blocked' else '']

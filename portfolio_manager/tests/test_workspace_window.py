@@ -962,6 +962,19 @@ class WorkspaceWindowTests(unittest.TestCase):
                              next(row for row in window._working_rows(set()) if row[1] == parent['id'])[5])
             window._test_close()
 
+    def test_project_without_deadline_is_identified_in_tree(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            record = _record(repo, 'DEMO-096')
+            window = self._open_window(repo, root / 'state')
+            self.assertTrue(window.select(record.relative_to(repo).as_posix()))
+            meta = window._current_project()[2]
+            label, tooltip, _ = window._project_tree_details(meta, '', 'working_phase_2')
+            self.assertIn('No deadline', label)
+            self.assertIn('No deadline set', tooltip)
+            window._test_close()
+
     def test_nested_progress_counts_each_project_once(self):
         from portfolio_manager.workspace_window import hierarchy_project_progress
         projects = {'P': {'id': 'P', 'workflow_version': 3, 'project_phase': 'working_phase_2'},

@@ -189,6 +189,7 @@ class IsolatedWorkspace(Workspace):
                     if context != {'project_id': project_id, 'task_id': claim['task_id'],
                                    'record_sha256': claim['record_sha256']}:
                         continue
+                    copied = False
                     for draft in sorted(DRAFTS):
                         source = safe_path(prior_root, (previous / 'workspace' / draft).relative_to(prior_root).as_posix())
                         if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
@@ -201,7 +202,9 @@ class IsolatedWorkspace(Workspace):
                         (root / name).write_bytes(raw)
                         paths.add(name)
                         total += len(raw)
-                    break
+                        copied = True
+                    if copied:
+                        break
                 except (OSError, ValueError, TypeError, json.JSONDecodeError):
                     continue
         if isinstance(claim.get('task_id'), str):

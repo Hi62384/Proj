@@ -106,8 +106,14 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(_call(resumed, 'read', 'interrupted-result.md')['content'], 'Unverified draft\n')
         with self.assertRaises(ValueError):
             _call(resumed, 'write', 'interrupted-result.md', 'changed', 'new')
+        again = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
+        self.assertEqual(_call(again, 'read', 'interrupted-result.md')['content'], 'Unverified draft\n')
         other = IsolatedWorkspace(self.repo, self.private, {**claim, 'task_id': 'task-2'}, self.cancelled)
         self.assertNotIn('interrupted-result.md', _call(other, 'list')['paths'])
+        self.record.write_text(self.record.read_text(encoding='utf-8') + 'New decision.\n', encoding='utf-8')
+        changed = {**claim, 'record_sha256': hashlib.sha256(self.record.read_bytes()).hexdigest()}
+        changed_workspace = IsolatedWorkspace(self.repo, self.private, changed, self.cancelled)
+        self.assertNotIn('interrupted-result.md', _call(changed_workspace, 'list')['paths'])
 
     def test_only_staged_outputs_can_change(self):
         workspace = IsolatedWorkspace(self.repo, self.private, self.claim, self.cancelled)

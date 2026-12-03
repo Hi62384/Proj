@@ -26,6 +26,8 @@ Ongoing accounts appear below their niche with their owned projects and nested w
 
 Project and account platform tags are editable. Existing planning, supported, and verified platform fields remain separate from the tags.
 
+Select an ongoing account and open **Private account notes…** to record strategies, research, lessons, commitments, opportunities, priorities, links, and other context. Notes are stored outside the checkout; edits and resolve/reopen actions append revisions, and the dialog displays the revision history. Notes are not automatically sent to Codex. During **Manage account**, the disclosure dialog can show up to five active note excerpts of 600 characters each; their text is sent only if the owner selects that section. Obvious credential patterns are excluded, but the owner must review the text for other private information.
+
 The Working Projects panel also shows managed worker state, the active task and worker, and the latest saved task checkpoint when available. Queued and waiting work can be filtered separately. These details come from the background coordinator snapshot and may briefly lag an update.
 
 Research can record an estimated total effort in hours separately from the calendar deadline, or leave it unknown. The project details and Working Projects panel label it as an estimate. **Edit effort…** lets the owner revise or clear it; revisions are retained in the project record and do not change the deadline.

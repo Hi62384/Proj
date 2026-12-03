@@ -787,6 +787,9 @@ class WorkspaceWindow(QMainWindow):
         self.edit_account_platforms = QPushButton('Edit account platform tags')
         self.edit_account_platforms.clicked.connect(self._edit_account_tags)
         accounts_layout.addRow(self.edit_account_platforms)
+        self.account_notes = QPushButton('Private account notes…')
+        self.account_notes.clicked.connect(self._open_account_notes)
+        accounts_layout.addRow(self.account_notes)
         self.new_account = QPushButton('New ongoing account')
         self.new_account.clicked.connect(self._new_income_account)
         accounts_layout.addRow(self.new_account)
@@ -2261,7 +2264,8 @@ class WorkspaceWindow(QMainWindow):
         layout.addWidget(scroll, 1)
         choices = {}
         titles = {'history': 'Completed work', 'commitments': 'Private workload counts',
-                  'content': 'Content performance', 'finances': 'Financial indicators'}
+                  'content': 'Content performance', 'finances': 'Financial indicators',
+                  'notes': 'Private account notes (text will be sent to Codex)'}
         for section, values in evidence.items():
             choice = choices[section] = QCheckBox(titles[section])
             section_layout.addWidget(choice)
@@ -2270,7 +2274,8 @@ class WorkspaceWindow(QMainWindow):
                 if type(value) is bool:
                     value = 'Yes' if value else 'No'
                 elif isinstance(value, list):
-                    value = ', '.join(value) or 'None recorded'
+                    value = ('\n'.join(f"{item['category']}: {item['text']}" for item in value)
+                             if section == 'notes' else ', '.join(value)) or 'None recorded'
                 lines.append(f"{key.replace('_', ' ').capitalize()}  {value}")
             details = QLabel('\n'.join(lines))
             details.setTextFormat(Qt.TextFormat.PlainText)
@@ -2550,6 +2555,7 @@ class WorkspaceWindow(QMainWindow):
         account = self.host.income_accounts.get(ident) if ident else None
         self.account_history.setVisible(account is not None)
         self.edit_account_platforms.setEnabled(account is not None)
+        self.account_notes.setEnabled(account is not None and self.host.account_notes.available)
         if account is None:
             return
         lines = [account['title'], 'Status: ' + account['status']]
@@ -2573,6 +2579,16 @@ class WorkspaceWindow(QMainWindow):
             if isinstance(record, str) and record:
                 lines.extend(('', 'Completed project record:', record))
         self.account_history.setPlainText('\n'.join(lines))
+
+    def _open_account_notes(self):
+        account = self.account_choice.currentData()
+        if account:
+            from .account_notes_dialog import AccountNotesDialog
+            dialog = AccountNotesDialog(self, self.host.account_notes, account)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
 
     def _open_completed_account_files(self):
         account = self.account_choice.currentData()

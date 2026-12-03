@@ -5,6 +5,7 @@ from .content_history import METRICS
 
 
 FIELDS = {
+    'notes': {'items': list},
     'history': {'completed_projects': int},
     'commitments': {'unreviewed_messages': int, 'open_private_projects': int,
                     'overdue_private_projects': int, 'assignments_without_project': int},
@@ -32,6 +33,14 @@ def checked_evidence(value):
                 valid = type(item) is bool
             elif rule is int:
                 valid = type(item) is int and 0 <= item <= 10_000_000
+            elif section == 'notes' and key == 'items':
+                from .account_notes import CATEGORIES
+                from .runner import SENSITIVE_TEXT
+                valid = (isinstance(item, list) and len(item) <= 5 and all(
+                    isinstance(note, dict) and set(note) == {'category', 'text'}
+                    and note['category'] in CATEGORIES and isinstance(note['text'], str)
+                    and 0 < len(note['text']) <= 600 and not SENSITIVE_TEXT.search(note['text'])
+                    for note in item))
             elif key == 'measured_metrics':
                 valid = (isinstance(item, list) and len(item) <= len(rule)
                          and all(isinstance(metric, str) and metric in rule for metric in item))
@@ -64,6 +73,14 @@ def build_evidence(host, account):
     evidence['commitments'] = {'unreviewed_messages': unread, 'open_private_projects': projects['open_count'],
                                'overdue_private_projects': projects['overdue_count'] or 0,
                                'assignments_without_project': unlinked}
+    notes = [{'category': row['category'], 'text': row['body'][:600]}
+             for row in host.account_notes.list(account) if row['status'] == 'active'][:5]
+    if notes:
+        from .runner import SENSITIVE_TEXT
+        # Never offer an obvious credential for disclosure; the owner still reviews all remaining text.
+        notes = [note for note in notes if not SENSITIVE_TEXT.search(note['text'])]
+        if notes:
+            evidence['notes'] = {'items': notes}
     if host.content_history.supports(account):
         platforms = host.content_history.summary(account)
         comparable, growing = host.content_history.progression(account)

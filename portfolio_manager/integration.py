@@ -29,6 +29,7 @@ class ManagerHost:
     def __init__(self, repo, directory):
         from .account_browsers import AccountBrowsers
         from .accounts import Accounts
+        from .account_notes import AccountNotes
         from .applications import Applications
         from .account_scheduler import AccountScheduler
         from .coordinator import Coordinator
@@ -51,6 +52,7 @@ class ManagerHost:
         self.graphical = GraphicalWorkers(self.coordinator, self.resources)
         self.workspaces = ChatWorkspaces(self.coordinator)
         self.income_accounts = Accounts(self.coordinator)
+        self.account_notes = AccountNotes(self.income_accounts)
         self.content_history = ContentHistory(self.income_accounts)
         self.applications = Applications(self.coordinator)
         self.finances = Finances(self.income_accounts)

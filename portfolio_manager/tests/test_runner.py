@@ -472,6 +472,34 @@ class DispatchTests(unittest.TestCase):
               self._state()['FAKE-001']['milestones'][0]['status'] == 'completed')
         self.assertGreaterEqual(sum(project == 'FAKE-001' for project, _ in executor.claimed), 2)
 
+    def test_timeout_stops_retrying_when_draft_does_not_change(self):
+        class Stalled:
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                _call(workspace, 'write', 'result.md', 'Same partial draft\n', 'new')
+                cancelled.wait(4)
+                raise InterruptedError('Timed out')
+        worker = self.coordinator.register('demo', kind='background')
+        supervisor = self._supervisor(Stalled(), turn_timeout=.2)
+        first = self.coordinator.claim(worker['id'], project_id='FAKE-001')
+        supervisor._run_turn(worker['id'], first, threading.Event())
+        second = self.coordinator.claim(worker['id'], project_id='FAKE-001')
+        self.assertIsNotNone(second)
+        supervisor._run_turn(worker['id'], second, threading.Event())
+        self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'blocked')
+
+    def test_timeout_with_upload_proposal_does_not_automatically_retry(self):
+        class ProposedUpload:
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                _call(workspace, 'write', 'result.md', 'Partial draft\n', 'new')
+                workspace.upload_proposal = ('fixture scope', {}, 'fixture reason')
+                cancelled.wait(4)
+                raise InterruptedError('Timed out')
+        worker = self.coordinator.register('demo', kind='background')
+        supervisor = self._supervisor(ProposedUpload(), turn_timeout=.2)
+        claim = self.coordinator.claim(worker['id'], project_id='FAKE-001')
+        supervisor._run_turn(worker['id'], claim, threading.Event())
+        self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'blocked')
+
     def test_runtime_failure_pauses_worker_without_claiming_remaining_projects(self):
         class UnavailableRuntime:
             def run(self, *_):

@@ -27,6 +27,24 @@ def project_fixture(repo, project, content):
 
 
 class GraphicalRulesTests(unittest.TestCase):
+    def test_agent_export_stays_in_private_run_and_rejects_invalid_formats(self):
+        import threading
+        from portfolio_manager.worker_graphical import command
+        with TemporaryDirectory() as temp:
+            run = Path(temp)
+            result = Future(); result.set_result(b'\x89PNG\r\n\x1a\nfixture')
+            graphical = Mock()
+            graphical.agent_command.return_value = result
+            args = {'operation': 'export', 'x': 0, 'y': 0, 'key': '', 'text': 'png'}
+            saved = command(graphical, 'FAKE-001', args, threading.Event(), run)
+            path = run / 'graphical-exports' / saved['filename']
+            self.assertTrue(path.is_file())
+            self.assertEqual(path.read_bytes(), result.result())
+            self.assertNotIn(str(run), str(saved))
+            with self.assertRaisesRegex(ValueError, 'blend or png'):
+                command(graphical, 'FAKE-001', {**args, 'text': '../outside'}, threading.Event(), run)
+            self.assertEqual(graphical.agent_command.call_count, 1)
+
     def test_agent_sharing_is_opt_in_project_scoped_and_revocable(self):
         from concurrent.futures import ThreadPoolExecutor
         with TemporaryDirectory() as temp:
@@ -198,11 +216,22 @@ class BlenderDisplayTests(unittest.TestCase):
                 first_frame = workers.command('FAKE-001', 'screenshot').result(timeout=12)
                 self.assertTrue(first_frame.startswith(b'\x89PNG'))
                 if application == 'blender_render':
+                    import hashlib
+                    import threading
+                    from portfolio_manager.worker_graphical import command as agent_command
                     self.assertTrue(ready['read_only'])
                     self.assertEqual(first_frame[16:24], b'\x00\x00\x01\x40\x00\x00\x00\xf0')
                     self.assertGreater(len(first_frame), 1000)
                     with self.assertRaisesRegex(ValueError, 'rendered preview'):
                         workers.command('FAKE-001', 'key', key='Tab')
+                    workers.share_with_agent('FAKE-001', True)
+                    run_dir = root / 'state' / 'test-run'; run_dir.mkdir()
+                    output = agent_command(workers, 'FAKE-001',
+                        {'operation': 'export', 'x': 0, 'y': 0, 'key': '', 'text': 'png'}, threading.Event(), run_dir)
+                    exported = run_dir / 'graphical-exports' / output['filename']
+                    self.assertEqual(exported.read_bytes(), first_frame)
+                    self.assertEqual(output['sha256'], hashlib.sha256(first_frame).hexdigest())
+                    self.assertIn('unverified', output['status'])
                 else:
                     self.assertIn('document', ready['title'].casefold())
                     self.assertTrue(workers.command('FAKE-001', 'click', x=320, y=260).result(timeout=8)['input'])

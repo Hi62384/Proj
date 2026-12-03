@@ -27,6 +27,7 @@ class GraphicalSession:
         self.active = False
         self.accepts_input = True
         self.agent_shared = False
+        self.application = None
 
     def start(self, application, source, *, cpu_seconds=GRAPHICAL_LIMITS['graphical_cpu_seconds'][2],
               address_mib=GRAPHICAL_LIMITS['graphical_address_mib'][2], reduced=False):
@@ -133,6 +134,8 @@ class GraphicalSession:
             result = self._receive(7)
             if 'png' in result:
                 return b64decode(result['png'], validate=True)
+            if 'artifact' in result:
+                return b64decode(result['artifact'], validate=True)
             return result
         except Exception:
             self.close()
@@ -200,6 +203,7 @@ class GraphicalWorkers:
             if len(self.sessions) >= limits['effective_graphical']:
                 raise ValueError('The graphical worker limit is reached.')
             item = self.sessions[project] = GraphicalSession(self.distribution)
+            item.application = application
             item.action = item.executor.submit(item.start, application, source,
                                                 cpu_seconds=limits['graphical_cpu_seconds'],
                                                 address_mib=limits['graphical_address_mib'], reduced=limits['reduced'])
@@ -213,9 +217,13 @@ class GraphicalWorkers:
                 raise ValueError('This project has no active graphical worker.')
             if not item.action.done():
                 raise ValueError('This project’s graphical worker is busy.')
-            if operation not in {'screenshot', 'click', 'key', 'type'}:
+            if operation not in {'screenshot', 'click', 'key', 'type', 'export'}:
                 raise ValueError('Choose a supported graphical worker operation.')
-            if operation != 'screenshot' and not item.accepts_input:
+            if operation == 'export' and (set(arguments) != {'format'} or not (
+                    (item.application == 'blender' and arguments['format'] == 'blend') or
+                    (item.application == 'blender_render' and arguments['format'] == 'png'))):
+                raise ValueError('This graphical worker cannot export that output.')
+            if operation not in {'screenshot', 'export'} and not item.accepts_input:
                 raise ValueError('This worker shows a rendered preview.')
             item.action = item.executor.submit(item.run, {**arguments, 'operation': operation})
             return item.action
@@ -265,6 +273,11 @@ class GraphicalWorkers:
                 value = arguments.get('text')
                 valid = (set(arguments) == {'text'} and isinstance(value, str) and 0 < len(value) <= 1000
                          and value.isascii() and value.isprintable())
+            elif operation == 'export':
+                item = self.sessions[project]
+                valid = (set(arguments) == {'format'} and
+                         ((item.application == 'blender' and arguments['format'] == 'blend') or
+                          (item.application == 'blender_render' and arguments['format'] == 'png')))
             else:
                 valid = False
             if not valid:

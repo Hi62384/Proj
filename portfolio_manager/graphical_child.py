@@ -6,6 +6,7 @@ from pathlib import Path
 import resource
 import select
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -41,6 +42,28 @@ bpy.ops.render.render(write_still=True)
 
 def emit(value):
     print(json.dumps(value, separators=(',', ':')), flush=True)
+
+
+def export_file(kind, directory='/tmp'):
+    names = {'blend': 'portfolio-output.blend', 'png': 'portfolio-preview.png'}
+    if kind not in names:
+        raise ValueError('Choose a supported graphical output.')
+    path = Path(directory) / names[kind]
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, 'rb') as source:
+            before = os.fstat(source.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 0 < before.st_size <= 16 * 1024 * 1024:
+                raise ValueError('The graphical output is missing, linked, empty, or too large.')
+            data = source.read(16 * 1024 * 1024 + 1)
+            after = os.fstat(source.fileno())
+            if len(data) != before.st_size or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise ValueError('The graphical output changed while it was read.')
+    except OSError as error:
+        raise ValueError('The requested graphical output is unavailable.') from error
+    if kind == 'png' and not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('The rendered output is not a PNG.')
+    return base64.b64encode(data).decode('ascii')
 
 
 def screen_pixels():
@@ -122,9 +145,16 @@ def render_blender(resources):
     emit({'ready': True, 'read_only': True, 'width': 320, 'height': 240, **resources})
     frame = base64.b64encode(image).decode('ascii')
     for line in sys.stdin:
-        if json.loads(line).get('operation') != 'screenshot':
+        command = json.loads(line)
+        if command.get('operation') == 'export' and command.get('format') == 'png':
+            try:
+                emit({'artifact': export_file('png')})
+            except ValueError as error:
+                emit({'artifact_error': str(error)})
+        elif command.get('operation') == 'screenshot':
+            emit({'png': frame})
+        else:
             raise ValueError('This worker shows a rendered preview.')
-        emit({'png': frame})
 
 
 def main():
@@ -220,6 +250,12 @@ def main():
             operation = command.get('operation')
             if operation == 'screenshot':
                 emit({'png': screenshot()})
+                continue
+            if operation == 'export' and application == 'blender' and command.get('format') == 'blend':
+                try:
+                    emit({'artifact': export_file('blend')})
+                except ValueError as error:
+                    emit({'artifact_error': str(error)})
                 continue
             if operation == 'click':
                 x, y = command.get('x'), command.get('y')

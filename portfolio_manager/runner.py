@@ -613,7 +613,7 @@ class Supervisor:
 
             if self.graphical and self.graphical.shared_with_agent(claim['project_id']):
                 handlers[GRAPHICAL_TOOL_NAME] = (GRAPHICAL_TOOL, lambda args: graphical_command(
-                    self.graphical, claim['project_id'], args, cancelled))
+                    self.graphical, claim['project_id'], args, cancelled, workspace.run_dir))
             if handlers:
                 workspace.extra_tools = {name: spec for name, (spec, _) in handlers.items()}
                 workspace.call_extra = lambda name, args: handlers[name][1](args)

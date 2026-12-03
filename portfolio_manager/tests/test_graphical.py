@@ -39,6 +39,7 @@ class GraphicalRulesTests(unittest.TestCase):
             service.sessions['FAKE-001'] = SimpleNamespace(closing=failed, action=None, active=False,
                                                            executor=executor)
             self.assertTrue(service.busy('FAKE-001'))
+            self.assertIn('shutdown could not be confirmed', service.cleanup_error('FAKE-001'))
             executor.shutdown.assert_not_called()
             with self.assertRaisesRegex(ValueError, 'already has a graphical worker'):
                 service.start('FAKE-001', 'text', repo / 'business_portfolio/niches/demo/fake-001/work/fixture.txt')

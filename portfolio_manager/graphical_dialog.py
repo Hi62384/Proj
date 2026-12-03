@@ -128,12 +128,15 @@ class GraphicalDialog(QDialog):
                 self.status.setText(str(error)[:350])
         active = self.service.active(self.project)
         busy = self.service.busy(self.project)
+        cleanup_error = self.service.cleanup_error(self.project)
+        if cleanup_error:
+            self.status.setText(cleanup_error)
         if self.was_active and not busy:
             self.preview.setText('The private display is closed.')
             self.status.setText('Graphical worker stopped.')
         self.open.setEnabled(not busy)
         self.application.setEnabled(not busy)
-        self.stop.setEnabled(busy)
+        self.stop.setEnabled(busy and not cleanup_error)
         can_type = self.service.accepts_input(self.project)
         if active and not can_type and not self.was_active:
             self.status.setText('Software-rendered preview.')

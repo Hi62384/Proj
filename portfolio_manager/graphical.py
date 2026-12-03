@@ -235,6 +235,13 @@ class GraphicalWorkers:
             item = self.sessions.get(project)
             return bool(item and item.active and item.accepts_input and item.closing is None)
 
+    def cleanup_error(self, project):
+        with self.lock:
+            item = self.sessions.get(project)
+            if item and item.closing is not None and item.closing.done() and item.closing.exception() is not None:
+                return 'Worker shutdown could not be confirmed. Its slot remains reserved.'
+            return ''
+
     def stop(self, project):
         with self.lock:
             item = self.sessions.get(project)

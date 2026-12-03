@@ -79,7 +79,11 @@ class ProjectManagementTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         set_project_deadline(self.repo, path, '2030-03-04', expected_sha256=hashlib.sha256(original).hexdigest())
         changed, changed_body = build_browser.parse_project(path.read_text(encoding='utf-8'))
+        history = changed.pop('deadline_history')
         self.assertEqual(changed, dict(metadata, due_date='2030-03-04'))
+        self.assertEqual(history[0]['previous_due_date'], metadata['due_date'])
+        self.assertEqual((history[0]['due_date'], history[0]['actor'], history[0]['timezone']),
+                         ('2030-03-04', 'owner', 'UTC'))
         self.assertEqual(changed_body, body)
         self.assertTrue((path.parent / 'work/.gitkeep').is_file())
 

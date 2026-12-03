@@ -348,6 +348,13 @@ def _update_project_fields(repo, selection, expected_sha256, fields):
         meta, _ = build_browser.parse_project(original.decode('utf-8'), str(path))
         if meta.get('project_phase') == 'complete':
             raise ValueError('Reopen this finished project before editing its planning fields.')
+        if 'due_date' in fields and fields['due_date'] != meta.get('due_date'):
+            history = meta.setdefault('deadline_history', [])
+            if not isinstance(history, list):
+                raise ValueError('The project deadline history is invalid; review the record first.')
+            history.append({'previous_due_date': meta.get('due_date'), 'due_date': fields['due_date'],
+                            'timezone': 'UTC', 'actor': 'owner',
+                            'changed_at': datetime.now(timezone.utc).isoformat(timespec='seconds')})
         meta.update(fields)
         lines = original.splitlines(keepends=True)
         end = next(i for i in range(1, len(lines)) if lines[i].strip() == b'---')

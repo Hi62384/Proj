@@ -498,13 +498,17 @@ class WorkspaceWindowTests(unittest.TestCase):
             window = self._open_window(repo, root / 'state')
             account = window.host.income_accounts.create(niche, 'Contract account')
             dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
-            def inspect(report_dialog):
+            dialog.show()
+            with patch.object(window.host.research, 'latest_completed_report', return_value={'report': 'Saved fixture findings', 'status': 'complete'}) as latest:
+                dialog._view_research()
+                self.app.processEvents()
+                report_dialog = dialog._report_dialog
                 self.assertEqual(report_dialog.findChild(QPlainTextEdit).toPlainText(), 'Saved fixture findings')
                 self.assertIn('complete', report_dialog.findChild(QLabel).text())
-                return 0
-            with patch.object(window.host.research, 'latest_completed_report', return_value={'report': 'Saved fixture findings', 'status': 'complete'}) as latest, \
-                 patch.object(QDialog, 'show', inspect):
-                dialog._view_research()
+                self.assertEqual(report_dialog.windowModality(), Qt.WindowModality.NonModal)
+                self.assertTrue(dialog.isEnabled())
+                report_dialog.reject()
+                self.assertIsNone(dialog._report_dialog)
             latest.assert_called_once_with(account.replace('-', ':', 1))
             dialog.deleteLater()
             window._test_close()

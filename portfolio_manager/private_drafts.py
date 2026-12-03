@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 import re
+import stat
 import tempfile
 import threading
 import unicodedata
@@ -53,6 +54,10 @@ class PrivateDrafts:
                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, job_id TEXT NOT NULL,
                 status TEXT NOT NULL, detail TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
                 tests_run INTEGER NOT NULL, created_at TEXT NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS private_draft_applications (
+                project_id TEXT NOT NULL, job_id TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
+                status TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY(project_id, job_id, snapshot_sha256))''')
             db.execute("""UPDATE private_draft_jobs SET status='interrupted', detail=?
                           WHERE status IN ('queued','running')""",
                        ('The controller stopped before the draft was saved. Resume to continue.',))
@@ -281,6 +286,135 @@ class PrivateDrafts:
             row = db.execute('SELECT * FROM private_draft_checks WHERE project_id=? ORDER BY rowid DESC LIMIT 1',
                              (project_id,)).fetchone()
         return dict(row) if row else None
+
+    @staticmethod
+    def _apply_staging(root, job_id, name):
+        from .runner import _ensure_private_dir
+        folder = _ensure_private_dir(root / '.draft-apply' / job_id, root)
+        return folder / (hashlib.sha256(name.encode('utf-8')).hexdigest() + '.tmp')
+
+    def _application_target(self, root, job_id, name, raw, *, recover):
+        from portfolio_autopilot.codex_relay.config import safe_path
+        try:
+            return safe_path(root, name)
+        except ValueError as error:
+            if not recover or str(error) != 'Only ordinary, unlinked files are allowed':
+                raise
+            target = root.joinpath(*PurePosixPath(name).parts)
+            staged = self._apply_staging(root, job_id, name)
+            try:
+                target_stat, stage_stat = target.lstat(), staged.lstat()
+                if (not stat.S_ISREG(target_stat.st_mode) or not stat.S_ISREG(stage_stat.st_mode)
+                        or getattr(target_stat, 'st_file_attributes', 0) & 0x400
+                        or getattr(stage_stat, 'st_file_attributes', 0) & 0x400
+                        or target_stat.st_nlink != 2 or stage_stat.st_nlink != 2
+                        or not os.path.samestat(target_stat, stage_stat)
+                        or target_stat.st_size > 250000 or target.read_bytes() != raw):
+                    raise ValueError('The interrupted file requires manual review.')
+                # Remove only the manager's redundant staging link; target content remains in place.
+                staged.unlink()
+            except OSError:
+                raise ValueError('The interrupted file requires manual review.') from None
+            return safe_path(root, name)
+
+    def preview_application(self, project_id):
+        """Build an exact owner-reviewable snapshot; existing files are never replaced."""
+        from portfolio_autopilot.codex_relay.config import safe_path
+        project = self.projects.get(project_id)
+        if project['state'] == 'complete':
+            raise ValueError('Reopen this private project before adding draft files.')
+        row = self.latest(project_id)
+        check = self.latest_check(project_id)
+        if (not row or row['status'] != 'complete' or row['mode'] != 'files' or not check
+                or check['job_id'] != row['id'] or check['status'] != 'passed'):
+            raise ValueError('Run the draft’s isolated tests successfully before adding files.')
+        with self.coordinator._database() as db:
+            pending = db.execute('''SELECT 1 FROM private_draft_applications
+                WHERE project_id=? AND job_id=? AND snapshot_sha256=? AND status='pending' ''',
+                                 (project_id, row['id'], check['snapshot_sha256'])).fetchone() is not None
+        plan = self._file_plan(row['result'])
+        project_folder = self.projects.work_folder(project_id)
+        source = safe_path(project_folder, 'draft-files-' + row['id'] + '/DRAFT_NOTES.md').parent
+        recorded, files, total = [], [], 0
+        for name, _ in plan:
+            path = safe_path(source, name)
+            if not path.is_file() or path.stat().st_size > 250000:
+                raise ValueError('A draft file is missing or exceeds the size limit.')
+            raw = path.read_bytes()
+            total += len(raw)
+            if total > 500000 or b'\x00' in raw:
+                raise ValueError('The draft exceeds the supported text size.')
+            try:
+                text = raw.decode('utf-8')
+            except UnicodeError:
+                raise ValueError('Draft files must contain UTF-8 text.') from None
+            if SENSITIVE_TEXT.search(text):
+                raise ValueError('A draft file contains protected material.')
+            digest = hashlib.sha256(raw).hexdigest()
+            recorded.append((name, digest))
+            if name == 'DRAFT_NOTES.md':
+                continue
+            if PurePosixPath(name).parts[0].casefold().startswith('draft-files-'):
+                raise ValueError('Draft output cannot be written inside another draft folder.')
+            target = self._application_target(project_folder, row['id'], name, raw, recover=pending)
+            if target.exists() and (not target.is_file() or target.stat().st_size > 250000 or target.read_bytes() != raw):
+                raise ValueError('An existing project file differs from the draft. No files were replaced.')
+            files.append({'path': name, 'content': text, 'sha256': digest, 'exists': target.exists()})
+        snapshot = hashlib.sha256(json.dumps(recorded, ensure_ascii=False).encode('utf-8')).hexdigest()
+        if snapshot != check['snapshot_sha256']:
+            raise ValueError('The draft changed since testing. Run its isolated tests again.')
+        return {'project_id': project_id, 'job_id': row['id'], 'snapshot_sha256': snapshot, 'files': files}
+
+    def apply_files(self, project_id, *, job_id, snapshot_sha256):
+        """Add reviewed files once, with a durable journal for interrupted writes."""
+        from portfolio_autopilot.codex_relay.config import safe_path
+        from .runner import _ensure_private_dir
+        preview = self.preview_application(project_id)
+        if (preview['job_id'], preview['snapshot_sha256']) != (job_id, snapshot_sha256):
+            raise ValueError('The draft changed after review. Review it again.')
+        with self.coordinator._database(write=True) as db:
+            state = db.execute('SELECT state FROM private_account_projects WHERE id=?', (project_id,)).fetchone()
+            if not state or state['state'] == 'complete' or self.projects._active_draft(db, project_id):
+                raise ValueError('Reopen the project and stop its active draft before adding files.')
+            db.execute('''INSERT OR IGNORE INTO private_draft_applications
+                VALUES (?,?,?,'pending',?)''', (project_id, job_id, snapshot_sha256, _now()))
+        root = self.projects.work_folder(project_id)
+        with self.coordinator._database(write=True) as db:
+            state = db.execute('SELECT state FROM private_account_projects WHERE id=?', (project_id,)).fetchone()
+            if not state or state['state'] == 'complete' or self.projects._active_draft(db, project_id):
+                raise ValueError('The project changed. Reopen it and review the draft again.')
+            for item in preview['files']:
+                raw = item['content'].encode('utf-8')
+                target = self._application_target(root, job_id, item['path'], raw, recover=True)
+                _ensure_private_dir(target.parent, root)
+                temporary = self._apply_staging(root, job_id, item['path'])
+                owned_temporary = False
+                try:
+                    try:
+                        with temporary.open('xb') as output:
+                            owned_temporary = True
+                            output.write(raw)
+                            output.flush()
+                            os.fsync(output.fileno())
+                    except FileExistsError:
+                        if (temporary.is_symlink() or linked_input(temporary) or not temporary.is_file()
+                                or temporary.stat().st_nlink != 1 or temporary.stat().st_size > 250000
+                                or temporary.read_bytes() != raw):
+                            raise ValueError('The interrupted staging file requires manual review.') from None
+                        owned_temporary = True
+                    try:
+                        os.link(temporary, target)
+                    except FileExistsError:
+                        existing = safe_path(root, item['path'])
+                        if not existing.is_file() or existing.stat().st_size > 250000 or existing.read_bytes() != raw:
+                            raise ValueError('A project file changed. Existing files were not overwritten.') from None
+                finally:
+                    if owned_temporary:
+                        temporary.unlink(missing_ok=True)
+            db.execute('''UPDATE private_draft_applications SET status='complete', updated_at=?
+                WHERE project_id=? AND job_id=? AND snapshot_sha256=?''',
+                (_now(), project_id, job_id, snapshot_sha256))
+        return {'files': len(preview['files']), 'snapshot_sha256': snapshot_sha256}
 
     def _check_files(self, row, stop, *, verifier=None):
         from portfolio_autopilot.codex_relay.config import safe_path

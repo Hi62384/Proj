@@ -45,6 +45,49 @@ class PrivateDraftTests(unittest.TestCase):
                 self.assertEqual((result['status'], result['tests_run']), ('passed', 1))
                 self.assertIn('not independent', result['detail'])
                 self.assertEqual(drafts.latest_check(project)['snapshot_sha256'], result['snapshot_sha256'])
+                preview = drafts.preview_application(project)
+                self.assertEqual({item['path'] for item in preview['files']}, {'calc.py', 'test_calc.py'})
+                (source / 'calc.py').write_text('VALUE = 9\n', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'changed since testing'):
+                    drafts.apply_files(project, job_id=preview['job_id'], snapshot_sha256=preview['snapshot_sha256'])
+                (source / 'calc.py').write_bytes(b'VALUE = 2\n')
+                with host.coordinator._database(write=True) as db:
+                    db.execute("INSERT INTO private_draft_applications VALUES (?,?,?,'pending','fixture')",
+                               (project, preview['job_id'], preview['snapshot_sha256']))
+                project_folder = host.private_projects.work_folder(project)
+                staging = drafts._apply_staging(project_folder, preview['job_id'], 'calc.py')
+                staging.write_bytes(b'VALUE = 2\n')
+                os.link(staging, project_folder / 'calc.py')
+                self.assertEqual((project_folder / 'calc.py').stat().st_nlink, 2)
+                drafts.preview_application(project)
+                self.assertFalse(staging.exists())
+                self.assertEqual((project_folder / 'calc.py').stat().st_nlink, 1)
+                unexpected = drafts._apply_staging(project_folder, preview['job_id'], 'test_calc.py')
+                unexpected.write_bytes(b'Unrelated owner data')
+                with self.assertRaisesRegex(ValueError, 'staging file requires manual review'):
+                    drafts.apply_files(project, job_id=preview['job_id'], snapshot_sha256=preview['snapshot_sha256'])
+                self.assertEqual(unexpected.read_bytes(), b'Unrelated owner data')
+                unexpected.unlink()
+                link, attempts = os.link, []
+                def interrupt_second(source_file, target):
+                    attempts.append(target)
+                    if len(attempts) == 2:
+                        raise OSError('Fixture interrupted apply')
+                    return link(source_file, target)
+                with patch('portfolio_manager.private_drafts.os.link', side_effect=interrupt_second):
+                    with self.assertRaisesRegex(OSError, 'interrupted apply'):
+                        drafts.apply_files(project, job_id=preview['job_id'], snapshot_sha256=preview['snapshot_sha256'])
+                with host.coordinator._database() as db:
+                    self.assertEqual(db.execute('SELECT status FROM private_draft_applications').fetchone()['status'], 'pending')
+                self.assertEqual((host.private_projects.work_folder(project) / 'calc.py').read_text(), 'VALUE = 2\n')
+                applied = drafts.apply_files(project, job_id=preview['job_id'], snapshot_sha256=preview['snapshot_sha256'])
+                self.assertEqual(applied['files'], 2)
+                with host.coordinator._database() as db:
+                    self.assertEqual(db.execute('SELECT status FROM private_draft_applications').fetchone()['status'], 'complete')
+                (host.private_projects.work_folder(project) / 'calc.py').write_text('Owner file', encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'existing project file differs'):
+                    drafts.apply_files(project, job_id=preview['job_id'], snapshot_sha256=preview['snapshot_sha256'])
+                self.assertEqual((host.private_projects.work_folder(project) / 'calc.py').read_text(), 'Owner file')
                 def edit_during_test(workspace, stop):
                     (source / 'calc.py').write_text('VALUE = 3\n', encoding='utf-8')
                     return 1
@@ -54,14 +97,14 @@ class PrivateDraftTests(unittest.TestCase):
                 self.assertEqual((source / 'calc.py').read_text(), 'VALUE = 3\n')
                 if os.name == 'nt' and os.environ.get('PORTFOLIO_TEST_SANDBOX'):
                     from portfolio_manager.development import BubblewrapVerifier
-                    (source / 'calc.py').write_text('VALUE = 2\n', encoding='utf-8')
+                    (source / 'calc.py').write_bytes(b'VALUE = 2\n')
                     result = drafts._check_files(row, Event(), verifier=BubblewrapVerifier(os.environ['PORTFOLIO_TEST_SANDBOX']))
                     self.assertEqual((result['status'], result['tests_run']), ('passed', 1), result['detail'])
                     with patch.object(drafts, '_enqueue'):
                         automatic = drafts.start(project, 'Prepare another code draft', mode='files')
                     drafts._run(automatic, Event())
                     self.assertEqual(drafts.latest(project)['status'], 'complete')
-                    self.assertEqual(drafts.latest_check(project)['status'], 'passed')
+                    self.assertEqual(drafts.latest_check(project)['status'], 'passed', drafts.latest_check(project)['detail'])
                     self.assertEqual(drafts.latest_check(project)['job_id'], automatic)
             finally:
                 drafts.close(); drafts.executor.shutdown(wait=True); host.close()

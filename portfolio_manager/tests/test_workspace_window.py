@@ -1005,7 +1005,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             window._test_close()
 
     def test_private_project_can_start_and_display_background_draft(self):
-        from PySide6.QtWidgets import QInputDialog
+        from PySide6.QtWidgets import QDialog, QInputDialog
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'
             _record(repo, 'FAKE-001')
@@ -1060,6 +1060,12 @@ class WorkspaceWindowTests(unittest.TestCase):
                 panel.check_futures[ident].result(timeout=10)
                 panel._refresh_draft()
             self.assertIn('not independent assurance', panel.draft_status.text())
+            with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Rejected):
+                panel.apply_files.click()
+            self.assertFalse((host.private_projects.work_folder(ident) / 'hello.py').exists())
+            with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Accepted):
+                panel.apply_files.click()
+            self.assertEqual((host.private_projects.work_folder(ident) / 'hello.py').read_text(), 'print(1)\n')
             window._test_close()
 
     def test_private_draft_activity_appears_in_working_projects_without_exposing_task(self):

@@ -3,7 +3,7 @@ import sqlite3
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
@@ -78,6 +78,8 @@ class PrivateProjectPanel(QWidget):
         self.check_files = QPushButton('Run isolated draft tests')
         self.check_files.setToolTip('Runs the draft’s own tests in a networkless snapshot. These tests are not independent assurance.')
         self.check_files.clicked.connect(self._check_files)
+        self.apply_files = QPushButton('Review and add draft files…')
+        self.apply_files.clicked.connect(self._apply_files)
         self.resume_draft = QPushButton('Resume draft')
         self.resume_draft.clicked.connect(self._resume_draft)
         self.stop_draft = QPushButton('Stop draft')
@@ -90,6 +92,7 @@ class PrivateProjectPanel(QWidget):
         files_actions.addWidget(self.start_files_from_file)
         layout.addLayout(files_actions)
         layout.addWidget(self.check_files)
+        layout.addWidget(self.apply_files)
         self.draft_status = QLabel()
         self.draft_status.setTextFormat(Qt.TextFormat.PlainText)
         self.draft_status.setWordWrap(True)
@@ -153,7 +156,7 @@ class PrivateProjectPanel(QWidget):
 
     def _refresh_draft(self):
         if not self.drafts or not self.ident:
-            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file, self.check_files, self.resume_draft, self.stop_draft):
+            for button in (self.start_draft, self.continue_draft, self.start_files, self.start_files_from_file, self.check_files, self.apply_files, self.resume_draft, self.stop_draft):
                 button.hide()
             return
         row = self.drafts.latest(self.ident)
@@ -177,6 +180,8 @@ class PrivateProjectPanel(QWidget):
         self.stop_draft.setVisible(live or checking)
         self.check_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and not live))
         self.check_files.setEnabled(not checking)
+        self.apply_files.setVisible(bool(row and row.get('mode') == 'files' and state == 'complete' and can_start))
+        self.apply_files.setEnabled(not checking)
         detail = (state.title() + ' · ' + row['detail']) if row else ''
         if checking:
             detail += '\nChecking an isolated snapshot…'
@@ -192,6 +197,46 @@ class PrivateProjectPanel(QWidget):
         except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
             self.status.setText(str(error)[:400])
         self._refresh_draft()
+
+    def _apply_files(self):
+        ident = self.ident
+        try:
+            preview = self.drafts.preview_application(ident)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Review private project files')
+        dialog.resize(700, 520)
+        layout = QVBoxLayout(dialog)
+        explanation = QLabel('Review the files below. Existing different files will not be overwritten. '
+                             'Draft-supplied tests are not independent assurance.')
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        contents = QPlainTextEdit()
+        contents.setReadOnly(True)
+        contents.setAccessibleName('Files to add to the private project')
+        contents.setPlainText('\n\n'.join(
+            f"--- {item['path']} · SHA-256 {item['sha256']}" +
+            (' · already identical' if item['exists'] else '') + f" ---\n{item['content']}"
+            for item in preview['files']))
+        layout.addWidget(contents, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Add reviewed files')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if not accepted or self.ident != ident:
+            return
+        try:
+            result = self.drafts.apply_files(ident, job_id=preview['job_id'],
+                                             snapshot_sha256=preview['snapshot_sha256'])
+            self.status.setText(f"Added or confirmed {result['files']} project files.")
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText('Some files may already be added. Review again to resume. ' + str(error)[:300])
 
     def _start_draft(self, context='', *, mode='text'):
         if not isinstance(context, str):

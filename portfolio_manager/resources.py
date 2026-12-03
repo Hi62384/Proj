@@ -28,12 +28,14 @@ class ResourceLimits:
             for key, (_, _, default, _) in GRAPHICAL_LIMITS.items():
                 if key not in columns:
                     db.execute(f'ALTER TABLE dispatch_limits ADD COLUMN {key} INTEGER NOT NULL DEFAULT {default}')
+            if 'timeout_retries' not in columns:
+                db.execute('ALTER TABLE dispatch_limits ADD COLUMN timeout_retries INTEGER NOT NULL DEFAULT 5')
             self.settings = self._read(db)
 
     @staticmethod
     def _read(db):
         row = db.execute("""SELECT ai_turns, browser_sessions, graphical_sessions, graphical_cpu_seconds,
-                                   graphical_address_mib, reduced, max_workers
+                                   graphical_address_mib, timeout_retries, reduced, max_workers
                             FROM dispatch_limits JOIN settings USING(id) WHERE id=1""").fetchone()
         return {**dict(row), 'reduced': bool(row['reduced'])}
 
@@ -46,13 +48,15 @@ class ResourceLimits:
                     'effective_graphical': self._effective('graphical_sessions')}
 
     def update(self, *, ai_turns, browser_sessions, reduced, max_workers, graphical_sessions=None,
-               graphical_cpu_seconds=None, graphical_address_mib=None):
+               graphical_cpu_seconds=None, graphical_address_mib=None, timeout_retries=None):
         for value, maximum, label in ((ai_turns, 32, 'AI turns'), (browser_sessions, 8, 'account browsers'),
                                       (max_workers, 32, 'project workers')):
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f'Set {label} between 1 and {maximum}.')
         if type(reduced) is not bool:
             raise ValueError('Choose whether to reduce background activity.')
+        if timeout_retries is not None and (type(timeout_retries) is not int or not 0 <= timeout_retries <= 100):
+            raise ValueError('Set automatic timeout retries between 0 and 100.')
         graphical = {'graphical_sessions': graphical_sessions, 'graphical_cpu_seconds': graphical_cpu_seconds,
                      'graphical_address_mib': graphical_address_mib}
         for key, value in graphical.items():
@@ -64,6 +68,8 @@ class ResourceLimits:
                 db.execute('UPDATE dispatch_limits SET ai_turns=?, browser_sessions=?, reduced=? WHERE id=1',
                            (ai_turns, browser_sessions, int(reduced)))
                 db.execute('UPDATE settings SET max_workers=? WHERE id=1', (max_workers,))
+                if timeout_retries is not None:
+                    db.execute('UPDATE dispatch_limits SET timeout_retries=? WHERE id=1', (timeout_retries,))
                 for key, value in graphical.items():
                     if value is not None:
                         db.execute(f'UPDATE dispatch_limits SET {key}=? WHERE id=1', (value,))

@@ -726,12 +726,14 @@ class Supervisor:
                         progressed = False
                 outcome = 'retry' if progressed else 'blocked'
                 if progressed:
-                    reason += ' The local task was returned to the queue with its unverified draft.'
+                    reason += ' The local draft changed and is available for continuation.'
             else:
                 # A normal app shutdown can return unfinished local drafts to the
                 # queue. Stop controls separately revoke the claim before reuse.
                 outcome = 'retry' if self._closed else 'paused'
-            self._finish_if_current(worker_id, lease, outcome, reason, session_ref)
+            retry_limit = (self.resources.snapshot()['timeout_retries'] if self.resources else 5) if (
+                timed_out.is_set() and outcome == 'retry') else None
+            self._finish_if_current(worker_id, lease, outcome, reason, session_ref, retry_limit)
             return not stop.is_set() and timed_out.is_set()
         except VerificationRequired as error:
             self._finish_if_current(worker_id, lease, 'blocked', str(error), session_ref)
@@ -752,10 +754,11 @@ class Supervisor:
             finished.set()
             monitor.join(timeout=2)
 
-    def _finish_if_current(self, worker_id, lease, outcome, reason, session_ref):
+    def _finish_if_current(self, worker_id, lease, outcome, reason, session_ref, timeout_retry_limit=None):
         try:
             self.coordinator.finish(worker_id, lease, outcome=outcome,
-                                    summary=sanitize(reason)[:950], session_ref=session_ref)
+                                    summary=sanitize(reason)[:950], session_ref=session_ref,
+                                    timeout_retry_limit=timeout_retry_limit)
         except (RuntimeError, ValueError, KeyError):
             # An expired or revoked lease belongs to the coordinator's reconciliation path.
             pass

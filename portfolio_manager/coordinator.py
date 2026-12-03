@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS leases (
     expires_at REAL NOT NULL, FOREIGN KEY(worker_id) REFERENCES workers(id),
     FOREIGN KEY(project_id,task_id) REFERENCES tasks(project_id,id)
 );
+CREATE TABLE IF NOT EXISTS task_timeout_retries (
+    project_id TEXT NOT NULL, task_id TEXT NOT NULL, attempts INTEGER NOT NULL,
+    PRIMARY KEY(project_id, task_id)
+);
 CREATE TABLE IF NOT EXISTS requests (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL,
     worker_id TEXT NOT NULL, kind TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL,
@@ -427,6 +431,7 @@ class Coordinator:
             db.execute("UPDATE requests SET status='revoked' WHERE project_id=? AND status IN ('approved','manual_completed')",
                        (project_id,))
             db.execute('DELETE FROM tasks WHERE project_id=?', (project_id,))
+            db.execute('DELETE FROM task_timeout_retries WHERE project_id=?', (project_id,))
             for position, milestone in enumerate(plan.values()):
                 self._insert_task(db, project_id, position, milestone)
             self._log(db, 'plan_configured', f'{len(plan)} milestones', project_id=project_id)
@@ -778,11 +783,15 @@ class Coordinator:
             return self._task(db.execute('SELECT * FROM tasks WHERE project_id=? AND id=?',
                                          (project_id, task_id)).fetchone())
 
-    def finish(self, worker_id, lease_token, *, outcome, summary, evidence=None, session_ref=None):
+    def finish(self, worker_id, lease_token, *, outcome, summary, evidence=None, session_ref=None,
+               timeout_retry_limit=None):
         transitions = {'completed': 'completed', 'blocked': 'blocked', 'waiting': 'waiting',
                        'paused': 'queued', 'retry': 'queued'}
         if outcome not in transitions:
             raise CoordinatorError('Unknown task outcome')
+        if timeout_retry_limit is not None and (outcome != 'retry' or type(timeout_retry_limit) is not int
+                                                or not 0 <= timeout_retry_limit <= 100):
+            raise CoordinatorError('Invalid automatic timeout retry limit')
         summary = _text(summary, 'checkpoint summary', 12000)
         if session_ref is not None:
             session_ref = _text(session_ref, 'session reference', 200)
@@ -793,6 +802,16 @@ class Coordinator:
             status = transitions[outcome]
             if self._unreconciled_effect(db, pid):
                 status = 'reconcile'
+            elif timeout_retry_limit is not None:
+                row = db.execute('SELECT attempts FROM task_timeout_retries WHERE project_id=? AND task_id=?',
+                                 (pid, task_id)).fetchone()
+                attempts = row['attempts'] if row else 0
+                if attempts >= timeout_retry_limit:
+                    status = 'blocked'
+                    summary += ' Automatic timeout retry limit reached; review the retained draft before resuming.'
+                else:
+                    db.execute('''INSERT INTO task_timeout_retries(project_id,task_id,attempts) VALUES (?,?,1)
+                                  ON CONFLICT(project_id,task_id) DO UPDATE SET attempts=attempts+1''', (pid, task_id))
             elif outcome == 'completed':
                 self._record_path(lease)
                 verified = self._verify_evidence(pid, evidence, self._claim_info(db, lease)['task'])
@@ -1046,6 +1065,7 @@ class Coordinator:
                                  (note, time.time(), project_id, task_id))
             if updated.rowcount != 1:
                 raise CoordinatorError('This task is not waiting for reconciliation')
+            db.execute('DELETE FROM task_timeout_retries WHERE project_id=? AND task_id=?', (project_id, task_id))
             self._log(db, 'task_reconciled', note, project_id=project_id)
 
     def history(self, project_id, *, limit=50):

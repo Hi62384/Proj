@@ -39,6 +39,7 @@ class ResourceDialog(QDialog):
             ('ai_turns', 'Concurrent managed AI turns', 1, 32),
             ('max_workers', 'Registered project workers', 1, 32),
             ('browser_sessions', 'Open account browsers', 1, 8),
+            ('timeout_retries', 'Automatic retries per task after timeout', 0, 100),
         ]
         controls.extend((key, label, lower, upper) for key, (lower, upper, _, label) in GRAPHICAL_LIMITS.items())
         for key, label, lower, upper in controls:
@@ -52,7 +53,8 @@ class ResourceDialog(QDialog):
         layout.addRow(self.reduced)
         note = QLabel('Reduced activity admits one AI turn, one account browser and one graphical worker at a time. '
                       'It lowers scheduling priority for new graphical workers and checks the idle project queue less often. '
-                      'Graphical limits apply at launch. Address space includes reserved and mapped memory.')
+                      'Graphical limits apply at launch. Address space includes reserved and mapped memory. '
+                      'Timeout retries require changed local drafts; the task stops for review at the limit.')
         note.setWordWrap(True)
         layout.addRow(note)
         self.error = QLabel()

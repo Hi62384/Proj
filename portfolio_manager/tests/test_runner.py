@@ -487,6 +487,32 @@ class DispatchTests(unittest.TestCase):
         supervisor._run_turn(worker['id'], second, threading.Event())
         self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'blocked')
 
+    def test_timeout_retry_limit_survives_restart_and_review_resets_it(self):
+        from portfolio_manager.resources import ResourceLimits
+        class Progressing:
+            count = 0
+            def run(self, claim, workspace, cancelled, emit, save_session):
+                self.count += 1
+                _call(workspace, 'write', 'result.md', f'Draft {self.count}\n', 'new')
+                cancelled.wait(4)
+                raise InterruptedError('Timed out')
+        limits = ResourceLimits(self.coordinator)
+        limits.update(ai_turns=1, browser_sessions=1, max_workers=4, reduced=False, timeout_retries=1)
+        worker = self.coordinator.register('demo', kind='background')
+        supervisor = self._supervisor(Progressing(), turn_timeout=.2, resources=limits)
+        first = self.coordinator.claim(worker['id'], project_id='FAKE-001')
+        supervisor._run_turn(worker['id'], first, threading.Event())
+        restarted = Coordinator(self.repo, db_path=self.coordinator.db_path, lease_seconds=3)
+        second = restarted.claim(worker['id'], project_id='FAKE-001')
+        supervisor._run_turn(worker['id'], second, threading.Event())
+        task = self._state()['FAKE-001']['milestones'][0]
+        self.assertEqual(task['status'], 'blocked')
+        self.assertIn('retry limit reached', task['checkpoint'])
+        restarted.reconcile_task('FAKE-001', task['id'], note='Reviewed retained draft.')
+        third = restarted.claim(worker['id'], project_id='FAKE-001')
+        supervisor._run_turn(worker['id'], third, threading.Event())
+        self.assertEqual(self._state()['FAKE-001']['milestones'][0]['status'], 'queued')
+
     def test_timeout_retries_when_one_of_multiple_drafts_changes(self):
         class MultiDraft:
             count = 0

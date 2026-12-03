@@ -1,4 +1,5 @@
 """Ledger arithmetic, privacy, scopes, and idempotent invoice settlement."""
+from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -49,6 +50,19 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(totals['CAD']['payment'], 122 * SCALE)
         self.assertEqual(totals['USD']['revenue'], 99 * SCALE)
         self.assertEqual(self.finance.report('.')['amounts'], totals)
+
+    def test_monthly_recurring_metric_excludes_forecasts_one_time_and_unrealized(self):
+        previous = date.today().replace(day=1) - timedelta(days=1)
+        recorded = previous.isoformat()
+        for kind, ref, amount, cadence in [('revenue', 'recurring', '100', 'recurring'),
+                                          ('revenue', 'one-off', '40', 'one_time'),
+                                          ('expected', 'forecast', '200', 'recurring'),
+                                          ('unrealized', 'appreciation', '300', 'recurring')]:
+            self.finance.record(self.project, kind=kind, reference=ref, occurred=recorded,
+                                amount=amount, cadence=cadence)
+        result = self.finance.report(self.project)['recurring_last_month']
+        self.assertEqual(result['month'], previous.strftime('%Y-%m'))
+        self.assertEqual(result['amounts']['CAD'], 100 * SCALE)
 
     def test_invoice_credit_partial_payment_and_audited_void(self):
         self._record(self.project, 'invoice', 'billing/10', 100)

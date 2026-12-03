@@ -232,7 +232,12 @@ class FinancePanel(QWidget):
             if row['voided_at'] is None:
                 self.rows.item(index, 0).setData(Qt.ItemDataRole.UserRole, row)
         effort = result['effort']
+        monthly = result.get('recurring_last_month')
         lines = []
+        if monthly:
+            cad = format_amount(monthly['amounts'].get('CAD', 0))
+            lines.append(f"{monthly['month']} recurring earned income: CAD {cad} gross (milestone: CAD 150/month). "
+                         'Sustainability and expenses require separate review; other currencies are not converted.')
         if effort:
             lines.append('Owner-recorded effort · ' + ' · '.join(f'{EVENTS[key]} {value:,}'
                                                                 for key, value in effort.items()))

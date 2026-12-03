@@ -1,7 +1,7 @@
 """Private evidence ledger and currency-preserving portfolio performance totals."""
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 from pathlib import PurePosixPath
@@ -280,10 +280,16 @@ class Finances:
             measured_ai = self._usage_totals(db, predicate, values)
         amounts = defaultdict(lambda: defaultdict(int))
         effort = defaultdict(int)
+        today = date.today()
+        previous_month = (today.replace(day=1) - timedelta(days=1)).strftime('%Y-%m')
+        recurring_last_month = defaultdict(int)
         for row in rows:
             if row['voided_at']:
                 continue
             kind, units = row['kind'], row['units']
+            if (row['date'].startswith(previous_month) and kind in EARNED
+                    and row['cadence'] == 'recurring'):
+                recurring_last_month[row['currency']] += units
             if kind in EFFORT:
                 effort[kind] += units // SCALE
                 continue
@@ -300,4 +306,5 @@ class Finances:
             total['profit'] = (total['contribution'] - total['overhead'] + total['interest']
                                + total['dividend'] + total['realized'])
         return {'title': scope.title, 'amounts': {currency: dict(total) for currency, total in amounts.items()},
-                'effort': dict(effort), 'measured_ai': measured_ai, 'rows': rows[:200]}
+                'effort': dict(effort), 'measured_ai': measured_ai, 'rows': rows[:200],
+                'recurring_last_month': {'month': previous_month, 'amounts': dict(recurring_last_month)}}

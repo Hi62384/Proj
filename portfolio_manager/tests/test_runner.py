@@ -116,6 +116,18 @@ class WorkspaceTests(unittest.TestCase):
         changed_workspace = IsolatedWorkspace(self.repo, self.private, changed, self.cancelled)
         self.assertNotIn('interrupted-result.md', _call(changed_workspace, 'list')['paths'])
 
+    def test_executor_prompt_identifies_interrupted_drafts_as_unverified(self):
+        claim = {**self.claim, 'task_id': 'task-1', 'task': {'title': 'Continue', 'criteria': 'Prepare'}}
+        first = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
+        _call(first, 'write', 'result.md', 'Prior work\n', 'new')
+        workspace = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
+        executor = OfficialExecutor()
+        with patch.object(executor, '_turn', return_value={}) as turn:
+            executor._run(None, claim, workspace, self.cancelled, lambda *_: None, lambda *_: None)
+        prompt = json.loads(turn.call_args.args[1])
+        self.assertEqual(prompt['interrupted_drafts'], ['interrupted-result.md'])
+        self.assertIn('unverified context', prompt['scope'])
+
     def test_only_staged_outputs_can_change(self):
         workspace = IsolatedWorkspace(self.repo, self.private, self.claim, self.cancelled)
         approved = _call(workspace, 'list')['paths']

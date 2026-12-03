@@ -320,12 +320,13 @@ class OfficialExecutor:
             'criteria': sanitize(task['criteria'])[:4_000],
             'previous_checkpoint': sanitize(claim.get('checkpoint', ''))[:12_000],
             'owner_responses': responses,
+            'interrupted_drafts': sorted(name for name in workspace.paths if name.startswith('interrupted-')),
             'account_upload_forms': claim.get('account_upload_forms', []),
             'account_upload': ('Use portfolio_request_upload only if the assigned task requires sending a verified '
                                'draft to the intended account upload form listed here. The tool only '
                                'proposes the transfer for owner review. Report it as pending.' if workspace.extra_tools else ''),
             'scope': 'Complete one bounded local preparation increment. Read AGENTS.md and PROJECT.md in the isolated workspace. '
-                     'Save result.md and any permitted draft. Independently check the result of a reported manual step using '
+                     'Read any listed interrupted drafts as unverified context before continuing. Save result.md and any permitted draft. Independently check the result of a reported manual step using '
                      'the evidence available in this workspace. Report an unmet criterion or owner dependency truthfully.',
         }, ensure_ascii=False)
         # Candidate paths do not need filesystem grants or model-visible command access.

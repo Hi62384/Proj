@@ -2342,6 +2342,11 @@ class WorkspaceWindow(QMainWindow):
                 lines.extend(project.get(field, ()))
             # The full completed record is retained in account history, including
             # decisions and evidence that do not fit in the short description.
+            project_id = project.get('id', '')
+            if isinstance(project_id, str) and re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', project_id):
+                retained = self.host.repo / 'business_portfolio' / '.local' / 'account_completions' / project_id / 'original' / 'work'
+                if retained.is_dir() and not retained.is_symlink():
+                    lines.append('Retained project files: ' + str(retained))
             record = project.get('completed_record')
             if isinstance(record, str) and record:
                 lines.extend(('', 'Completed project record:', record))

@@ -109,8 +109,10 @@ class WorkspaceWindowTests(unittest.TestCase):
             window = self._open_window(repo, root / 'state')
             account = window.host.income_accounts.create('N-demo', 'Fixture account')
             history = window.host.income_accounts
+            retained = repo / 'business_portfolio/.local/account_completions/DEMO-001/original/work'
+            retained.mkdir(parents=True)
             history.record_event(account, 'completed:new', 'project_completed',
-                                 {'title': 'New project', 'completed_at': '2026-01-01',
+                                 {'id': 'DEMO-001', 'title': 'New project', 'completed_at': '2026-01-01',
                                   'description': 'Delivered', 'completed_record': 'Evidence: verified fixture'})
             history.record_event(account, 'completed:old', 'project_completed',
                                  {'title': 'Old project', 'completed_at': '2025-01-01', 'description': 'Earlier'})
@@ -118,6 +120,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             window._show_income_account()
             text = window.account_history.toPlainText()
             self.assertIn('Evidence: verified fixture', text)
+            self.assertIn(str(retained), text)
             self.assertIn('Old project', text)
             window._test_close()
 

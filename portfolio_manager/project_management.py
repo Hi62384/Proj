@@ -177,6 +177,8 @@ def create_project(repo, selection, title: str = 'Empty project', *, parent_proj
             parent = by_id.get(parent_project)
             if not parent or parent['niche_id'] != niche_meta['id'] or phase_of(parent) == 'complete':
                 raise ValueError('Select an active parent project in the same niche.')
+            if (portfolio / '.local/account_completions' / parent_project / 'completion.json').exists():
+                raise ValueError('Resume the parent completion before creating a subproject.')
             inherited = account_owner(parent, by_id)
             if account_id is not None and account_id != inherited:
                 raise ValueError('Nested projects inherit their parent account.')
@@ -353,6 +355,15 @@ def set_project_effort(repo, selection, hours, *, expected_sha256):
         raise ValueError('Estimated hours must be greater than zero and at most 100,000.')
     _update_project_fields(repo, selection, expected_sha256,
                            {'estimated_effort_hours': value, 'effort_estimate_source': 'owner' if value is not None else None})
+
+
+def set_continuing_project(repo, selection, enabled, *, expected_sha256):
+    def changes(_portfolio, meta):
+        if not meta.get('parent_project'):
+            raise ValueError('Select a subproject with a project parent.')
+        return {'continues_after_parent': bool(enabled)}
+
+    _update_project_fields(repo, selection, expected_sha256, changes)
 
 
 def move_project(repo, selection, parent_id, *, accounts, expected_sha256):

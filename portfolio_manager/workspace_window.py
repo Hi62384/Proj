@@ -743,6 +743,9 @@ class WorkspaceWindow(QMainWindow):
         self.new_child_franchise.clicked.connect(self._new_income_account)
         planning.addWidget(self.new_child_franchise)
         details.addWidget(self.project_planning)
+        self.continuing_project = QCheckBox('Continue after parent project completes')
+        self.continuing_project.clicked.connect(self._set_continuing_project)
+        details.addWidget(self.continuing_project)
         self.deadline_rationale = QLabel()
         self.deadline_rationale.setTextFormat(Qt.TextFormat.PlainText)
         self.deadline_rationale.setWordWrap(True)
@@ -2195,6 +2198,8 @@ class WorkspaceWindow(QMainWindow):
             self.creation_name.clear()
             self.creation_idea.clear()
         self.project_planning.setVisible(active)
+        self.continuing_project.setVisible(bool(active and current[2].get('parent_project')))
+        self.continuing_project.setChecked(bool(current and current[2].get('continues_after_parent')))
         self.edit_project_platforms.setVisible(active)
         self.edit_project_priority.setVisible(active)
         self.edit_project_effort.setVisible(active)
@@ -2529,6 +2534,22 @@ class WorkspaceWindow(QMainWindow):
             self._preview(selection)
         else:
             self._preview(self.workspace_state['selection'])
+
+    def _set_continuing_project(self, checked):
+        current = self._current_project()
+        if not current or self._project_field_edit is not None:
+            self.continuing_project.setChecked(bool(current and current[2].get('continues_after_parent')))
+            return
+        from .project_management import set_continuing_project
+        path = current[0]
+        try:
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            self._project_field_edit = self._creation_pool.submit(
+                set_continuing_project, self.repo, path, checked, expected_sha256=expected)
+        except OSError as error:
+            self.continuing_project.setChecked(bool(current[2].get('continues_after_parent')))
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
 
     def _edit_project_deadline(self):
         current = self._current_project()

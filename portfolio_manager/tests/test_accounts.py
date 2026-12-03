@@ -118,6 +118,12 @@ class AccountTests(unittest.TestCase):
                 create_project(repo, niche, 'Wrong owner', accounts=accounts, account_id=second,
                                parent_project=parent['id'])
             child = create_project(repo, niche, 'Child', accounts=accounts, parent_project=parent['id'])
+            continuing = create_project(repo, niche, 'Follow-up', accounts=accounts, parent_project=parent['id'])
+            import hashlib
+            from portfolio_manager.project_management import set_continuing_project
+            continuing_path = repo / continuing['path']
+            set_continuing_project(repo, continuing_path, True,
+                                   expected_sha256=hashlib.sha256(continuing_path.read_bytes()).hexdigest())
             franchise = accounts.create('N-demo', 'Continuing franchise', parent_id=child['id'])
             ledger = Finances(accounts)
             ledger.record(child['path'], kind='invoice', reference='test-invoice', occurred='2026-01-15', amount='70')
@@ -145,7 +151,14 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(accounts.get(franchise)['parent_id'], parent['id'])
             self.assertEqual((Path(result['recovery']) / 'work/artifact.txt').read_text(), 'Completed deliverable')
             self.assertEqual(read_completions(repo), [])
-            set_phase(repo, parent['path'], 'complete', **evidence)
+            with patch('portfolio_manager.account_completion._move_to_recovery', side_effect=OSError('Interrupted move')):
+                with self.assertRaisesRegex(OSError, 'Interrupted'):
+                    set_phase(repo, parent['path'], 'complete', **evidence)
+            with _single_writer(portfolio):
+                finish_locked(repo, parent['id'], accounts)
+            following, _ = parse_project(continuing_path.read_text(encoding='utf-8'))
+            self.assertEqual((following['id'], following['parent_id']), (continuing['id'], first))
+            self.assertFalse(following['continues_after_parent'])
             self.assertEqual(accounts.get(franchise)['parent_id'], first)
             self.assertEqual({row['id'] for row in accounts.completed_projects(first)}, {parent['id'], child['id']})
             parent_receipt, = [row for row in accounts.completed_projects(first) if row['id'] == parent['id']]

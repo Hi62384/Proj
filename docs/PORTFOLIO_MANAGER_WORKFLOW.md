@@ -32,6 +32,12 @@ or **Create Subfranchise**. Fill in the optional initial idea before creating th
 record. When you move a canonical project or franchise within its niche, its ID
 and workspace stay the same.
 
+For a direct subproject that should outlive its parent, enable **Continue after
+parent project completes**. Save the private project form if applicable. When
+the parent is absorbed, marked work moves to the surviving project or franchise
+and keeps its files and history. A direct subproject without this setting must
+finish before its parent can complete. The completion record lists relocations.
+
 Select a niche or subniche in **Projects**. The niche offers **New project**, **New niche folder**, and **Delete niche**. It does not display a prompt-copy button. **New project** creates and selects an **Empty project** in Phase 1, with a unique stable ID and a `work/` directory. Project creation and portfolio browser regeneration run off the GUI thread, so the button briefly disables while the rest of the window remains responsive. If the user navigates away, creation does not steal their selection. **New niche folder** asks for a name and creates a subniche under the selected niche. New niche focus defaults to Not Working.
 
 Project entries appear directly under their niche; there is no intermediate `projects` node. The canonical disk layout is:

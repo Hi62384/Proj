@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .private_projects import STATES
@@ -55,6 +55,8 @@ class PrivateProjectPanel(QWidget):
         self.platforms = QLineEdit()
         self.platforms.setPlaceholderText('Platforms, comma-separated')
         form.addRow('Platform tags', self.platforms)
+        self.continuing = QCheckBox('Continue after parent project completes')
+        form.addRow(self.continuing)
         self.notes = QPlainTextEdit()
         self.notes.setAccessibleName('Private project notes and evidence')
         self.notes.setPlaceholderText('Tasks, progress, delivery evidence, and next step')
@@ -155,6 +157,8 @@ class PrivateProjectPanel(QWidget):
         estimate = record['progress_percent']
         self.progress.setValue(-1 if estimate is None else estimate)
         self.platforms.setText(', '.join(record['platform_tags']))
+        self.continuing.setVisible(bool(record['parent_id']))
+        self.continuing.setChecked(bool(record['continues_after_parent']))
         self.notes.setPlainText(record['notes'])
         self._show_source()
         self.save.setEnabled(True)
@@ -419,6 +423,7 @@ class PrivateProjectPanel(QWidget):
                             notes=self.notes.toPlainText(),
                             progress=self.progress.value(),
                             platforms=[tag.strip() for tag in self.platforms.text().split(',') if tag.strip()],
+                            continues_after_parent=self.continuing.isChecked(),
                             accept_assignment=record['latest_version'] if accept else None)
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error))

@@ -63,6 +63,8 @@ class PrivateProjects:
                     db.execute('ALTER TABLE private_account_projects ADD COLUMN progress_percent INTEGER')
                 if 'platform_tags' not in columns:
                     db.execute("ALTER TABLE private_account_projects ADD COLUMN platform_tags TEXT NOT NULL DEFAULT '[]'")
+                if 'continues_after_parent' not in columns:
+                    db.execute('ALTER TABLE private_account_projects ADD COLUMN continues_after_parent INTEGER NOT NULL DEFAULT 0')
                 # Preserve previously completed private work before hiding it from active navigation.
                 timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 for row in db.execute("SELECT * FROM private_account_projects WHERE state='complete'").fetchall():
@@ -206,7 +208,8 @@ class PrivateProjects:
             except (OSError, ValueError):
                 pass  # The account remains available; opening its files reports the problem.
 
-    def save(self, ident, *, revision, title, due, state, notes, accept_assignment=None, progress=None, platforms=None):
+    def save(self, ident, *, revision, title, due, state, notes, accept_assignment=None, progress=None, platforms=None,
+             continues_after_parent=None):
         self._require_private_storage()
         title, due = _title(title), _due(due)
         if state not in STATES or not isinstance(notes, str) or len(notes) > 20_000:
@@ -237,27 +240,38 @@ class PrivateProjects:
                 due = source['due_date']
             estimate = row['progress_percent'] if progress is None else (None if progress == -1 else progress)
             tags = row['platform_tags'] if tags is None else tags
+            continuing = row['continues_after_parent'] if continues_after_parent is None else bool(continues_after_parent)
+            continuing = int(bool(row['parent_id'] and continuing))
             db.execute("""UPDATE private_account_projects SET title=?,due_date=?,state=?,notes=?,progress_percent=?,
-                          platform_tags=?,
+                          platform_tags=?,continues_after_parent=?,
                           source_version=?,revision=revision+1 WHERE id=?""",
-                       (title, due, state, notes, estimate, tags, version, ident))
+                       (title, due, state, notes, estimate, tags, continuing, version, ident))
             if row['state'] == 'complete' and state != 'complete' and row['parent_id']:
                 if not db.execute("SELECT 1 FROM private_account_projects WHERE id=? AND state!='complete'",
                                   (row['parent_id'],)).fetchone():
-                    db.execute('UPDATE private_account_projects SET parent_id=NULL WHERE id=?', (ident,))
+                    db.execute('UPDATE private_account_projects SET parent_id=NULL,continues_after_parent=0 WHERE id=?',
+                               (ident,))
             if state == 'complete':
-                if db.execute("SELECT 1 FROM private_account_projects WHERE parent_id=? AND state!='complete'",
+                if db.execute("""SELECT 1 FROM private_account_projects WHERE parent_id=?
+                                 AND state!='complete' AND continues_after_parent=0""",
                               (ident,)).fetchone():
                     raise ValueError('Finish active subprojects before completing this project.')
                 destination = row['parent_id'] or row['account_id']
                 relocations = [{'id': child['id'], 'from': ident, 'to': destination}
                                for child in db.execute('SELECT id FROM income_accounts WHERE parent_id=?', (ident,))]
                 db.execute('UPDATE income_accounts SET parent_id=? WHERE parent_id=?', (destination, ident))
+                project_moves = [{'id': child['id'], 'from': ident, 'to': destination}
+                                 for child in db.execute("""SELECT id FROM private_account_projects
+                                     WHERE parent_id=? AND state!='complete'""", (ident,))]
+                db.execute("""UPDATE private_account_projects SET parent_id=?,continues_after_parent=0,
+                              revision=revision+1 WHERE parent_id=? AND state!='complete'""",
+                           (row['parent_id'], ident))
                 timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
                 payload = {'id': ident, 'title': title, 'due_date': due, 'notes': notes,
                            'source_version': version, 'thread_key': row['thread_key'],
                            'parent_project': row['parent_id'], 'franchise_relocations': relocations,
                            'platform_tags': json.loads(tags),
+                           'project_relocations': project_moves,
                            'revision': revision + 1, 'completed_at': timestamp}
                 payload['completed_children'] = [dict(child) for child in db.execute(
                     """SELECT id,title,revision FROM private_account_projects

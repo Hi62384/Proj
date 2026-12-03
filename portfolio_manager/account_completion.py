@@ -52,6 +52,30 @@ def complete_locked(repo, path, meta, owner, receipt, updated, accounts, *, expe
                 original_sha256=expected_sha256,
                 completed_record=updated)
     destination = meta.get('parent_project') or owner
+    project_moves = []
+    for row in build_browser.load_portfolio(portfolio)['records']:
+        if row.get('parent_project') != meta['id']:
+            continue
+        if row.get('continues_after_parent') is not True:
+            raise ValueError('Finish nested projects or mark them as continuing before absorbing this project.')
+        if (portfolio / '.local/account_completions' / row['id'] / 'completion.json').exists():
+            raise ValueError('Recover the continuing subproject’s pending completion first.')
+        child = context_path(repo, portfolio / row['path'])
+        raw = child.read_bytes()
+        child_meta, _ = build_browser.parse_project(raw.decode('utf-8'), str(child))
+        child_meta.update(parent_id=destination, parent_project=meta.get('parent_project'),
+                          account_id=None if meta.get('parent_project') else owner,
+                          continues_after_parent=False)
+        lines = raw.splitlines(keepends=True)
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == b'---')
+        replacement = ('---\n' + json.dumps(child_meta, ensure_ascii=False, indent=2) + '\n---\n').encode('utf-8')
+        replacement += b''.join(lines[end + 1:])
+        project_moves.append({'id': row['id'], 'from': meta['id'], 'to': destination,
+                              'path': child.relative_to(repo).as_posix(),
+                              'sha256': hashlib.sha256(raw).hexdigest(),
+                              'replacement': replacement.decode('utf-8')})
+    if project_moves:
+        data['project_relocations'] = project_moves
     relocations = [{'id': row['id'], 'from': meta['id'], 'to': destination}
                    for row in accounts.list(meta['niche_id']) if row.get('parent_id') == meta['id']]
     if relocations:
@@ -93,7 +117,9 @@ def finish_locked(repo, project_id, accounts):
         by_id = {record['id']: record for record in records}
         if project_id not in by_id or account_owner(by_id[project_id], by_id) != data['account_id']:
             raise ValueError('The project ownership changed before account completion.')
-        if any(record.get('parent_project') == project_id or project_id in record['related_projects']
+        planned_projects = {move['id'] for move in data.get('project_relocations', ())}
+        if any((record.get('parent_project') == project_id and record['id'] not in planned_projects)
+               or project_id in record['related_projects']
                for record in records):
             raise ValueError('Finish nested projects and resolve active references before absorbing this project.')
         planned = {move['id'] for move in data.get('franchise_relocations', ())}
@@ -101,6 +127,23 @@ def finish_locked(repo, project_id, accounts):
             raise ValueError('A subfranchise was added after completion was prepared. Review the recovery journal.')
     if hashlib.sha256(prior.read_bytes()).hexdigest() != data['original_sha256']:
         raise ValueError('The source record changed after the account completion was prepared.')
+    pending = []
+    for move in data.get('project_relocations', ()):
+        if backup.exists():
+            break
+        child = context_path(repo, repo / move['path'])
+        if (not build_browser.project_record_path(child) or
+                build_browser.parse_project(child.read_text(encoding='utf-8'))[0]['id'] != move['id']):
+            raise ValueError('A continuing project no longer matches the completion journal.')
+        replacement = move['replacement'].encode('utf-8')
+        current = child.read_bytes()
+        if current == replacement:
+            continue
+        if hashlib.sha256(current).hexdigest() != move['sha256']:
+            raise ValueError('A continuing project changed after completion was prepared.')
+        pending.append((child, replacement))
+    for child, replacement in pending:
+        _atomic_bytes(child, replacement)
     # Commit the account outcome before removing the project from the tree.
     # A retry after either commit verifies the same record and event ID.
     accounts.record_event(data['account_id'], 'completed:' + project_id, 'project_completed', data,

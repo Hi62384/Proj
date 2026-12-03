@@ -284,7 +284,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
             records = {item["id"]: item for item in catalog["records"]}
             owner = account_owner(meta, records)
             children = [item["id"] for item in records.values()
-                        if item.get("parent_project") == meta["id"] and project_phase(item) != COMPLETE]
+                        if item.get("parent_project") == meta["id"] and project_phase(item) != COMPLETE
+                        and item.get("continues_after_parent") is not True]
             if children:
                 raise ValueError("Finish nested projects before completing this project: " + ", ".join(children))
             if owner:

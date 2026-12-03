@@ -32,12 +32,17 @@ class PrivateProjectTests(unittest.TestCase):
                                                state='complete', notes='Evidence')
                 host.private_projects.save(child, revision=0, title='Child', due='2030-04-01',
                                            state='complete', notes='Child evidence')
+                continuing = host.private_projects.create_child(parent, 'Follow-up', due='2030-04-01')
+                host.private_projects.save(continuing, revision=0, title='Follow-up', due='2030-04-01',
+                                           state='working', notes='Continue separately', continues_after_parent=True)
                 host.private_projects.save(parent, revision=0, title='Seed project', due='2030-04-01',
                                            state='complete', notes='Parent evidence')
                 self.assertEqual(host.income_accounts.get(franchise)['parent_id'], owner)
                 outcomes = {row['id']: row for row in host.income_accounts.completed_private_projects(owner)}
                 self.assertEqual(outcomes[parent]['completed_children'][0]['id'], child)
                 self.assertEqual(outcomes[child]['notes'], 'Child evidence')
+                self.assertEqual(outcomes[parent]['project_relocations'][0]['id'], continuing)
+                self.assertIsNone(host.private_projects.get(continuing)['parent_id'])
                 host.private_projects.save(child, revision=1, title='Child', due='2030-04-01',
                                            state='working', notes='Follow-up')
                 self.assertIsNone(host.private_projects.get(child)['parent_id'])

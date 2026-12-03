@@ -35,13 +35,15 @@ class Accounts:
                 purpose TEXT NOT NULL, status TEXT NOT NULL, platforms TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )""")
+            if 'parent_id' not in {row['name'] for row in db.execute('PRAGMA table_info(income_accounts)')}:
+                db.execute('ALTER TABLE income_accounts ADD COLUMN parent_id TEXT')
             db.execute("""CREATE TABLE IF NOT EXISTS income_account_history (
                 account_id TEXT NOT NULL REFERENCES income_accounts(id),
                 event_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
                 created_at TEXT NOT NULL, PRIMARY KEY (account_id, event_id)
             )""")
 
-    def create(self, niche_id, title, purpose='', platforms=(), *, reuse_existing=False):
+    def create(self, niche_id, title, purpose='', platforms=(), *, reuse_existing=False, parent_id=None):
         if not isinstance(niche_id, str) or not niche_id.strip():
             raise ValueError('Select an active niche for this account.')
         if not isinstance(title, str):
@@ -53,17 +55,25 @@ class Accounts:
             raise ValueError('Enter an account purpose of up to 10,000 characters.')
         tags = normalize_platform_tags(platforms)
         ident = 'account-' + uuid4().hex
+        projects = self.coordinator._catalog()[0] if parent_id is not None else {}
         with self.coordinator._database(write=True) as db:
+            if parent_id is not None:
+                from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+                franchises = [dict(row) for row in db.execute('SELECT id, niche_id, parent_id FROM income_accounts')]
+                franchises.append(dict(id=ident, niche_id=niche_id, parent_id=parent_id))
+                FranchiseHierarchy(projects.values(), franchises)
             if reuse_existing:
                 matches = [row['id'] for row in db.execute(
-                    'SELECT id, title FROM income_accounts WHERE niche_id=?', (niche_id,))
+                    'SELECT id, title FROM income_accounts WHERE niche_id=? AND parent_id IS ?', (niche_id, parent_id))
                     if row['title'].casefold() == title.casefold()]
                 if len(matches) > 1:
                     raise ValueError('More than one existing account matches this discovery.')
                 if matches:
                     return matches[0]
-            db.execute('INSERT INTO income_accounts VALUES (?, ?, ?, ?, ?, ?, ?)',
-                       (ident, niche_id, title, purpose, 'planning', json.dumps(tags), _now()))
+            db.execute("""INSERT INTO income_accounts
+                       (id,niche_id,title,purpose,status,platforms,created_at,parent_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (ident, niche_id, title, purpose, 'planning', json.dumps(tags), _now(), parent_id))
         return ident
 
     def list(self, niche_id=None):

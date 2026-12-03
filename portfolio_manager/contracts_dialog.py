@@ -19,6 +19,7 @@ class ContractsDialog(QDialog):
         super().__init__(parent)
         self.service, self.account, self.research = service, account, research
         self.entry = None
+        self._report_dialog = None
         self.setWindowTitle('Contracts and business opportunities')
         self.resize(720, 550)
         layout = QVBoxLayout(self)
@@ -118,6 +119,10 @@ class ContractsDialog(QDialog):
         self.preview.setPlainText('\n'.join(lines))
 
     def _view_research(self):
+        if self._report_dialog is not None:
+            self._report_dialog.raise_()
+            self._report_dialog.activateWindow()
+            return
         try:
             row = self.research.latest_completed_report(self.account.replace('-', ':', 1))
         except (ValueError, OSError, sqlite3.Error) as error:
@@ -144,7 +149,10 @@ class ContractsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        dialog.exec()
+        self._report_dialog = dialog
+        dialog.finished.connect(lambda _: setattr(self, '_report_dialog', None))
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
 
     def _add(self):
         labels = {label: key for key, label in KINDS.items()}

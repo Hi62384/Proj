@@ -503,7 +503,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertIn('complete', report_dialog.findChild(QLabel).text())
                 return 0
             with patch.object(window.host.research, 'latest_completed_report', return_value={'report': 'Saved fixture findings', 'status': 'complete'}) as latest, \
-                 patch.object(QDialog, 'exec', inspect):
+                 patch.object(QDialog, 'show', inspect):
                 dialog._view_research()
             latest.assert_called_once_with(account.replace('-', ':', 1))
             dialog.deleteLater()

@@ -930,11 +930,14 @@ class WorkspaceWindowTests(unittest.TestCase):
             set_phase(repo, child['path'], 'complete', actor='codex', description='Fixture completion',
                       evidence='Fixture verified', sale_urls=['https://example.test/access'],
                       marketing_urls=['https://example.test/promo'], accounts=accounts)
-            window._entries_ready = False
-            window._entry_future = window._pool.submit(window._load_navigation_entries, repo)
-            window._entry_future.result(timeout=10)
-            window.sync()
-            after = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
+            from PySide6.QtTest import QTest
+            window._next_signature_check = 0
+            deadline = perf_counter() + 10
+            after = before
+            while perf_counter() < deadline and after[3] != 62:
+                window.sync()
+                QTest.qWait(25)
+                after = next(row for row in window._working_rows(set()) if row[1] == parent['id'])
             self.assertEqual(after[3], 62)
             window._test_close()
 

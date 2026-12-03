@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import json
 from uuid import uuid4
 
+ACCOUNT_STATUSES = ('planning', 'active', 'paused', 'discontinued')
+
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -87,12 +89,37 @@ class Accounts:
                 raise ValueError('The account platform tags changed. Reopen the editor and try again.')
             db.execute('UPDATE income_accounts SET platforms=? WHERE id=?', (json.dumps(new), ident))
 
+    def update_status(self, ident, status, *, expected):
+        """Change an account's local operating state with an auditable history event."""
+        if status not in ACCOUNT_STATUSES:
+            raise ValueError('Choose planning, active, paused, or discontinued.')
+        if expected not in ACCOUNT_STATUSES:
+            raise ValueError('The account status changed. Reopen the account and try again.')
+        if status == expected:
+            return False
+        event = {'previous_status': expected, 'status': status, 'changed_at': _now()}
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT status FROM income_accounts WHERE id=?', (ident,)).fetchone()
+            if row is None or row['status'] != expected:
+                raise ValueError('The account status changed. Reopen the account and try again.')
+            db.execute('UPDATE income_accounts SET status=? WHERE id=? AND status=?', (status, ident, expected))
+            db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
+                       (ident, 'status:' + uuid4().hex, 'status_changed', json.dumps(event, sort_keys=True), _now()))
+        return True
+
     def completed_projects(self, ident):
         with self.coordinator._database() as db:
             return [json.loads(row['payload']) for row in db.execute(
                 """SELECT payload FROM income_account_history
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
+
+    def status_history(self, ident):
+        with self.coordinator._database() as db:
+            return [dict(json.loads(row['payload']), event_id=row['event_id']) for row in db.execute(
+                """SELECT event_id,payload FROM income_account_history
+                   WHERE account_id=? AND kind='status_changed'
+                   ORDER BY created_at DESC,event_id LIMIT 100""", (ident,))]
 
     def completed_private_projects(self, ident):
         """Return the latest retained completion for private projects still complete."""

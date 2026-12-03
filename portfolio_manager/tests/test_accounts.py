@@ -15,6 +15,30 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class AccountTests(unittest.TestCase):
+    def test_account_status_changes_are_audited_and_optimistic(self):
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            _record(repo, 'DEMO-099')
+            coordinator = Coordinator(repo, Path(temp) / 'private' / 'coordinator.sqlite3')
+            accounts = Accounts(coordinator)
+            ident = accounts.create('N-demo', 'Account')
+            self.assertTrue(accounts.update_status(ident, 'active', expected='planning'))
+            self.assertFalse(accounts.update_status(ident, 'active', expected='active'))
+            self.assertEqual(accounts.get(ident)['status'], 'active')
+            with coordinator._database() as db:
+                events = [dict(row) for row in db.execute(
+                    "SELECT kind,payload FROM income_account_history WHERE account_id=?", (ident,))]
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]['kind'], 'status_changed')
+            self.assertEqual(json.loads(events[0]['payload'])['previous_status'], 'planning')
+            for status in ('paused', 'discontinued', 'planning'):
+                current = accounts.get(ident)['status']
+                accounts.update_status(ident, status, expected=current)
+            with self.assertRaisesRegex(ValueError, 'status changed'):
+                accounts.update_status(ident, 'paused', expected='active')
+            with self.assertRaisesRegex(ValueError, 'Choose planning'):
+                accounts.update_status(ident, 'deleted', expected='planning')
+
     def test_account_planning_and_history_survive_reopen(self):
         with TemporaryDirectory() as temp:
             repo = Path(temp)

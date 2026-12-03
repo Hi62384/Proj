@@ -94,6 +94,12 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window.new_account.click()
             self.assertEqual(window.account_choice.currentText(), 'Science Channel · planning')
             account, = window.host.income_accounts.list('N-demo')
+            self.assertTrue(window.edit_account_status.isEnabled())
+            with patch.object(QInputDialog, 'getItem', return_value=('Active', True)):
+                window.edit_account_status.click()
+            self.assertEqual(window.host.income_accounts.get(account['id'])['status'], 'active')
+            self.assertIn('active', window.account_choice.currentText())
+            self.assertIn('Status changed: Planning → Active', window.account_history.toPlainText())
             self._copy_templates(repo)
             window.new_account_project.click()
             window._project_creation[1].result(timeout=10)

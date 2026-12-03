@@ -793,6 +793,9 @@ class WorkspaceWindow(QMainWindow):
         self.edit_account_platforms = QPushButton('Edit account platform tags')
         self.edit_account_platforms.clicked.connect(self._edit_account_tags)
         accounts_layout.addRow(self.edit_account_platforms)
+        self.edit_account_status = QPushButton('Change account status…')
+        self.edit_account_status.clicked.connect(self._edit_account_status)
+        accounts_layout.addRow(self.edit_account_status)
         self.account_notes = QPushButton('Private account notes…')
         self.account_notes.clicked.connect(self._open_account_notes)
         accounts_layout.addRow(self.account_notes)
@@ -2537,6 +2540,31 @@ class WorkspaceWindow(QMainWindow):
             self.notice.setText(str(error)[:400])
             self.notice.show()
 
+    def _edit_account_status(self):
+        ident = self.account_choice.currentData()
+        if not ident:
+            return
+        try:
+            accounts = self.host.income_accounts
+            current = accounts.get(ident)
+            if not current:
+                raise ValueError('The selected account is unavailable.')
+            from .accounts import ACCOUNT_STATUSES
+            labels = [status.replace('_', ' ').title() for status in ACCOUNT_STATUSES]
+            selected, accepted = QInputDialog.getItem(self, 'Change account status',
+                'Status (this does not authorize external actions):', labels,
+                ACCOUNT_STATUSES.index(current['status']), False)
+            if accepted and self.account_choice.currentData() == ident:
+                status = ACCOUNT_STATUSES[labels.index(selected)]
+                if accounts.update_status(ident, status, expected=current['status']):
+                    self._sync_account_tree()
+                    self._refresh_income_accounts(self.workspace_state['selection'])
+                    self._show_income_account()
+                    self._refresh_work_filter()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
     def _refresh_income_accounts(self, selection):
         from .project_management import _niche
         account_id = account_selection_id(selection)
@@ -2581,6 +2609,7 @@ class WorkspaceWindow(QMainWindow):
         account = self.host.income_accounts.get(ident) if ident else None
         self.account_history.setVisible(account is not None)
         self.edit_account_platforms.setEnabled(account is not None)
+        self.edit_account_status.setEnabled(account is not None)
         self.account_notes.setEnabled(account is not None and self.host.account_notes.available)
         self.completed_private.setEnabled(account is not None and self.host.private_projects.available)
         if account is None:
@@ -2590,6 +2619,10 @@ class WorkspaceWindow(QMainWindow):
             lines.append(account['purpose'])
         if account['platforms']:
             lines.append('Platform tags: ' + ', '.join(account['platforms']))
+        for event in self.host.income_accounts.status_history(ident):
+            previous = str(event.get('previous_status', 'unknown')).replace('_', ' ').title()
+            status = str(event.get('status', 'unknown')).replace('_', ' ').title()
+            lines.append(f"Status changed: {previous} → {status} · {event.get('changed_at', 'time unknown')}")
         completed = self.host.income_accounts.completed_projects(ident)
         for project in completed:
             lines.extend(('', project['title'] + ' · ' + project['completed_at'], project['description']))

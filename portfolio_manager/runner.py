@@ -12,6 +12,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from apps.codex_desktop_assistant.assistant.permissions import origin
 from business_portfolio.tools.build_browser import parse_project, project_record_path
 from portfolio_autopilot.codex_relay.codex import Codex
 from portfolio_autopilot.codex_relay.config import Config, safe_path
@@ -19,6 +20,7 @@ from portfolio_autopilot.codex_relay.diagnostics import RelayError, record, sani
 from portfolio_autopilot.codex_relay.permissions import selected_mode
 from portfolio_autopilot.codex_relay.workspace import Workspace
 from .development import BubblewrapVerifier, DevelopmentScope, DevelopmentWorkspace
+from .worker_uploads import ACTION as UPLOAD_ACTION, TOOL as UPLOAD_TOOL, TOOL_NAME as UPLOAD_TOOL_NAME, WorkerUploads
 
 
 DRAFTS = frozenset({'result.md', 'draft.py', 'draft.json', 'draft.txt', 'draft.csv'})
@@ -98,6 +100,9 @@ class IsolatedWorkspace(Workspace):
                     raise ValueError('Linked private worker directories are refused.')
                 current = current.parent
         self.repo = repo
+        self.extra_tools = {}
+        self.call_extra = None
+        self.upload_proposal = None
         record_path = str(claim['record_path']).replace('\\', '/')
         parts = PurePosixPath(record_path).parts
         if parts[:2] != ('business_portfolio', 'niches') or not record_path.endswith('.md'):
@@ -274,12 +279,17 @@ class OfficialExecutor:
             'criteria': sanitize(task['criteria'])[:4_000],
             'previous_checkpoint': sanitize(claim.get('checkpoint', ''))[:12_000],
             'owner_responses': responses,
+            'account_upload_forms': claim.get('account_upload_forms', []),
+            'account_upload': ('Use portfolio_request_upload only if the assigned task requires sending a verified '
+                               'draft to the intended account upload form listed here. The tool only '
+                               'proposes the transfer for owner review. Report it as pending.' if workspace.extra_tools else ''),
             'scope': 'Complete one bounded local preparation increment. Read AGENTS.md and PROJECT.md in the isolated workspace. '
                      'Save result.md and any permitted draft. Independently check the result of a reported manual step using '
                      'the evidence available in this workspace. Report an unmet criterion or owner dependency truthfully.',
         }, ensure_ascii=False)
         # Candidate paths do not need filesystem grants or model-visible command access.
-        restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call)
+        restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
+                                     extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
         return self._turn(config, prompt, restricted, cancelled, emit, save_session)
 
     def run_development(self, claim, workspace, verifier, cancelled, emit, save_session):
@@ -336,13 +346,14 @@ class Supervisor:
     """Continuously claim eligible work while a registered background worker runs."""
 
     def __init__(self, coordinator, executor=None, *, poll_seconds=1.0, turn_timeout=1800,
-                 resources=None, finances=None):
+                 resources=None, finances=None, account_browsers=None):
         self.coordinator = coordinator
         self.executor = executor if executor is not None else OfficialExecutor()
         self.poll_seconds = poll_seconds
         self.turn_timeout = turn_timeout
         self.resources = resources
         self.finances = finances
+        self.uploads = WorkerUploads(coordinator, account_browsers, DRAFTS) if account_browsers else None
         self._lock = threading.RLock()
         self._running = {}
         self._status = {}
@@ -504,6 +515,27 @@ class Supervisor:
                                                  project_context=record, allow_new_files=True)
             else:
                 workspace = IsolatedWorkspace(self.coordinator.repo, self.coordinator.db_path.parent, claim, cancelled)
+                if self.uploads:
+                    acknowledged = self.uploads.resume(worker_id, claim, cancelled)
+                    if acknowledged:
+                        claim = {**claim, 'checkpoint': (claim['checkpoint'] or '') + '\n' + acknowledged}
+                    account = self.uploads.available_account(claim)
+                    forms = self.uploads.browsers.worker_upload_targets(account) if account else ()
+                    if forms:
+                        choices = {str(index): (url, field)
+                                   for index, (url, field, _) in enumerate(forms, 1)}
+                        claim = {**claim, 'account_upload_forms': [
+                            {'form': str(index), 'origin': origin(url), 'field': field, 'label': label}
+                            for index, (url, field, label) in enumerate(forms, 1)]}
+                        def propose(_name, args):
+                            if cancelled.is_set() or workspace.upload_proposal:
+                                raise ValueError('Only one pending upload proposal is available per worker turn.')
+                            scope, binding = self.uploads.propose(account, workspace, args, choices)
+                            workspace.upload_proposal = (scope, binding, sanitize(args['reason'])[:500])
+                            return {'status': 'prepared for owner approval'}
+
+                        workspace.extra_tools = {UPLOAD_TOOL_NAME: UPLOAD_TOOL}
+                        workspace.call_extra = propose
 
             def save_session(value):
                 nonlocal session_ref
@@ -526,6 +558,14 @@ class Supervisor:
                 response = self.executor.run(claim, workspace, cancelled, record_usage, save_session)
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('The task stopped before its output was verified.')
+            if not development and workspace.upload_proposal:
+                scope, binding, reason = workspace.upload_proposal
+                self.coordinator.request_human(
+                    worker_id, lease, action=UPLOAD_ACTION, reason=reason, scope=scope,
+                    consequences='The reviewed file will be sent once to the project’s owning account.',
+                    after='Portfolio Manager will record the HTTP acknowledgement or leave the outcome for site review.',
+                    _upload_binding=binding)
+                return True
             if response['kind'] in ('owner', 'question'):
                 request = self.coordinator.request_human(
                     worker_id, lease, action='Review project dependency',

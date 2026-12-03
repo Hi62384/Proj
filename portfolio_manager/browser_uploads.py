@@ -96,7 +96,7 @@ class StagedUpload:
                 'sha256': self.digest, 'destination': display_url(self.target['url']),
                 'field': self.target['field'], 'csrf': len(self.target['hidden'])}
 
-    def send(self, coordinator, account, permissions, cookies):
+    def send(self, coordinator, account, permissions, cookies, *, authorize=None):
         url = self.target['url']
         address = urlsplit(url)
         boundary = 'portfolio-' + uuid4().hex
@@ -112,6 +112,8 @@ class StagedUpload:
 
         def reserve():
             nonlocal started
+            if authorize:
+                authorize()
             with coordinator._database(write=True) as db:
                 db.execute("""CREATE TABLE IF NOT EXISTS account_upload_attempts (
                     account TEXT, endpoint TEXT, field TEXT, sha256 TEXT,

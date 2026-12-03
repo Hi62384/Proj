@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QMenu, QStyle, QSystemTrayIcon
 from apps.codex_desktop_assistant.assistant.chrome_bridge import MultiplexPipeListener, private_json
 from portfolio_autopilot.codex_relay.diagnostics import sanitize
 from .integration import ManagerHost, OPERATIONS
+from .approval_popup import ApprovalPopup
 from .workspace_window import WorkspaceWindow
 
 
@@ -167,6 +168,7 @@ class PortfolioDesktop(QObject):
         app.setQuitOnLastWindowClosed(self.tray is None and not background)
         app.aboutToQuit.connect(self.close)
         self.schedule_ready.connect(self.show_schedule_notice)
+        self.approvals = ApprovalPopup(self, self.host.coordinator)
         self.host.schedules.start(self.schedule_ready.emit)
         self.host.restore()
         if not background:
@@ -208,6 +210,7 @@ class PortfolioDesktop(QObject):
         window.activateWindow()
 
     def close(self):
+        self.approvals.close()
         self.endpoint.close()
         self.host.close()
         if self.tray is not None:

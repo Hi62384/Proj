@@ -811,8 +811,14 @@ class Coordinator:
         request['after'] = request.pop('after_action')
         return request
 
+    def next_approval(self, exclude=()):
+        with self._database() as db:
+            rows = db.execute("""SELECT * FROM requests WHERE kind='approval' AND status='pending'
+                AND expires_at>? ORDER BY created_at""", (time.time(),))
+            return next((self._request(row) for row in rows if row['id'] not in exclude), None)
+
     def request_human(self, worker_id, lease_token, *, action, reason, scope, cost_cad=0,
-                      consequences='', after='', kind='approval', ttl_seconds=3600):
+                      consequences='', after='', kind='approval', ttl_seconds=3600, _upload_binding=None):
         action = _text(action, 'requested action', 500)
         reason = _text(reason, 'request reason')
         scope = _text(scope, 'exact scope')
@@ -835,7 +841,7 @@ class Coordinator:
                   AND record_sha256=? AND action=? AND scope=? AND cost_cad=? AND kind=?
                   AND status IN ('approved','manual_completed') AND expires_at>?""",
                                   (pid, task_id, lease['record_sha256'], action, scope, cost_cad, kind, now)).fetchone()
-            if existing:
+            if existing and _upload_binding is None:
                 return self._request(existing)
             request_id = uuid4().hex
             db.execute("""INSERT INTO requests(id,project_id,task_id,worker_id,kind,action,reason,scope,
@@ -843,6 +849,11 @@ class Coordinator:
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)""",
                        (request_id, pid, task_id, worker_id, kind, action, reason, scope, cost_cad,
                         consequences, after, lease['record_sha256'], now, now + ttl_seconds))
+            if _upload_binding is not None:
+                db.execute("""CREATE TABLE IF NOT EXISTS worker_upload_proposals (
+                    request_id TEXT PRIMARY KEY REFERENCES requests(id), binding TEXT NOT NULL
+                )""")
+                db.execute('INSERT INTO worker_upload_proposals VALUES (?,?)', (request_id, _json(_upload_binding)))
             db.execute("UPDATE tasks SET status='waiting',checkpoint=?,updated_at=? WHERE project_id=? AND id=?",
                        (reason, now, pid, task_id))
             db.execute('DELETE FROM leases WHERE token=?', (lease_token,))

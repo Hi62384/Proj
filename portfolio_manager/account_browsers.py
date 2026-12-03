@@ -48,6 +48,7 @@ class ReadOnlyNetworkBrowser(Browser):
                     if target:
                         self.upload_targets[index] = target
                         uploads.append({'element': index, 'label': field['label'].strip(),
+                                        'field': target['field'],
                                         'destination': safe_text(display_url(target['url']))[:350]})
         result['download_links'] = links
         result['upload_targets'] = uploads
@@ -83,7 +84,21 @@ class ReadOnlyNetworkBrowser(Browser):
             raise Denied('The upload form changed. Inspect the account page again.')
         self.observation = None
         return staged.send(command['coordinator'], command['account'], self.permissions,
-                           self.context.cookies([staged.target['url']]))
+                           self.context.cookies([staged.target['url']]), authorize=command.get('authorize'))
+
+    def prepare_worker_upload(self, command):
+        if self.preparing or not self.observation:
+            raise Denied('Open and inspect the owning account’s upload page first.')
+        candidates = [index for index, target in self.upload_targets.items()
+                      if (target['url'], target['field']) == (command['destination'], command['field'])]
+        if len(candidates) != 1:
+            raise Denied('Open the exact upload form in the owning account browser.')
+        if self.staged_upload and monotonic() < self.staged_upload.until:
+            raise Denied('Finish the current account upload review first.')
+        result = self.stage_attachment({**command, 'observation': self.observation, 'element': candidates[0]})
+        if command['preview']:
+            self.staged_upload = None
+        return result
 
     def route(self, route):
         if self.preparing or route.request.method not in {'GET', 'HEAD', 'OPTIONS'}:
@@ -144,6 +159,7 @@ class AccountBrowserSession:
     closing: Future | None = None
     ready: Future | None = None
     lease: sqlite3.Connection | None = None
+    upload_targets: tuple = ()
 
 
 class AccountBrowsers:
@@ -235,15 +251,22 @@ class AccountBrowsers:
         try:
             if session.lease is None:
                 AccountBrowsers._take_profile(session)
-            if action != 'send_upload':
+            if action not in {'send_upload', 'worker_stage_upload'}:
                 browser.staged_upload = None
             if action in {'fill', 'check', 'select'}:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
             direct = {'download_link': browser.save_link, 'stage_upload': browser.stage_attachment,
-                      'send_upload': browser.send_attachment}
+                      'send_upload': browser.send_attachment, 'worker_stage_upload': browser.prepare_worker_upload}
+            if action in {'navigate', 'inspect', 'reload', 'back', 'forward', 'fill', 'check', 'select',
+                          'download_link', 'send_upload'}:
+                session.upload_targets = ()
             result = direct[action](command) if action in direct else browser.call(command)
+            if isinstance(result, dict) and 'upload_targets' in result:
+                session.upload_targets = tuple((item['destination'], item['field'], item['label'][:80])
+                                               for item in result['upload_targets']
+                                               if item['destination'] == browser.upload_targets[item['element']]['url'])
             if permissions.halted.is_set():
                 raise Denied('The account browser was stopped.')
         except Exception as error:
@@ -315,11 +338,20 @@ class AccountBrowsers:
         return self._submit(account, {'operation': 'stage_upload', 'observation': observation,
                                       'element': element, 'path': path})
 
-    def send_upload(self, account, review):
+    def send_upload(self, account, review, *, authorize=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the attachment before sending it.')
         return self._submit(account, {'operation': 'send_upload', 'review': review, 'account': account,
-                                      'coordinator': self.coordinator})
+                                      'coordinator': self.coordinator, 'authorize': authorize})
+
+    def stage_worker_upload(self, account, *, destination, field, path, preview=False):
+        return self._submit(account, {'operation': 'worker_stage_upload', 'destination': destination,
+                                      'field': field, 'path': path, 'preview': preview})
+
+    def worker_upload_targets(self, account):
+        with self._lock:
+            session = self._sessions.get(account)
+            return session.upload_targets if session and self.status(account) == 'open' else ()
 
     def upload_history(self, account):
         if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)

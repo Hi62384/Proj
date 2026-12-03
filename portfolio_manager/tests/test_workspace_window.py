@@ -534,6 +534,38 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(panel.isHidden())
             window._test_close()
 
+    def test_pending_project_approval_opens_outside_settings(self):
+        from portfolio_manager.approval_popup import ApprovalPopup
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-104')
+            window = self._open_window(repo, root / 'state')
+            coordinator = window.host.coordinator
+            popup = ApprovalPopup(window, coordinator)
+            popup.timer.stop()
+            try:
+                worker = coordinator.register('demo', kind='background', project_id='DEMO-104')
+                claim = coordinator.claim(worker['id'])
+                request = coordinator.request_human(worker['id'], claim['lease_token'],
+                    action='Upload fixture', reason='Owner review required', scope='POST synthetic endpoint')
+                popup.refresh()
+                popup.poll.result(timeout=5)
+                popup.refresh()
+                self.assertIsNotNone(popup.dialog)
+                self.assertIn('POST synthetic endpoint', popup.dialog.findChild(QPlainTextEdit).toPlainText())
+                next(button for button in popup.buttons.buttons() if button.text() == 'Deny').click()
+                popup.decision.result(timeout=5)
+                popup.refresh()
+                self.assertIsNone(popup.dialog)
+                self.assertIn(request['id'], popup.seen)
+                self.assertIsNone(coordinator.next_approval())
+            finally:
+                popup.close()
+                window._test_close()
+
     def test_account_upload_requires_a_second_owner_confirmation(self):
         from PySide6.QtWidgets import QFileDialog, QMessageBox
 

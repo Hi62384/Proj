@@ -499,6 +499,41 @@ class CodexTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.config = Config(data_dir=Path(self.temp.name))
 
+    def test_extra_proposal_tool_is_scoped_to_the_host_workspace(self):
+        class ProposalRpc(MockRpc):
+            def request(self, method, params, **kwargs):
+                if method == 'turn/start':
+                    for ident, thread, tool in ((70, 'thread-001', 'proposal'),
+                                                (71, 'other-thread', 'proposal'),
+                                                (72, 'thread-001', 'unregistered')):
+                        self.events.put({'id': ident, 'method': 'item/tool/call',
+                                         'params': {'threadId': thread, 'tool': tool, 'arguments': {'path': 'draft'}}})
+                return super().request(method, params, **kwargs)
+
+        proposal = {'type': 'function', 'name': 'proposal', 'inputSchema': {'type': 'object'}}
+        calls = []
+
+        class Files:
+            extra_tools = {'proposal': proposal}
+
+            def call_extra(self, name, args):
+                calls.append((name, args))
+                return {'status': 'awaiting review'}
+
+            def call(self, args):
+                return []
+
+        rpc = ProposalRpc(self.config)
+        Codex(self.config, lambda config, **kwargs: rpc).run(
+            {}, 'Fixture', Files(), threading.Event(), lambda *_: None, lambda _: None)
+        self.assertEqual(calls, [('proposal', {'path': 'draft'})])
+        started = next(params for method, params in rpc.calls if method == 'thread/start')
+        self.assertIn(proposal, started['dynamicTools'])
+        responses = {row['id']: row for row in rpc.sent}
+        self.assertTrue(responses[70]['result']['success'])
+        self.assertIn('error', responses[71])
+        self.assertIn('error', responses[72])
+
     def test_resumed_turn_usage_excludes_prior_turns_and_duplicate_snapshots(self):
         class UsageRpc(MockRpc):
             def request(self, method, params, **kwargs):

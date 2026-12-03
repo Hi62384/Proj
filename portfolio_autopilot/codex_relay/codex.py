@@ -343,6 +343,10 @@ class Codex:
             self.last_health = {'available': True, 'authentication': 'ChatGPT', 'inference_tested': False, **status}
             configuration = overrides()
             policy = POLICY
+            extra_tools = getattr(workspace, 'extra_tools', {})
+            if extra_tools and not self.research:
+                policy += ("\nThe host may expose a task-specific proposal tool. Use it within its schema only "
+                           "to prepare an exact owner review. A proposal grants no external permissions.\n")
             if self.research:
                 configuration['web_search'] = 'live'
                 policy = ("Research only. Use the built-in hosted web search to search and open public sources. "
@@ -358,7 +362,7 @@ class Codex:
                 params.update(threadId=task["thread_id"], excludeTurns=True)
                 result = self.rpc.request("thread/resume", params)
             elif not self.research:
-                params["dynamicTools"] = [TOOL]
+                params["dynamicTools"] = [TOOL, *extra_tools.values()]
                 result = self.rpc.request("thread/start", params)
             else:
                 params["dynamicTools"] = []
@@ -399,14 +403,17 @@ class Codex:
                 if method == "relay/disconnected":
                     raise RelayError('transport', 'turn', 'Codex disconnected; owner must review before retry.')
                 if "id" in event and method:
+                    tool_name = p.get('tool')
                     if (not self.research and method == "item/tool/call" and
-                            p.get("tool") == "relay_workspace" and p.get("threadId") == self.thread_id):
+                            (tool_name == 'relay_workspace' or isinstance(tool_name, str) and tool_name in extra_tools)
+                            and p.get("threadId") == self.thread_id):
                         try:
                             args = p["arguments"]
                             if isinstance(args, str):
                                 args = json.loads(args)
                             emit('WORKSPACE_REQUEST', json.dumps({'operation': args.get('operation'), 'path': args.get('path')}))
-                            value = workspace.call(args)
+                            value = (workspace.call(args) if tool_name == 'relay_workspace'
+                                     else workspace.call_extra(tool_name, args))
                             answer = {"success": True, "contentItems": [{"type": "inputText", "text": json.dumps(value)}]}
                         except Exception as exc:
                             emit('WORKSPACE_DENIED', sanitize(exc))

@@ -38,6 +38,8 @@ class Dashboard(QMainWindow):
         menu=QMenu();menu.addAction('Open dashboard',self.show_dashboard);menu.addAction('Emergency Stop',self.runtime.stop);menu.addAction('Quit Portfolio Manager' if manager else 'Quit Bridge',self.quit_bridge);self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_dashboard() if reason==QSystemTrayIcon.Trigger else None);self.tray.messageClicked.connect(self.show_dashboard);self.tray.show()
         self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(1000);self.runtime.start_pipe();self.refresh()
         if self.manager:
+            from portfolio_manager.approval_popup import ApprovalPopup
+            self.portfolio_approvals = ApprovalPopup(self, self.manager.coordinator)
             self.manager.schedules.start(lambda:self.events.event.emit('schedule_ready',None,None))
         # Legacy workers remain available for explicit recovery only. Starting
         # the context service must never launch another Codex execution path.
@@ -288,7 +290,9 @@ class Dashboard(QMainWindow):
             window.close()
         self.timer.stop();self.runtime.close()
         if self.manager_panel:self.manager_panel.shutdown()
-        if self.manager:self.manager.close()
+        if self.manager:
+            self.portfolio_approvals.close()
+            self.manager.close()
         self.tray.hide();event.accept()
         from PySide6.QtWidgets import QApplication
         QApplication.instance().quit()

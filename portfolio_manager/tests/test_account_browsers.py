@@ -13,7 +13,9 @@ from portfolio_manager.account_browsers import AccountBrowsers, ManualAccountBro
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.browser_downloads import MAX_BYTES
 from portfolio_manager.coordinator import Coordinator
-from portfolio_manager.tests.test_runner import _record
+from portfolio_manager.runner import Supervisor
+from portfolio_manager.tests.test_runner import _call, _record
+from portfolio_manager.worker_uploads import ACTION, TOOL_NAME
 
 
 class BrowserSite(BaseHTTPRequestHandler):
@@ -118,6 +120,66 @@ class BrowserSite(BaseHTTPRequestHandler):
 @unittest.skipUnless(find_spec('playwright') and os.environ.get('PM_TEST_CHROMIUM') == '1',
                      'Explicit local Playwright fixture opt-in is required')
 class RealAccountBrowserTests(unittest.TestCase):
+    def test_worker_proposal_pauses_for_owner_and_dispatches_exactly_once(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            record = _record(repo, 'FAKE-001')
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            accounts = Accounts(coordinator)
+            account = accounts.create('N-demo', 'Owner')
+            record.write_text(record.read_text(encoding='utf-8').replace(
+                '"parent_project": null', f'"parent_project": null,\n  "account_id": "{account}"'),
+                              encoding='utf-8')
+            browsers = AccountBrowsers(accounts)
+            test = self
+
+            class Executor:
+                def run(self, claim, workspace, cancelled, emit, save_session):
+                    if 'acknowledged the exact reviewed file' not in (claim['checkpoint'] or ''):
+                        test.assertIn(TOOL_NAME, workspace.extra_tools)
+                        _call(workspace, 'write', 'result.md', 'Exact approved attachment', 'new')
+                        proposal = workspace.call_extra(TOOL_NAME, {
+                            'path': 'result.md', 'form': '1', 'reason': 'Upload the fictional task artifact.'})
+                        test.assertEqual(proposal['status'], 'prepared for owner approval')
+                    else:
+                        _call(workspace, 'write', 'result.md', 'Site acknowledged the reviewed artifact.', 'new')
+                    return {'kind': 'result', 'summary': 'Fictional result', 'question': '', 'tests': []}
+
+            worker = coordinator.register('demo', kind='background', project_id='FAKE-001')
+            supervisor = Supervisor(coordinator, Executor(), account_browsers=browsers)
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests, site.uploads = [], []
+                server = Thread(target=site.serve_forever, daemon=True)
+                server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+                try:
+                    browsers.navigate(account, address + '/save-session').result(timeout=45)
+                    claim = coordinator.claim(worker['id'])
+                    self.assertTrue(supervisor._run_turn(worker['id'], claim, Event()), supervisor.status())
+                    request, = coordinator.snapshot()['requests']
+                    self.assertEqual(request['action'], ACTION)
+                    self.assertIn(address + '/receive-file', request['scope'])
+                    self.assertEqual(site.uploads, [])
+                    self.assertIsNone(coordinator.claim(worker['id']))
+                    with self.assertRaisesRegex(ValueError, 'Human Available'):
+                        coordinator.resolve_request(request['id'], 'approve')
+                    coordinator.set_mode('human')
+                    coordinator.resolve_request(request['id'], 'approve')
+                    resumed = coordinator.claim(worker['id'])
+                    self.assertTrue(supervisor._run_turn(worker['id'], resumed, Event()), supervisor.status())
+                    self.assertEqual(len(site.uploads), 1)
+                    self.assertIn(b'Exact approved attachment', site.uploads[0][2])
+                    with coordinator._database() as db:
+                        self.assertEqual(db.execute('SELECT state FROM effects').fetchone()['state'], 'verified')
+                    self.assertEqual(coordinator.snapshot()['projects'][0]['milestones'][0]['status'], 'completed')
+                finally:
+                    supervisor.close()
+                    browsers.close()
+                    self._await_closed(browsers, account)
+                    site.shutdown()
+                    server.join(timeout=3)
+
     def test_upload_needs_review_and_preserves_attempts_across_reopen(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

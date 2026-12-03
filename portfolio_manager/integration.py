@@ -51,8 +51,9 @@ class ManagerHost:
         self.content_history = ContentHistory(self.income_accounts)
         self.applications = Applications(self.coordinator)
         self.finances = Finances(self.income_accounts)
-        self.supervisor = Supervisor(self.coordinator, resources=self.resources, finances=self.finances)
         self.account_browsers = AccountBrowsers(self.income_accounts, resources=self.resources)
+        self.supervisor = Supervisor(self.coordinator, resources=self.resources, finances=self.finances,
+                                     account_browsers=self.account_browsers)
         self.research = ResearchJobs(self.coordinator, resources=self.resources, finances=self.finances)
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources,
                                            native_turn=self.research._conversation_turn, finances=self.finances)

@@ -49,6 +49,7 @@ class ResearchJobs:
         self.lock = threading.Lock()
         self.active = {}
         self.progress = {}
+        self.activity = {}
         self.closed = False
         with coordinator._database(write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS portfolio_research (
@@ -77,7 +78,7 @@ class ResearchJobs:
         if row is None:
             return None
         with self.lock:
-            result = dict(row, progress=self.progress.get(row['id'], ''))
+            result = dict(row, progress=self.progress.get(row['id'], ''), activity=self.activity.get(row['id'], ''))
         if row['report'] and json.loads(row['request']).get('discovery'):
             try:
                 report = json.loads(row['report'])
@@ -388,6 +389,9 @@ class ResearchJobs:
             elif event == 'CODEX_PROGRESS':
                 with self.lock:
                     self.progress[ident] = value[-24_000:]
+            elif event == 'CODEX_ACTIVITY' and value in {'Searching public sources', 'Public search finished'}:
+                with self.lock:
+                    self.activity[ident] = value
             elif record_usage:
                 record_usage(event, value)
 
@@ -484,6 +488,7 @@ class ResearchJobs:
                 if self.active.get(ident) is stop:
                     self.active.pop(ident, None)
                     self.progress.pop(ident, None)
+                    self.activity.pop(ident, None)
 
     def _apply_review(self, ident, request, report, stop):
         if stop.is_set() or _stopped(self.coordinator):

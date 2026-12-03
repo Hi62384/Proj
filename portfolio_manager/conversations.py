@@ -33,6 +33,7 @@ class Conversations:
         self.lock = threading.Lock()
         self.active = {}
         self.progress = {}
+        self.activity = {}
         self.closed = False
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='portfolio-chat')
         with coordinator._database(write=True) as db:
@@ -96,7 +97,7 @@ class Conversations:
                                 ON c.id=t.conversation_id WHERE c.id=? AND c.scope=? ORDER BY t.rowid""",
                               (conversation, scope)).fetchall()
         with self.lock:
-            return [dict(row, progress=self.progress.get(row['id'], '')) for row in rows]
+            return [dict(row, progress=self.progress.get(row['id'], ''), activity=self.activity.get(row['id'], '')) for row in rows]
 
     def send(self, conversation, scope, message):
         if _stopped(self.coordinator):
@@ -240,6 +241,9 @@ class Conversations:
                 if event == 'CODEX_PROGRESS':
                     with self.lock:
                         self.progress[ident] = value[-20_000:]
+                elif event == 'CODEX_ACTIVITY' and value in {'Searching public sources', 'Public search finished'}:
+                    with self.lock:
+                        self.activity[ident] = value
                 elif record_usage:
                     record_usage(event, value)
 
@@ -288,3 +292,4 @@ class Conversations:
                 if self.active.get(ident) is stop:
                     self.active.pop(ident, None)
                     self.progress.pop(ident, None)
+                    self.activity.pop(ident, None)

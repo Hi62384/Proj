@@ -562,6 +562,8 @@ class CodexTests(unittest.TestCase):
         class SearchRpc(MockRpc):
             def request(self, method, params, **kwargs):
                 if method == 'turn/start':
+                    self.events.put({'method': 'item/started', 'params': {
+                        'threadId': 'thread-001', 'item': {'type': 'webSearch'}}})
                     self.events.put({'method': 'item/completed', 'params': {
                         'threadId': 'thread-001', 'item': {'type': 'webSearch', 'action': {
                             'type': 'openPage', 'url': 'https://example.org/source'}}}})
@@ -578,6 +580,8 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(thread['permissions'], 'relay-locked')
         self.assertTrue(all('error' in response for response in rpc.sent))
         self.assertIn(('RESEARCH_SOURCE_OPENED', 'https://example.org/source'), events)
+        self.assertIn(('CODEX_ACTIVITY', 'Searching public sources'), events)
+        self.assertIn(('CODEX_ACTIVITY', 'Public search finished'), events)
         self.assertEqual(result['summary'], 'Done')
 
     def test_wsl_retry_settles_startup_without_repeating_turn(self):

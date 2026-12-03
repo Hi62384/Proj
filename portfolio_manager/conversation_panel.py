@@ -108,6 +108,8 @@ class ConversationPanel(QWidget):
         chunks = []
         for row in rows:
             chunks.append('You\n' + row['message'])
+            if row['status'] == 'running' and row.get('activity'):
+                chunks.append('Activity: ' + row['activity'])
             if row['reply']:
                 chunks.append('Codex\n' + row['reply'])
             elif row['progress'] and row['status'] == 'running':

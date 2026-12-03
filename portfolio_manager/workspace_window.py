@@ -2128,7 +2128,8 @@ class WorkspaceWindow(QMainWindow):
         self.research_status.setVisible(bool(job))
         if job:
             stage = 'Save local records' if job['stage'] == 'apply' else f"Phase {job['stage']}"
-            self.research_status.setText(f"{status.title()} · {stage} · {job['detail']}")
+            activity = ' · ' + job['activity'] if live and job.get('activity') else ''
+            self.research_status.setText(f"{status.title()} · {stage} · {job['detail']}{activity}")
         report = (job['progress'] or job['report'] or job['draft'] or '') if job else ''
         self.research_report.setVisible(bool(report))
         if self.research_report.toPlainText() != report:

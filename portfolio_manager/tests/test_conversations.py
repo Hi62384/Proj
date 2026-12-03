@@ -130,6 +130,7 @@ class ConversationTests(unittest.TestCase):
             calls.append(ident)
             if len(calls) == 1:
                 emit('CODEX_PROGRESS', 'Partial reply')
+                emit('CODEX_ACTIVITY', 'Searching public sources')
                 started.set()
                 if stop.wait(5):
                     raise InterruptedError('Stopped')
@@ -141,6 +142,7 @@ class ConversationTests(unittest.TestCase):
         service.send(ident, scope, 'What should I review next?')
         self.assertTrue(started.wait(5))
         self.assertEqual(service.messages(ident, scope)[0]['progress'], 'Partial reply')
+        self.assertEqual(service.messages(ident, scope)[0]['activity'], 'Searching public sources')
         service.stop(ident, scope)
         self.wait_for(service, ident, scope, 'interrupted')
         service.resume(ident, scope)

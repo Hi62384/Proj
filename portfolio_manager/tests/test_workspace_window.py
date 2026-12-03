@@ -202,6 +202,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertNotEqual(panel.threads.currentData(), account_chat)
             self.assertTrue(window.select(account))
             self.assertEqual(panel.threads.currentData(), account_chat)
+            with patch.object(window.host.conversations, 'messages', return_value=[
+                    {'message': 'Find sources', 'reply': '', 'status': 'running', 'progress': '',
+                     'activity': 'Searching public sources', 'detail': 'Waiting'}]):
+                panel.refresh()
+                self.assertIn('Activity: Searching public sources', panel.transcript.toPlainText())
             window._test_close()
 
     def test_communication_excerpt_routes_to_selected_account_conversation(self):

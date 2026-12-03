@@ -17,6 +17,24 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class ResearchJobTests(unittest.TestCase):
+    def test_live_activity_is_visible_only_while_research_is_running(self):
+        started, release = threading.Event(), threading.Event()
+        def turn(ident, stage, prompt, stop, emit, save):
+            emit('CODEX_ACTIVITY', 'Searching public sources')
+            started.set()
+            release.wait(5)
+            return {'kind': 'owner', 'summary': 'Fixture stopped after review.'}
+        jobs = self.jobs(turn)
+        try:
+            jobs.start_project(self.project['path'])
+            self.assertTrue(started.wait(5))
+            self.assertEqual(jobs.latest(self.project['path'])['activity'], 'Searching public sources')
+        finally:
+            release.set()
+        self.terminal(jobs)
+        jobs.executor.shutdown(wait=True)
+        self.assertEqual(jobs.latest(self.project['path'])['activity'], '')
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

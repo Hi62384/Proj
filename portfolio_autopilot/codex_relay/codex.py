@@ -455,6 +455,9 @@ class Codex:
                 if method == "item/completed" and p.get("item", {}).get("type") == "agentMessage":
                     final = p["item"].get("text", "")
                     emit("CODEX_PROGRESS", final)
+                if self.research and method in {'item/started', 'item/completed'} and p.get('item', {}).get('type') == 'webSearch':
+                    emit('CODEX_ACTIVITY', 'Searching public sources' if method == 'item/started'
+                         else 'Public search finished')
                 if self.research and method == "item/completed" and p.get("item", {}).get("type") == "webSearch":
                     action = p["item"].get("action") or {}
                     if action.get("type") in {"openPage", "findInPage"} and isinstance(action.get("url"), str):

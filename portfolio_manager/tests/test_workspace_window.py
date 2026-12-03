@@ -1061,6 +1061,32 @@ class WorkspaceWindowTests(unittest.TestCase):
         entries = dict(project_entries(repo))
         self.assertTrue(all(entries.get(row[0]) for row in rows))
 
+    def test_slow_milestone_refresh_does_not_block_navigation(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-020')
+            window = self._open_window(repo, root / 'state')
+            release, started = threading.Event(), threading.Event()
+            try:
+                if window._milestone_future:
+                    window._milestone_future.result(timeout=5)
+                    window._refresh_milestone_progress()
+                window._milestone_future = None
+                window._next_milestone_check = 0
+                def slow_snapshot():
+                    started.set()
+                    release.wait(5)
+                    return {'projects': []}
+                with patch.object(window.host.coordinator, 'snapshot', side_effect=slow_snapshot):
+                    window._refresh_milestone_progress()
+                    self.assertTrue(started.wait(1))
+                    result = window._pool.submit(lambda: 'navigation available')
+                    self.assertEqual(result.result(timeout=1), 'navigation available')
+            finally:
+                release.set()
+                window._test_close()
+
     def test_slow_navigation_scan_does_not_block_expanding_tree(self):
         with TemporaryDirectory() as temp:
             root=Path(temp);repo=root/'repo';_record(repo,'DEMO-020')

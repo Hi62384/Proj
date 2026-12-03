@@ -279,15 +279,25 @@ class OfficialExecutor:
         locations = runner_wsl.configure(config, conversation=conversation) if self._prefer_wsl and os.name == 'nt' else None
         config.validate()
         failed = False
+        staging = None
         cleanup_required = bool(locations)
         try:
             if locations:
                 try:
-                    runner_wsl.prepare(config, locations, cancelled=cancelled)
+                    staging = runner_wsl.prepare(config, locations, cancelled=cancelled)
                 except runner_wsl.StagingCancelledBeforeStart:
                     cleanup_required = False
                     raise
             yield config
+        except RelayError as error:
+            failed = True
+            if (locations and isinstance(staging, dict) and staging.get('source_access_expired') is True
+                    and error.category == 'authentication'):
+                raise RelayError('authentication', error.stage,
+                    'The isolated WSL relay login has an expired access token and Codex could not authenticate.',
+                    action='Stop active workers, run python -m portfolio_manager.wsl_login, then retry. '
+                           'A Windows login status alone does not renew the WSL login.') from error
+            raise
         except BaseException:
             failed = True
             raise

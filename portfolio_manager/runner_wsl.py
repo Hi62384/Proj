@@ -18,7 +18,7 @@ class StagingCancelledBeforeStart(InterruptedError):
     """A waiting worker stopped before it created any WSL runtime files."""
 
 
-_PREPARE = '''import json, os, pathlib, stat, sys
+_PREPARE = '''import base64, json, os, pathlib, stat, sys, time
 p = json.load(sys.stdin)
 persistent = p.get('persistent', False)
 home = pathlib.Path.home().resolve(strict=True)
@@ -94,6 +94,16 @@ if len(data) > 1000000:
 value = json.loads(data)
 if value.get('auth_mode') != 'chatgpt' or not value.get('tokens'):
  raise ValueError('The existing Relay runtime needs ChatGPT authentication')
+expired = None
+try:
+ token = value['tokens'].get('access_token', '')
+ payload = token.split('.')[1]
+ claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+ expiry = claims.get('exp')
+ if isinstance(expiry, (int, float)) and not isinstance(expiry, bool):
+  expired = expiry <= time.time()
+except (ValueError, TypeError, IndexError, AttributeError):
+ pass  # This is only a diagnostic hint, not token validation.
 login = target_home / 'auth.json'
 if persistent and (login.exists() or login.is_symlink()):
  old = check(login)
@@ -102,7 +112,7 @@ if persistent and (login.exists() or login.is_symlink()):
  login.unlink()
 with os.fdopen(os.open(login, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as f:
  f.write(data)
-print('{}')
+print(json.dumps({'source_access_expired': expired}))
 '''
 
 
@@ -170,7 +180,7 @@ def prepare(config, locations, *, cancelled=None):
     try:
         if cancelled is not None and cancelled.is_set():
             raise StagingCancelledBeforeStart('Stopped before WSL runtime staging.')
-        python(config, _PREPARE, locations, timeout=35)
+        return python(config, _PREPARE, locations, timeout=35)
     finally:
         _prepare_lock.release()
 

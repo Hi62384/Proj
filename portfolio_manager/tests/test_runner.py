@@ -223,6 +223,25 @@ class WorkspaceTests(unittest.TestCase):
                             self.fail('Failed staging cannot start a session')
                     cleanup.assert_called_once()
 
+    @unittest.skipUnless(os.name == 'nt', 'WSL sessions require Windows')
+    def test_expired_source_login_is_reported_only_after_authentication_failure(self):
+        from pathlib import PurePosixPath
+        from portfolio_autopilot.codex_relay.diagnostics import RelayError
+        workspace = IsolatedWorkspace(self.repo, self.private, self.claim, self.cancelled)
+        executor = OfficialExecutor(runtime_base=self.repo.parent)
+        old_home = PurePosixPath('/home/example/.local/share/codex-relay/codex-home')
+        old_binary = old_home.parent / 'runtime' / 'version' / 'codex'
+        with patch.object(runner_wsl, '_owner_config', return_value=('Ubuntu', old_home, old_binary)), \
+             patch.object(runner_wsl, 'prepare', return_value={'source_access_expired': True}), \
+             patch.object(runner_wsl, 'remove_login') as cleanup:
+            with self.assertRaisesRegex(RelayError, 'expired access token'):
+                with executor.session(workspace, self.cancelled):
+                    raise RelayError('authentication', 'account/read', 'Authentication failed.')
+            cleanup.assert_called_once()
+            with self.assertRaisesRegex(RelayError, 'Another failure'):
+                with executor.session(workspace, self.cancelled):
+                    raise RelayError('protocol', 'initialize', 'Another failure')
+
     def test_prior_artifact_must_belong_to_this_project_and_match_digest(self):
         first = IsolatedWorkspace(self.repo, self.private, self.claim, self.cancelled)
         _call(first, 'write', 'result.md', 'Verified prior fictional artifact.', 'new')
@@ -311,7 +330,7 @@ with tempfile.TemporaryDirectory(prefix='portfolio-stage-fixture-') as temp:
  host = binary.with_name('codex-code-mode-host')
  host.write_text('fictional companion')
  host.chmod(0o700)
- (source_home / 'auth.json').write_text(json.dumps({'auth_mode':'chatgpt','tokens':{'fixture':'not-real'}}))
+ (source_home / 'auth.json').write_text(json.dumps({'auth_mode':'chatgpt','tokens':{'access_token':'e30.eyJleHAiOjF9.fixture'}}))
  protocol = source_home / 'protocol'
  protocol.mkdir()
  cache = protocol / 'verified.json'
@@ -324,9 +343,10 @@ with tempfile.TemporaryDirectory(prefix='portfolio-stage-fixture-') as temp:
   target_home = run / 'codex-home'
   target_binary = run / 'runtime/codex'
   payload = {'source_home':str(source_home),'source_binary':str(binary),'target_home':str(target_home),'target_binary':str(target_binary)}
-  subprocess.run([sys.executable,'-I','-c',source],input=json.dumps(payload),text=True,env=env,check=True,capture_output=True)
+  staged = subprocess.run([sys.executable,'-I','-c',source],input=json.dumps(payload),text=True,env=env,check=True,capture_output=True)
   target_cache = target_home / 'protocol/verified.json'
-  results.append({'host':target_binary.with_name('codex-code-mode-host').is_file(),
+  results.append({'expired':json.loads(staged.stdout)['source_access_expired'],
+                  'host':target_binary.with_name('codex-code-mode-host').is_file(),
                   'cache':json.loads(target_cache.read_text()) if target_cache.exists() else None})
  print(json.dumps(results))
 '''
@@ -335,6 +355,8 @@ with tempfile.TemporaryDirectory(prefix='portfolio-stage-fixture-') as temp:
             input=json.dumps({'script': runner_wsl._PREPARE}), text=True, capture_output=True, timeout=60, check=True,
         )
         matching, stale = json.loads(result.stdout)
+        self.assertTrue(matching['expired'])
+        self.assertTrue(stale['expired'])
         self.assertTrue(matching['host'])
         self.assertTrue(stale['host'])
         self.assertEqual(set(matching['cache']), {'version', 'fingerprint', 'contract', 'compatible'})

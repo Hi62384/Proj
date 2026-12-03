@@ -439,6 +439,21 @@ if not result.wasSuccessful() or result.testsRun != 1:
                                           expected_sha256=claim['record_sha256'],
                                           folder=other.relative_to(self.repo).as_posix())
 
+    def test_worker_rejects_other_project_work_at_dispatch(self):
+        _record(self.repo, 'FAKE-001')
+        other = self.repo / 'business_portfolio/niches/example/other/work'
+        other.mkdir(parents=True)
+        (other.parent / 'project.md').write_text('Other project\n', encoding='utf-8')
+        manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
+        worker = manager.register('demo', kind='background')
+        claim = manager.claim(worker['id'])
+        claim['task']['verification'] = {'kind': 'development', 'folder': other.relative_to(self.repo).as_posix()}
+        executor = Mock()
+        result = Supervisor(manager, executor=executor)._run_turn(worker['id'], claim, threading.Event())
+        self.assertTrue(result, manager.worker(worker['id']).get('last_error'))
+        executor.run_development.assert_not_called()
+        self.assertIn('selected project', manager.snapshot('demo')['projects'][0]['checkpoint'])
+
     def test_coordinator_dispatches_candidate_for_review_without_completing(self):
         _record(self.repo, 'FAKE-001')
         manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')

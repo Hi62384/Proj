@@ -514,7 +514,7 @@ class Supervisor:
                     record_path = safe_path(self.coordinator.repo, item['record_path'])
                     folder = verification['folder']
                     if (folder.startswith('business_portfolio/niches/') and folder.endswith('/work')
-                            and safe_path(self.coordinator.repo, folder).resolve() != (record_path.parent / 'work').resolve()):
+                            and folder != (record_path.parent / 'work').relative_to(self.coordinator.repo).as_posix()):
                         raise VerificationRequired('Development must use the selected project’s own work folder.')
                     return record_path.read_bytes()
                 record = self.coordinator.guard_lease(worker_id, lease, project_record)

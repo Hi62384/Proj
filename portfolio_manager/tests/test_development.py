@@ -146,6 +146,19 @@ if not result.wasSuccessful() or result.testsRun != 1:
         with self.assertRaisesRegex(DevelopmentError, 'changed'):
             apply_reviewed_candidate(self.repo, self.private, evidence['path'], evidence['sha256'])
 
+    def test_candidate_review_rejects_fabricated_test_provenance(self):
+        workspace = self.workspace()
+        self.implement(workspace)
+        evidence = workspace.verify(Mock(run=Mock(return_value=1)))
+        path = Path(evidence['path'])
+        report = json.loads(path.read_bytes())
+        for tests in ([], ['demo/app.py'], ['demo/nonexistent_test.py']):
+            report['test_paths'] = tests
+            raw = json.dumps(report).encode()
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(DevelopmentError, 'checkpoint is invalid'):
+                candidate_review(self.repo, self.private, path, hashlib.sha256(raw).hexdigest())
+
     def test_applied_verification_runs_tests_and_detects_source_changes(self):
         workspace = self.workspace()
         self.implement(workspace)

@@ -292,7 +292,8 @@ class DevelopmentWorkspace(Workspace):
                             continue
                         try:
                             scoped = _scoped_name(name)
-                            if not scoped.is_relative_to(PurePosixPath(self.scope.folder)):
+                            if (not scoped.is_relative_to(PurePosixPath(self.scope.folder)) or
+                                    source.stat().st_size > _MAX_FILE):
                                 continue
                             raw = source.read_bytes()
                             value = _text(raw)

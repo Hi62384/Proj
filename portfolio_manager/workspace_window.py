@@ -673,7 +673,7 @@ class WorkspaceWindow(QMainWindow):
         self.work_due.currentIndexChanged.connect(self._refresh_work_filter)
         self.work_status = QComboBox()
         self.work_status.setAccessibleName('Working projects status')
-        self.work_status.addItems(['Any status', 'Working', 'Queued', 'Waiting', 'Blocked', 'Planning', 'Finished'])
+        self.work_status.addItems(['Any status', 'Working', 'Queued', 'Waiting', 'Blocked', 'Active', 'Planning', 'Finished'])
         self.work_status.currentIndexChanged.connect(self._refresh_work_filter)
         work_filters = QHBoxLayout()
         for control in (self.work_priority, self.work_due, self.work_status):
@@ -1881,6 +1881,7 @@ class WorkspaceWindow(QMainWindow):
         today = time.strftime('%Y-%m-%d', time.gmtime())
         projects, paths = self._working_record_catalog()
         rows = []
+        order = {}
         selected_project = next((ident for ident, (path, _) in paths.items() if path == selection), None)
         niche_scope = selection if selection.startswith('business_portfolio/niches/') and not selected_project else None
         selected_receipt = selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json')
@@ -1888,6 +1889,17 @@ class WorkspaceWindow(QMainWindow):
         from .project_lifecycle import read_completions
         completed = read_completions(self.repo)
         completed.extend(self.host.income_accounts.all_completed_projects())
+
+        def add_row(row, status, due='', priority=''):
+            # Keep live work ahead of inactive records; within each group show
+            # overdue and nearer deadlines first, then the project's priority.
+            group = {'working': 0, 'queued': 0, 'waiting': 0, 'blocked': 0,
+                     'active': 1, 'planning': 2, 'finished': 3}.get(status, 2)
+            deadline_group = 0 if due and due < today and status != 'finished' else 1 if due else 2
+            priority_rank = {'P1': 0, 'INTEGRATE': 1, 'P2': 2, 'P3': 3}.get(priority, 4)
+            order[row[2]] = (group, deadline_group, due or '9999-12-31', priority_rank,
+                             row[0].casefold(), row[1])
+            rows.append(row)
 
         def include(record_kind, platforms, status, priority='', due=''):
             deadline = 1 if due and due < today else 2 if due else 3
@@ -1938,11 +1950,13 @@ class WorkspaceWindow(QMainWindow):
                        'Checkpoint: ' + managed['checkpoint'] if managed.get('checkpoint') else '',
                        f'{milestone:g}% of milestone weight verified' if milestone is not None else '',
                        'Includes nested projects (equal weight)' if any(child.get('parent_project') == ident for child in (*projects.values(), *completed)) else '',
-                       ('Overdue ' if due < today else 'Due ') + due if due else ('No deadline' if not finished else ''),
+                       (('Deadline ' if finished else 'Overdue ' if due < today else 'Due ') + due)
+                       if due else ('No deadline' if not finished else ''),
                        parent['title'] if parent else '', ', '.join(dict.fromkeys(platforms)),
                        'Updated ' + meta['last_reviewed'] if meta.get('last_reviewed') else '',
                        meta.get('next_action', '') if status == 'blocked' else '']
-            rows.append((meta['title'], ident, name, progress, measured, ' · '.join(filter(None, details))))
+            add_row((meta['title'], ident, name, progress, measured, ' · '.join(filter(None, details))),
+                    status, due, priority)
         if not selected_project and not selected_receipt:
             niche_paths = {row[4]: row[0] for row in self._niche_entries}
             for project in self._private_projects:
@@ -1963,9 +1977,9 @@ class WorkspaceWindow(QMainWindow):
                 if include('finished' if finished else 'finite', [], status, due=due):
                     details = [PRIVATE_PROJECT_STATES[state], account['title']]
                     if due:
-                        details.append(('Overdue ' if due < today else 'Due ') + due)
-                    rows.append((project['title'], ident, 'private-project:' + ident, 100 if finished else None,
-                                 finished, ' · '.join(details)))
+                        details.append(('Deadline ' if finished else 'Overdue ' if due < today else 'Due ') + due)
+                    add_row((project['title'], ident, 'private-project:' + ident, 100 if finished else None,
+                             finished, ' · '.join(details)), status, due)
             for ident, account in accounts.items():
                 if selected_private:
                     continue
@@ -1974,10 +1988,12 @@ class WorkspaceWindow(QMainWindow):
                 niche_path = niche_paths.get(account['niche_id'], '')
                 if not niche_path or (niche_scope and niche_path != niche_scope and not niche_path.startswith(niche_scope + '/')):
                     continue
-                if (kind == 'account' or ident == selected_account or status_filter == account['status']) and include(
+                if (kind == 'account' or ident == selected_account or status_filter == account['status']
+                        or (not kind and not status_filter and account['status'] == 'active')) and include(
                         'account', account['platforms'], account['status']):
-                    rows.append((account['title'], ident, ident.replace('-', ':', 1), None, False,
-                                 account['status'].title() + (' · ' + ', '.join(account['platforms']) if account['platforms'] else '')))
+                    add_row((account['title'], ident, ident.replace('-', ':', 1), None, False,
+                             account['status'].title() + ' account' + (' · ' + ', '.join(account['platforms']) if account['platforms'] else '')),
+                            account['status'])
         if selected_receipt or ((kind == 'finished' or status_filter == 'finished') and not (selected_project or selected_account or niche_scope)):
             for name, directory in self._completed_entries:
                 if (directory or (selected_receipt and name != selection) or
@@ -1986,11 +2002,11 @@ class WorkspaceWindow(QMainWindow):
                 try:
                     receipt = json.loads(context_path(self.repo, name).read_text(encoding='utf-8'))
                     if include('finished', _project_platforms(receipt), 'finished'):
-                        rows.append((receipt['title'], receipt['id'], name, 100, True,
-                                     'Finished ' + receipt['completed_at'][:10]))
+                        add_row((receipt['title'], receipt['id'], name, 100, True,
+                                 'Finished ' + receipt['completed_at'][:10]), 'finished')
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
-        return sorted(rows, key=lambda row: (row[0].casefold(), row[1]))
+        return sorted(rows, key=lambda row: order[row[2]])
 
     def _set_project_working(self, enabled):
         current = self._current_project()

@@ -1293,6 +1293,29 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(window._working_rows(set()), [])
             window._test_close()
 
+    def test_working_projects_prioritize_active_work_deadlines_and_active_accounts(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            for ident in ('DEMO-090', 'DEMO-091', 'DEMO-092'):
+                _record(repo, ident)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Active account')
+            with window.host.coordinator._database(write=True) as db:
+                db.execute("UPDATE income_accounts SET status='active' WHERE id=?", (account,))
+            window._account_rows = window.host.income_accounts.list()
+            projects, paths = window._working_record_catalog()
+            projects['DEMO-090'].update(title='Alphabetically first', due_date='2099-01-01')
+            projects['DEMO-091'].update(title='Overdue task', due_date='2001-01-01')
+            projects['DEMO-092'].update(title='No deadline', due_date=None)
+            self.assertTrue(window.select('business_portfolio/niches'))
+            rows = window._working_rows({'DEMO-090', 'DEMO-091', 'DEMO-092'})
+            self.assertEqual([row[1] for row in rows], ['DEMO-091', 'DEMO-090', 'DEMO-092', account])
+            self.assertIn('Overdue', rows[0][5])
+            self.assertIn('Active account', rows[-1][5])
+            window.work_status.setCurrentText('Active')
+            self.assertEqual([row[1] for row in window._working_rows({'DEMO-090'})], [account])
+            window._test_close()
+
     def test_working_projects_wrap_at_list_width_after_resize(self):
         from PySide6.QtWidgets import QLabel, QProgressBar
         from business_portfolio.tools.build_browser import parse_project

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 import sqlite3
 from threading import RLock
+from time import monotonic
 
 from apps.codex_desktop_assistant.assistant.browser import Browser, display_url
 from apps.codex_desktop_assistant.assistant.permissions import Denied, Permissions, origin
@@ -11,17 +12,21 @@ from apps.codex_desktop_assistant.assistant.web_policy import safe_text
 
 from .coordinator import _safe_path
 from .browser_downloads import account_download_folder, download_link, save_attachment
+from .browser_uploads import StagedUpload, upload_history, upload_target
 
 
 class ReadOnlyNetworkBrowser(Browser):
     """Allow local form preparation while withholding network writes and files."""
 
     preparing = False
+    staged_upload = None
 
     def inspect(self):
         result = super().inspect()
         self.download_links = {}
+        self.upload_targets = {}
         links = []
+        uploads = []
         if not self.preparing and result.get('observation'):
             allowed = origin(self.page.url)
             frame = self.page.main_frame
@@ -36,7 +41,16 @@ class ReadOnlyNetworkBrowser(Browser):
                         self.download_links[index] = url
                         links.append({'element': index, 'label': field['label'],
                                       'url': safe_text(display_url(url))[:350]})
+            for field in result['controls']:
+                index = field['element']
+                if field['type'] == 'file' and not field['private'] and self.element_frames[index] == frame:
+                    target = upload_target(self.elements[index], allowed)
+                    if target:
+                        self.upload_targets[index] = target
+                        uploads.append({'element': index, 'label': field['label'].strip(),
+                                        'destination': safe_text(display_url(target['url']))[:350]})
         result['download_links'] = links
+        result['upload_targets'] = uploads
         return result
 
     def save_link(self, command):
@@ -48,6 +62,28 @@ class ReadOnlyNetworkBrowser(Browser):
             raise Denied('The selected download link changed. Inspect the account page again.')
         self.observation = None
         return save_attachment(url, self.directory, self.permissions, self.context.cookies([url]))
+
+    def stage_attachment(self, command):
+        if self.preparing or not self.observation:
+            raise Denied('Inspect an unmodified account page before attaching a file.')
+        index = command['element']
+        element = self.target(command)
+        target = self.upload_targets.get(index)
+        if not target or upload_target(element, origin(self.page.url)) != target:
+            raise Denied('The upload form changed. Inspect the account page again.')
+        self.staged_upload = StagedUpload.read(self.observation, index, target, command['path'])
+        return self.staged_upload.review()
+
+    def send_attachment(self, command):
+        staged, self.staged_upload = self.staged_upload, None
+        if not staged or staged.ident != command['review'] or monotonic() >= staged.until:
+            raise Denied('The upload review expired. Select the attachment again.')
+        element = self.target({'observation': staged.observation, 'element': staged.element})
+        if self.preparing or upload_target(element, origin(self.page.url)) != staged.target:
+            raise Denied('The upload form changed. Inspect the account page again.')
+        self.observation = None
+        return staged.send(command['coordinator'], command['account'], self.permissions,
+                           self.context.cookies([staged.target['url']]))
 
     def route(self, route):
         if self.preparing or route.request.method not in {'GET', 'HEAD', 'OPTIONS'}:
@@ -199,11 +235,15 @@ class AccountBrowsers:
         try:
             if session.lease is None:
                 AccountBrowsers._take_profile(session)
+            if action != 'send_upload':
+                browser.staged_upload = None
             if action in {'fill', 'check', 'select'}:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
-            result = browser.save_link(command) if action == 'download_link' else browser.call(command)
+            direct = {'download_link': browser.save_link, 'stage_upload': browser.stage_attachment,
+                      'send_upload': browser.send_attachment}
+            result = direct[action](command) if action in direct else browser.call(command)
             if permissions.halted.is_set():
                 raise Denied('The account browser was stopped.')
         except Exception as error:
@@ -211,10 +251,10 @@ class AccountBrowsers:
         finally:
             if browser.context is None:
                 AccountBrowsers._release_profile(session)
-        if isinstance(result, bytes) or action == 'download_link':
+        if isinstance(result, bytes) or action in direct:
             return result
         return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation',
-                                                  'diagnostics', 'download_links')}
+                                                  'diagnostics', 'download_links', 'upload_targets')}
 
     @staticmethod
     def _url(url):
@@ -268,6 +308,26 @@ class AccountBrowsers:
         except FileNotFoundError:
             raise ValueError('This account has no downloads yet.') from None
         return account_download_folder(directory)
+
+    def stage_upload(self, account, observation, element, path):
+        if not isinstance(observation, str) or type(element) is not int or not isinstance(path, str):
+            raise ValueError('Choose an upload field and local file.')
+        return self._submit(account, {'operation': 'stage_upload', 'observation': observation,
+                                      'element': element, 'path': path})
+
+    def send_upload(self, account, review):
+        if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
+            raise ValueError('Review the attachment before sending it.')
+        return self._submit(account, {'operation': 'send_upload', 'review': review, 'account': account,
+                                      'coordinator': self.coordinator})
+
+    def upload_history(self, account):
+        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
+                or self.accounts.get(account) is None):
+            raise ValueError('Select an ongoing account to see its upload history.')
+        if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
+            raise ValueError('Account upload history requires private controller state.')
+        return upload_history(self.coordinator, account)
 
     def prepare(self, account, observation, element, *, operation, value):
         if operation not in {'fill', 'check', 'select'} or type(element) is not int:

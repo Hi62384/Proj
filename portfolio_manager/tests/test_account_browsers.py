@@ -72,6 +72,19 @@ class BrowserSite(BaseHTTPRequestHandler):
             <a href="/attachment-stalled">Stalled file</a>
             <a href="/?action=delete">Unsafe link</a>
             <a href="https://example.invalid/attachment">Other origin</a>
+            <form action="/receive-file" method="post" enctype="multipart/form-data">
+              <label>Upload fixture <input type="file" name="document"></label>
+              <input type="hidden" name="csrf_token" value="fixture-csrf">
+              <button type="submit">Upload file</button>
+            </form>
+            <form action="/receive-uncertain" method="post" enctype="multipart/form-data">
+              <label>Uncertain fixture <input type="file" name="document"></label>
+              <button type="submit">Upload file</button>
+            </form>
+            <form action="/publish" method="post" enctype="multipart/form-data">
+              <label>Publish fixture <input type="file" name="document"></label>
+              <button type="submit">Publish</button>
+            </form>
             <script>
               document.querySelector('#account').textContent =
                 document.cookie.includes('fixture=first') ? 'first' : 'empty';
@@ -90,12 +103,94 @@ class BrowserSite(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.requests.append((self.path, 'POST'))
+        if self.path in {'/receive-file', '/receive-uncertain'}:
+            self.server.uploads.append((self.path, self.headers.get('Cookie', ''),
+                                        self.rfile.read(int(self.headers['Content-Length']))))
+            if self.path == '/receive-uncertain':
+                self.send_error(503)
+                return
+            self.send_response(201)
+            self.end_headers()
+            return
         self.send_error(405)
 
 
 @unittest.skipUnless(find_spec('playwright') and os.environ.get('PM_TEST_CHROMIUM') == '1',
                      'Explicit local Playwright fixture opt-in is required')
 class RealAccountBrowserTests(unittest.TestCase):
+    def test_upload_needs_review_and_preserves_attempts_across_reopen(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            accounts = Accounts(Coordinator(repo, root / 'state' / 'coordinator.sqlite3'))
+            first = accounts.create('N-demo', 'First account')
+            second = accounts.create('N-demo', 'Second account')
+            browsers = AccountBrowsers(accounts)
+            file = root / 'fixture.txt'
+            file.write_text('reviewed bytes', encoding='utf-8')
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests, site.uploads = [], []
+                server = Thread(target=site.serve_forever, daemon=True)
+                server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+
+                def stage(account, page, label):
+                    target = next(row for row in page['upload_targets'] if row['label'] == label)
+                    return browsers.stage_upload(account, page['observation'], target['element'],
+                                                 str(file)).result(timeout=10)
+
+                try:
+                    page = browsers.navigate(first, address + '/save-session').result(timeout=45)
+                    browsers.navigate(second, address).result(timeout=45)
+                    self.assertEqual({row['label'] for row in page['upload_targets']},
+                                     {'Upload fixture', 'Uncertain fixture'})
+                    stale = stage(first, page, 'Upload fixture')
+                    session = browsers._sessions[first]
+                    session.executor.submit(lambda: session.browser.page.eval_on_selector(
+                        'form', "f => f.action='/different-upload'")).result(timeout=10)
+                    with self.assertRaisesRegex(ValueError, 'upload form changed'):
+                        browsers.send_upload(first, stale['upload_review']).result(timeout=10)
+                    self.assertEqual(site.uploads, [])
+                    self.assertNotIn(('/different-upload', 'POST'), site.requests)
+                    page = browsers.navigate(first, address + '/save-session').result(timeout=20)
+                    review = stage(first, page, 'Upload fixture')
+                    self.assertEqual(review['destination'], address + '/receive-file')
+                    self.assertNotIn('fixture-csrf', str(review))
+                    self.assertEqual(site.uploads, [])
+                    with self.assertRaisesRegex(ValueError, 'review expired'):
+                        browsers.send_upload(second, review['upload_review']).result(timeout=10)
+                    file.write_text('changed after review', encoding='utf-8')
+                    response = browsers.send_upload(first, review['upload_review']).result(timeout=10)
+                    self.assertEqual(response, {'upload_acknowledged': 'fixture.txt', 'http_status': 201})
+                    path, cookie, body = site.uploads[0]
+                    self.assertEqual((path, cookie), ('/receive-file', 'fixture=first'))
+                    self.assertIn(b'\r\n\r\nreviewed bytes\r\n', body)
+                    self.assertIn(b'\r\n\r\nfixture-csrf\r\n', body)
+                    self.assertNotIn(b'changed after review', body)
+                    page = browsers.read(first, 'inspect').result(timeout=20)
+                    review = stage(first, page, 'Uncertain fixture')
+                    with self.assertRaisesRegex(ValueError, 'Check the account website'):
+                        browsers.send_upload(first, review['upload_review']).result(timeout=10)
+                    browsers.close()
+                    self._await_closed(browsers, first)
+                    self._await_closed(browsers, second)
+                    browsers = AccountBrowsers(accounts)
+                    page = browsers.navigate(first, address).result(timeout=45)
+                    review = stage(first, page, 'Uncertain fixture')
+                    with self.assertRaisesRegex(ValueError, 'already has an upload attempt'):
+                        browsers.send_upload(first, review['upload_review']).result(timeout=10)
+                    self.assertEqual(len(site.uploads), 2)
+                    self.assertEqual([(row['status'], row['http_status']) for row in browsers.upload_history(first)],
+                                     [('uncertain', 503), ('acknowledged', 201)])
+                    self.assertEqual(browsers.upload_history(second), [])
+                finally:
+                    browsers.close()
+                    self._await_closed(browsers, first)
+                    self._await_closed(browsers, second)
+                    site.shutdown()
+                    server.join(timeout=3)
+
     def test_attachment_downloads_are_bounded_private_and_account_scoped(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

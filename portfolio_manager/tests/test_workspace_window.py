@@ -534,6 +534,50 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(panel.isHidden())
             window._test_close()
 
+    def test_account_upload_requires_a_second_owner_confirmation(self):
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-104')
+            window = self._open_window(repo, root / 'state')
+            panel = window.account_browser_panel
+            account = window.host.income_accounts.create('N-demo', 'Fixture account')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            stage = Future()
+            sent = Future()
+            with patch.object(window.host.account_browsers, 'status', return_value='open'), patch.object(
+                    window.host.account_browsers, 'stage_upload', return_value=stage) as prepare, patch.object(
+                    window.host.account_browsers, 'send_upload', return_value=sent) as send, patch.object(
+                    QFileDialog, 'getOpenFileName', return_value=(str(root / 'fixture.txt'), '')):
+                panel._display({'observation': 'fixture-observation', 'upload_targets': [
+                    {'element': 8, 'label': 'Fixture upload', 'destination': 'https://example.invalid/upload'}]})
+                panel.refresh()
+                panel.attach_file.trigger()
+                prepare.assert_called_once_with(account, 'fixture-observation', 8, str(root / 'fixture.txt'))
+                self.assertFalse(panel.approve_upload.isEnabled())
+                review = {'upload_review': 'test-review', 'file': 'fixture.txt', 'bytes': 7,
+                          'sha256': '0' * 64, 'destination': 'https://example.invalid/upload',
+                          'field': 'document', 'csrf': 1}
+                stage.set_result(review)
+                panel.refresh()
+                self.assertTrue(panel.approve_upload.isEnabled())
+                send.assert_not_called()
+                with patch.object(QMessageBox, 'exec', return_value=QMessageBox.StandardButton.Cancel):
+                    panel.approve_upload.trigger()
+                send.assert_not_called()
+                self.assertFalse(panel.approve_upload.isEnabled())
+                panel._display(review)
+                panel.refresh()
+                with patch.object(QMessageBox, 'exec', return_value=QMessageBox.StandardButton.Ok):
+                    panel.approve_upload.trigger()
+                send.assert_called_once_with(account, 'test-review')
+                sent.set_result({'upload_acknowledged': 'fixture.txt', 'http_status': 201})
+                panel.refresh()
+                self.assertIn('site acknowledged fixture.txt', panel.status.text())
+            window._test_close()
+
     def test_account_tree_selection_and_independent_scoped_filters(self):
         from business_portfolio.tools.build_browser import parse_project
         from portfolio_manager.project_management import create_project

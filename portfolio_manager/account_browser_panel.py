@@ -1,10 +1,12 @@
 """Owner controls for one account's background browser."""
 from concurrent.futures import CancelledError
+import sqlite3
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from .excerpt_dialog import review_excerpt
 
@@ -19,6 +21,8 @@ class AccountBrowserPanel(QWidget):
         self.future = None
         self.observation = None
         self.download_links = []
+        self.upload_targets = []
+        self.pending_upload = None
         self.last_status = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -56,6 +60,9 @@ class AccountBrowserPanel(QWidget):
         menu.addSeparator()
         self.download_link = menu.addAction('Download attachment…', self._download)
         self.show_downloads = menu.addAction('Open account downloads folder', self._open_downloads)
+        self.attach_file = menu.addAction('Choose file for upload…', self._stage_upload)
+        self.approve_upload = menu.addAction('Review and upload…', self._approve_upload)
+        self.show_uploads = menu.addAction('Upload history…', self._upload_history)
         self.navigation.setMenu(menu)
         actions.addWidget(self.navigation)
         self.status = QLabel()
@@ -104,6 +111,8 @@ class AccountBrowserPanel(QWidget):
     def _clear_page(self):
         self.observation = None
         self.download_links = []
+        self.upload_targets = []
+        self.pending_upload = None
         self.fields.clear()
         self.page_text.clear()
         self.image.clear()
@@ -115,6 +124,7 @@ class AccountBrowserPanel(QWidget):
         except (ValueError, RuntimeError, OSError) as error:
             self.status.setText(str(error)[:400])
         else:
+            self.pending_upload = None
             self.status.setText('Browser action in progress…')
         self.refresh()
 
@@ -148,6 +158,70 @@ class AccountBrowserPanel(QWidget):
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
             self.status.setText('Could not open the account downloads folder.')
+
+    def _stage_upload(self):
+        account, observation = self.account, self.observation
+        targets = list(self.upload_targets)
+        if not account or not observation or not targets:
+            return
+        target = targets[0]
+        if len(targets) > 1:
+            labels = [f"{index}. {item['label'][:45] or 'File'} · {item['destination'][:105]}"
+                      for index, item in enumerate(targets, 1)]
+            label, accepted = QInputDialog.getItem(
+                self, 'Choose upload field', 'Choose the destination for this file.', labels, editable=False)
+            if not accepted:
+                return
+            target = targets[labels.index(label)]
+        path, _ = QFileDialog.getOpenFileName(self, 'Choose the file to review for upload')
+        if path and account == self.account and observation == self.observation:
+            self._start(self.browsers.stage_upload, observation, target['element'], path)
+
+    def _approve_upload(self):
+        pending, account = self.pending_upload, self.account
+        if not pending or not account:
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('Approve account file upload')
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"Send {pending['file']} to this website?")
+        dialog.setInformativeText(f"POST {pending['destination']}\nFile field  {pending['field']}\n"
+                                  f"Bytes  {pending['bytes']:,}\nSHA-256  {pending['sha256']}\n"
+                                  f"Page verification fields  {pending['csrf']}")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+        dialog.button(QMessageBox.StandardButton.Ok).setText('Upload once')
+        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        accepted = dialog.exec() == QMessageBox.StandardButton.Ok
+        if self.account == account and self.pending_upload is pending:
+            self.pending_upload = None
+            if accepted:
+                self._start(self.browsers.send_upload, pending['upload_review'])
+            else:
+                self.status.setText('Upload cancelled.')
+                self.refresh()
+
+    def _upload_history(self):
+        try:
+            items = self.browsers.upload_history(self.account)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.status.setText(str(error)[:400])
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('Account upload history')
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText('Recent upload attempts' if items else 'This account has no upload attempts yet.')
+        if items:
+            labels = {'pending': 'Outcome needs review', 'uncertain': 'Outcome needs review',
+                      'acknowledged': 'Site acknowledged'}
+            details = []
+            for item in items:
+                status = labels[item['status']]
+                if item['http_status'] is not None:
+                    status += f" (HTTP {item['http_status']})"
+                details.append(f"{item['timestamp']} UTC · {status}\n{item['filename']} · {item['size']:,} bytes\n"
+                               f"POST {item['endpoint']} · {item['field']}\nSHA-256 {item['sha256']}")
+            dialog.setDetailedText('\n\n'.join(details))
+        dialog.exec()
 
     def _review_page(self):
         account, observation = self.account, self.observation
@@ -206,12 +280,20 @@ class AccountBrowserPanel(QWidget):
                                 result.get('navigation_failed') else
                                 'The sign-in page did not load. Enter its address in the separate account browser.')
             return
+        if 'upload_review' in result:
+            self.pending_upload = result
+            self.status.setText(f"{result['file']} is ready. Open the menu and choose Review and upload…")
+            return
         self._clear_page()
         if 'download' in result:
             self.status.setText(f"Saved {result['download']} ({result['bytes']:,} bytes).")
             return
+        if 'upload_acknowledged' in result:
+            self.status.setText(f"The site acknowledged {result['upload_acknowledged']} (HTTP {result['http_status']}).")
+            return
         self.observation = result.get('observation')
         self.download_links = result.get('download_links') or []
+        self.upload_targets = result.get('upload_targets') or []
         self.page_text.setPlainText(result.get('text') or '')
         self.status.setText(f'{result.get("title") or "Page"} · {result.get("url") or ""}')
         for field in result.get('controls') or ():
@@ -249,6 +331,8 @@ class AccountBrowserPanel(QWidget):
         self.manual_sign_in.setEnabled(status == 'closed')
         self.review_page.setEnabled(status == 'open' and self.page_text.document().characterCount() > 1)
         self.download_link.setEnabled(status == 'open' and bool(self.download_links))
+        self.attach_file.setEnabled(status == 'open' and bool(self.upload_targets))
+        self.approve_upload.setEnabled(status == 'open' and self.pending_upload is not None)
         self.navigation.setEnabled(status in {'open', 'closed'})
         self.close_browser.setEnabled(status in {'busy', 'open', 'idle', 'manual'})
         self.prepare.setEnabled(status == 'open' and self.fields.count() > 0)

@@ -271,10 +271,23 @@ class Conversations:
                 nonlocal reported_thread
                 if not isinstance(value, str) or not re.fullmatch('[A-Za-z0-9_-]{1,128}', value):
                     raise ValueError('Invalid Codex thread identity.')
-                if thread_id and value != thread_id:
+                expected = thread_id or reported_thread
+                if expected and value != expected:
                     raise ValueError('Codex returned a different saved thread.')
+                # Persist the native association before turn/start. App Server
+                # may fail, disconnect, or be interrupted before a reply exists.
+                # A restarted controller must still know which thread to resume.
+                with self.coordinator._database(write=True) as db:
+                    if self.native_turn:
+                        db.execute('INSERT OR IGNORE INTO scope_runtime_threads VALUES (?,?)',
+                                   (conversation['id'], value))
+                        associated = db.execute('SELECT thread_id FROM scope_runtime_threads WHERE conversation_id=?',
+                                                (conversation['id'],)).fetchone()
+                        if associated['thread_id'] != value:
+                            raise ValueError('Codex returned a different saved thread.')
+                    db.execute('UPDATE scope_turns SET runtime_thread=?,updated_at=? WHERE id=?',
+                               (value, _now(), ident))
                 reported_thread = value
-                self._update(ident, runtime_thread=value)
 
             self._update(ident, status='queued', detail='Waiting for AI capacity')
             slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
@@ -295,8 +308,10 @@ class Conversations:
                 if self.native_turn:
                     if not reported_thread:
                         raise ValueError('Codex completed the reply without a saved thread identity.')
-                    db.execute('INSERT OR IGNORE INTO scope_runtime_threads VALUES (?,?)',
-                               (conversation['id'], reported_thread))
+                    associated = db.execute('SELECT thread_id FROM scope_runtime_threads WHERE conversation_id=?',
+                                            (conversation['id'],)).fetchone()
+                    if not associated or associated['thread_id'] != reported_thread:
+                        raise ValueError('The saved Codex thread changed before completion.')
                 db.execute("""UPDATE scope_turns SET status='complete',detail='',reply=?,updated_at=?
                               WHERE id=?""", (reply, _now(), ident))
         except InterruptedError as error:

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
+from .theme import GOLD, MUTED, DANGER, apply_theme, primary, danger
 from .applications import EMPLOYMENT_NICHE
 from .contracts import CONTRACT_NICHES
 from .content_history import CONTENT_PATH
@@ -426,30 +427,14 @@ class WorkspaceWindow(QMainWindow):
         self.setMinimumSize(900, 600)
         frame = QWidget(self)
         frame.setObjectName('workspaceFrame')
-        frame.setStyleSheet('''
-            QWidget#workspaceFrame { background: #f5f7f8; color: #1a2930; font-family: "Segoe UI"; font-size: 10pt; }
-            QLineEdit, QTreeWidget, QPlainTextEdit { background: white; border: 1px solid #d7e1df; border-radius: 5px; padding: 6px; selection-background-color: #cce8df; selection-color: #12382e; }
-            QPushButton { background: white; border: 1px solid #c8d6d2; border-radius: 5px; padding: 7px 12px; }
-            QPushButton:hover { background: #eaf3f0; }
-            QPushButton:focus { border: 2px solid #20594b; }
-            QPushButton:disabled { color: #84918c; background: #f0f3f2; }
-            QComboBox { padding: 5px; border: 1px solid #c8d6d2; border-radius: 4px; background: white; }
-            QTabWidget::pane { border: 1px solid #d7e1df; border-radius: 5px; background: white; }
-            QTabBar::tab { padding: 8px 10px; }
-            QTabBar::tab:selected { color: #20594b; font-weight: 600; }
-            QScrollArea { border: 0; background: transparent; }
-            QListWidget { background: white; border: 1px solid #d7e1df; border-radius: 5px; }
-            QListWidget::item:selected { background: #e0f0e9; color: #183a32; }
-            QProgressBar { border: 1px solid #d7e1df; border-radius: 4px; min-height: 16px; text-align: center; background: #f0f4f2; }
-            QProgressBar::chunk { background: #73b99f; border-radius: 3px; }
-        ''')
+        apply_theme(self)
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(14)
         header = QHBoxLayout()
         self.selection_label = QLabel('Portfolio Manager')
         self.selection_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.selection_label.setStyleSheet('font-size: 22px; font-weight: 600; color: #183a32;')
+        self.selection_label.setStyleSheet(f'font-size: 22px; font-weight: 600; color: {GOLD};')
         header.addWidget(self.selection_label, 1)
         self.working_count = QLabel('0 working niches')
         self.working_count.setAccessibleName('Working niche count')
@@ -793,10 +778,12 @@ class WorkspaceWindow(QMainWindow):
         niche_layout = QHBoxLayout(self.niche_tools)
         niche_layout.setContentsMargins(0, 0, 0, 0)
         self.new_project = QPushButton('Create Project')
+        primary(self.new_project)
         self.new_project.clicked.connect(self._new_project)
         self.new_niche = QPushButton('New niche folder')
         self.new_niche.clicked.connect(self._new_niche)
         self.delete_niche = QPushButton('Delete niche')
+        danger(self.delete_niche)
         self.delete_niche.clicked.connect(self._delete_niche)
         for button in (self.new_project, self.new_niche, self.delete_niche):
             niche_layout.addWidget(button)
@@ -837,6 +824,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_notes.clicked.connect(self._open_account_notes)
         accounts_layout.addRow(self.account_notes)
         self.new_account = QPushButton('Create Franchise')
+        primary(self.new_account)
         self.new_account.clicked.connect(self._new_income_account)
         accounts_layout.addRow(self.new_account)
         details.addWidget(self.niche_accounts)
@@ -913,12 +901,15 @@ class WorkspaceWindow(QMainWindow):
         integrated.addWidget(self.discovery_settings)
         research_actions = QHBoxLayout()
         self.start_research = QPushButton('Start integrated research')
+        primary(self.start_research)
         self.start_research.clicked.connect(self._start_integrated_research)
         self.manage_account_research = QPushButton('Manage Franchise')
+        primary(self.manage_account_research)
         self.manage_account_research.clicked.connect(self._manage_account)
         self.resume_research = QPushButton('Resume research')
         self.resume_research.clicked.connect(lambda: self._research_control('resume'))
         self.stop_research = QPushButton('Stop research')
+        danger(self.stop_research)
         self.stop_research.clicked.connect(lambda: self._research_control('stop'))
         for button in (self.start_research, self.manage_account_research, self.resume_research, self.stop_research):
             research_actions.addWidget(button)
@@ -966,6 +957,7 @@ class WorkspaceWindow(QMainWindow):
         self.phase_selector.activated.connect(self._phase_choice_changed)
         phase_layout.addWidget(self.phase_selector, 1)
         self.phase_apply = QPushButton('Advance phase')
+        primary(self.phase_apply)
         self.phase_apply.clicked.connect(self._apply_project_phase)
         phase_layout.addWidget(self.phase_apply)
         self.delete_project = QPushButton('Delete project')
@@ -1002,16 +994,18 @@ class WorkspaceWindow(QMainWindow):
         self.record_heading = QLabel('Portfolio')
         self.record_heading.setTextFormat(Qt.TextFormat.PlainText)
         self.record_heading.setWordWrap(True)
-        self.record_heading.setStyleSheet('font-size: 20px; font-weight: 600; color: #183a32;')
+        self.record_heading.setStyleSheet(f'font-size: 20px; font-weight: 600; color: {GOLD};')
         details.insertWidget(0, self.record_heading)
-        self.path_label.setStyleSheet('color: #536761;')
+        self.path_label.setStyleSheet(f'color: {MUTED};')
         self.quick_actions = QWidget()
         actions = QGridLayout(self.quick_actions)
         actions.setContentsMargins(0, 0, 0, 0)
         self.quick_project = QPushButton('Create Project')
         self.quick_franchise = QPushButton('Create Franchise')
         self.quick_research = QPushButton('Research')
+        primary(self.quick_research)
         self.quick_manage = QPushButton('Manage Franchise')
+        primary(self.quick_manage)
         self.quick_inbox = QPushButton('Check Communications')
         self.quick_workers = QPushButton('Worker manager')
         self.quick_project.clicked.connect(lambda: self._create_from_overview('project'))
@@ -1309,7 +1303,7 @@ class WorkspaceWindow(QMainWindow):
                     node.setCheckState(0, Qt.CheckState.Checked if working else Qt.CheckState.Unchecked)
                     node.setToolTip(0, 'Working marks this niche and its parents. It does not start a worker.')
                     if not count:
-                        node.setForeground(0, QBrush(QColor('#87938f')))
+                        node.setForeground(0, QBrush(QColor(MUTED)))
                         node.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicatorWhenChildless)
                 root.setExpanded(True)
                 return
@@ -1342,7 +1336,7 @@ class WorkspaceWindow(QMainWindow):
                         nodes[name].setCheckState(0, Qt.CheckState.Checked if niche[5] else Qt.CheckState.Unchecked)
                         nodes[name].setToolTip(0, 'Working marks this niche and its parents. It does not start a worker.')
                         if count == 0:
-                            nodes[name].setForeground(0, QBrush(QColor('#87938f')))
+                            nodes[name].setForeground(0, QBrush(QColor(MUTED)))
                             nodes[name].setChildIndicatorPolicy(
                                 QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicatorWhenChildless)
             if self._tree_mode == 'projects':
@@ -1376,7 +1370,7 @@ class WorkspaceWindow(QMainWindow):
                     item.setText(2, project['due_date'] or 'Not set')
                     item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
                     if project['due_date'] and project['due_date'] < time.strftime('%Y-%m-%d', time.gmtime()):
-                        item.setForeground(2, QBrush(QColor('#b64236')))
+                        item.setForeground(2, QBrush(QColor(DANGER)))
                         text += ' · Overdue'
                         item.setText(0, text)
                     private_items[project['id']] = item
@@ -3557,7 +3551,7 @@ class WorkspaceWindow(QMainWindow):
         layout.addWidget(editor, 1)
         error_label = QLabel()
         error_label.setWordWrap(True)
-        error_label.setStyleSheet('color: #9a3535;')
+        error_label.setStyleSheet(f'color: {DANGER};')
         layout.addWidget(error_label)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText('Save project text')

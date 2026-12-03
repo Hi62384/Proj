@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMe
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .conversations import PURPOSES
+from .theme import primary, danger
 
 
 class ConversationPanel(QWidget):
@@ -52,6 +53,7 @@ class ConversationPanel(QWidget):
 
         actions = QHBoxLayout()
         self.send = QPushButton('Send')
+        primary(self.send)
         self.send.clicked.connect(self._send)
         self.resume = QPushButton('Resume reply')
         self.resume.clicked.connect(lambda: self._control('resume'))
@@ -59,6 +61,7 @@ class ConversationPanel(QWidget):
         self.rebuild.clicked.connect(self._rebuild_session)
         self.rebuild.hide()
         self.stop = QPushButton('Stop reply')
+        danger(self.stop)
         self.stop.clicked.connect(lambda: self._control('stop'))
         for button in (self.send, self.resume, self.stop, self.rebuild):
             actions.addWidget(button)

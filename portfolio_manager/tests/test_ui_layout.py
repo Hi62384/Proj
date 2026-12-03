@@ -7,6 +7,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
     from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication, QPushButton
     from portfolio_manager.workspace_window import WorkspaceWindow
 except ModuleNotFoundError:
@@ -46,6 +47,13 @@ class NarrowWorkspaceTests(unittest.TestCase):
                 window.sync()
                 window._sync_account_tree()
                 window.show()
+                from portfolio_manager.theme import NAVY, GOLD, TEXT, SURFACE
+                self.assertEqual(window.palette().color(QPalette.ColorRole.Window), QColor(NAVY))
+                self.assertEqual(window.palette().color(QPalette.ColorRole.Base), QColor(SURFACE))
+                self.assertEqual(window.palette().color(QPalette.ColorRole.Text), QColor(TEXT))
+                self.assertEqual(window.palette().color(QPalette.ColorRole.Link), QColor(GOLD))
+                self.assertEqual(window.quick_research.property('pmRole'), 'primary')
+                self.assertEqual(window.conversation_panel.send.property('pmRole'), 'primary')
                 for selection, tab in ((account.replace('-', ':', 1), 'communications'),
                                        ('private-project:' + private, 'overview')):
                     self.assertTrue(window.select(selection))
@@ -62,6 +70,19 @@ class NarrowWorkspaceTests(unittest.TestCase):
                                 self.assertGreaterEqual(button.height(), 26, button.text())
                                 self.assertGreaterEqual(button.width(), button.minimumSizeHint().width(),
                                                         button.text())
+                        # The rendered surface must actually contain the theme,
+                        # not merely have a stylesheet attached to a hidden widget.
+                        image = window.grab().toImage()
+                        colors = {image.pixelColor(x, y).name()
+                                  for x in range(0, image.width(), 12)
+                                  for y in range(0, image.height(), 12)}
+                        self.assertIn(NAVY, colors)
+                        self.assertIn(SURFACE, colors)
+                        destination = os.environ.get('PM_THEME_SCREENSHOTS')
+                        if destination:
+                            folder = Path(destination)
+                            folder.mkdir(parents=True, exist_ok=True)
+                            self.assertTrue(image.save(str(folder / f'navy-gold-{tab}.png')))
                 self.assertIn('Owner-created private project', window.private_project_panel.source.text())
             finally:
                 if window is not None:

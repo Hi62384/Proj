@@ -191,11 +191,14 @@ class IsolatedWorkspace(Workspace):
                         continue
                     copied = False
                     for draft in sorted(DRAFTS):
-                        source = safe_path(prior_root, (previous / 'workspace' / draft).relative_to(prior_root).as_posix())
-                        if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
+                        try:
+                            source = safe_path(prior_root, (previous / 'workspace' / draft).relative_to(prior_root).as_posix())
+                            if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
+                                continue
+                            raw = source.read_bytes()
+                            _text(raw)
+                        except (OSError, ValueError, UnicodeError):
                             continue
-                        raw = source.read_bytes()
-                        _text(raw)
                         if total + len(raw) > MAX_INPUT_BYTES:
                             break
                         name = 'interrupted-' + draft

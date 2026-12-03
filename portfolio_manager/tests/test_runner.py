@@ -102,6 +102,7 @@ class WorkspaceTests(unittest.TestCase):
         claim = {**self.claim, 'task_id': 'task-1'}
         first = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
         _call(first, 'write', 'result.md', 'Unverified draft\n', 'new')
+        (first.root / 'draft.json').write_bytes(b'\x00invalid')
         resumed = IsolatedWorkspace(self.repo, self.private, claim, self.cancelled)
         self.assertEqual(_call(resumed, 'read', 'interrupted-result.md')['content'], 'Unverified draft\n')
         with self.assertRaises(ValueError):

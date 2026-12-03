@@ -352,7 +352,16 @@ class OfficialExecutor:
             prompt = json.dumps({'project_id': claim['project_id'], 'title': sanitize(claim['task']['title'])[:500],
                                  'criteria': sanitize(claim['task']['criteria'])[:4000],
                                  'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest or Node built-in tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
-        existing = {name for name, digest in workspace.original.items() if digest != 'new'}
+        existing = {name for name in workspace.paths if (workspace.root / name).is_file()}
+        prompt_data = json.loads(prompt)
+        restored = sorted(name for name in workspace.scope.edit_paths
+                          if (workspace.root / name).is_file()
+                          and (workspace.original.get(name) == 'new' or
+                               _digest((workspace.root / name).read_bytes()) != workspace.original.get(name)))
+        if restored:
+            prompt_data['restored_unverified_files'] = restored
+            prompt_data['scope'] += ' Restored edits are unverified; inspect them and continue before host testing.'
+        prompt = json.dumps(prompt_data, ensure_ascii=False)
         restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call)
         with self.session(workspace, cancelled) as config:
             if verifier is None:

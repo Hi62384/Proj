@@ -241,6 +241,23 @@ if not result.wasSuccessful() or result.testsRun != 1:
         other.restore_interrupted({**claim, 'task_id': 'task-2'})
         self.assertIn('return 1', self.call(other, 'read', 'demo/app.py')['content'])
 
+    def test_interrupted_first_build_restores_source_and_candidate_tests(self):
+        folder = 'business_portfolio/niches/example/project-1/work'
+        work = self.repo / folder
+        work.mkdir(parents=True)
+        (work.parent / 'project.md').write_text('Project record\n', encoding='utf-8')
+        claim = {'project_id': 'FAKE-001', 'task_id': 'task-1', 'record_sha256': 'a' * 64}
+        scope = DevelopmentScope.discover(self.repo, folder)
+        first = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        first.restore_interrupted(claim)
+        self.call(first, 'write', folder + '/app.py', 'value = 42\n', 'new')
+        self.call(first, 'write', folder + '/test_app.py', 'import unittest\n', 'new')
+        resumed = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        resumed.restore_interrupted(claim)
+        self.assertIn(folder + '/test_app.py', resumed.scope.test_paths)
+        self.assertIn('value = 42', self.call(resumed, 'read', folder + '/app.py')['content'])
+        self.assertEqual(resumed.verify(Mock(run=Mock(return_value=1)))['kind'], 'passed_test')
+
     def test_owner_review_applies_only_unchanged_verified_candidate(self):
         workspace = self.workspace()
         self.implement(workspace)

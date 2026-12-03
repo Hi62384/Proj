@@ -1533,11 +1533,16 @@ class WorkspaceWindowTests(unittest.TestCase):
                 row = listing.itemWidget(item)
                 label = row.findChild(QLabel, 'working_project_name')
                 bar = row.findChild(QProgressBar)
+                estimate = row.findChild(QLabel, 'working_project_estimate')
                 self.assertTrue(label.wordWrap())
+                self.assertTrue(estimate.wordWrap())
+                self.assertNotIn('estimate', bar.format().casefold())
                 self.assertLessEqual(row.width(), listing.viewport().width())
                 self.assertLessEqual(bar.geometry().right(), row.width())
+                self.assertLessEqual(estimate.geometry().right(), row.width())
                 self.assertEqual(listing.horizontalScrollBar().maximum(), 0)
-                self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) + bar.height())
+                self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) +
+                                        bar.height() + estimate.heightForWidth(estimate.width()))
             window._test_close()
 
     def test_account_child_completion_refreshes_parent_progress(self):

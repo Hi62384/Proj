@@ -44,8 +44,11 @@ class WorkingProjectsList(QListWidget):
                 continue
             label = row.findChild(QLabel, 'working_project_name')
             bar = row.findChild(QProgressBar)
+            estimate = row.findChild(QLabel, 'working_project_estimate')
             bar_height = bar.sizeHint().height() if bar is not None else 0
-            height = max(label.fontMetrics().height(), label.heightForWidth(width)) + bar_height + 8
+            estimate_height = estimate.heightForWidth(width) if estimate is not None else 0
+            height = (max(label.fontMetrics().height(), label.heightForWidth(width)) + bar_height +
+                      estimate_height + 12)
             item.setSizeHint(QSize(0, height))
 
 
@@ -1868,9 +1871,15 @@ class WorkspaceWindow(QMainWindow):
                         bar.setAccessibleName('Overall project progress for ' + title)
                         bar.setRange(0, 100)
                         bar.setValue(progress)
-                        bar.setFormat(f'{progress}% estimated' if measured else f'{progress}% + unknown')
+                        bar.setFormat(f'{progress}%')
                         bar.setToolTip('Estimate based on completed phases and current phase estimates; nested projects are equally weighted when present.' if measured else 'Lower-bound estimate includes completed phases; one or more current phase estimates are unavailable.')
                         row_layout.addWidget(bar)
+                        estimate = QLabel('Estimated' if measured else 'Estimate incomplete · phase estimate unavailable')
+                        estimate.setObjectName('working_project_estimate')
+                        estimate.setTextFormat(Qt.TextFormat.PlainText)
+                        estimate.setWordWrap(True)
+                        estimate.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                        row_layout.addWidget(estimate)
                     item.setSizeHint(row_widget.sizeHint())
                     self.working_projects_list.setItemWidget(item, row_widget)
                 self.working_projects_list.resize_project_rows()

@@ -86,16 +86,36 @@ class ContentHistoryTests(unittest.TestCase):
                 self.assertEqual(host.finances.report('.')['amounts'], {})
                 host.finances.record(owner.replace('-', ':', 1), kind='revenue', reference='Private invoice fixture',
                                      occurred='2026-01-07', amount='8765.43', note='Private business detail')
+                with host.coordinator._database(write=True) as db:
+                    db.execute('INSERT INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)',
+                               (owner, 'message-1', 'thread-1', 'Secret subject', 'Private sender',
+                                '2001-01-01', 'Private message', '2001-01-01', 0))
+                    db.execute('INSERT INTO income_assignments VALUES (?,?,?,?,?,?)',
+                               (owner, 'thread-1', 'Private task', '2001-01-01', 'message-1', '2001-01-01'))
+                    db.execute('INSERT INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)',
+                               (owner, 'message-2', 'thread-2', 'Other secret', 'Private sender',
+                                '2001-01-01', 'Private message', '2001-01-01', 1))
+                    db.execute('INSERT INTO income_assignments VALUES (?,?,?,?,?,?)',
+                               (owner, 'thread-2', 'Another task', None, 'message-2', '2001-01-01'))
+                    db.execute('''INSERT INTO private_account_projects
+                        (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                        VALUES (?,?,?,?,?,?,?,?)''',
+                               ('private-1', owner, 'thread-1', 'Private task', '2001-01-01',
+                                'working', 'Private notes', 'fixture'))
                 evidence = build_evidence(host, owner)
                 self.assertEqual(evidence['history'], {'completed_projects': 1})
+                self.assertEqual(evidence['commitments'], {'unreviewed_messages': 1, 'open_private_projects': 1,
+                    'overdue_private_projects': 1, 'assignments_without_project': 1})
                 self.assertEqual(evidence['content']['publications_with_comparable_metrics'], 1)
                 self.assertEqual(evidence['content']['publications_with_metric_growth'], 1)
                 self.assertEqual(evidence['finances']['operating_contribution'], 'positive')
                 self.assertFalse(evidence['finances']['received_payment_recorded'])
                 self.assertEqual(build_evidence(host, other)['history'], {'completed_projects': 0})
+                self.assertEqual(build_evidence(host, other)['commitments']['open_private_projects'], 0)
                 exported = json.dumps(evidence)
                 for private in ('8765', '810', 'Private invoice fixture', 'Private business detail',
-                                'First dashboard reading', url, owner):
+                                'First dashboard reading', 'Secret subject', 'Private sender', 'Private message',
+                                'Private task', 'Private notes', '2001-01-01', url, owner):
                     self.assertNotIn(private, exported)
 
                 host.schedules.configure(owner, 'content', hours=168, enabled=True)

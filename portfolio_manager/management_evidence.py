@@ -1,9 +1,13 @@
 """Derive disclosure-ready management signals from private account records."""
+from datetime import datetime, timezone
+
 from .content_history import METRICS
 
 
 FIELDS = {
     'history': {'completed_projects': int},
+    'commitments': {'unreviewed_messages': int, 'open_private_projects': int,
+                    'overdue_private_projects': int, 'assignments_without_project': int},
     'content': {'platforms': int, 'publications': int, 'platforms_with_measurements': int,
                 'platforms_with_active_monetization': int, 'measured_metrics': tuple(METRICS),
                 'publications_with_comparable_metrics': int, 'publications_with_metric_growth': int},
@@ -47,7 +51,19 @@ def build_evidence(host, account):
     with host.coordinator._database() as db:
         completed = db.execute("""SELECT COUNT(*) FROM income_account_history
             WHERE account_id=? AND kind='project_completed'""", (account,)).fetchone()[0]
+        unread = db.execute('SELECT COUNT(*) FROM income_messages WHERE account_id=? AND reviewed=0',
+                            (account,)).fetchone()[0]
+        today = datetime.now(timezone.utc).date().isoformat()
+        projects = db.execute("""SELECT COUNT(*) AS open_count,
+            SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) AS overdue_count
+            FROM private_account_projects WHERE account_id=? AND state != 'complete'""", (today, account)).fetchone()
+        unlinked = db.execute("""SELECT COUNT(*) FROM income_assignments a WHERE a.account_id=?
+            AND NOT EXISTS (SELECT 1 FROM private_account_projects p
+                WHERE p.account_id=a.account_id AND p.thread_key=a.thread_key)""", (account,)).fetchone()[0]
     evidence = {'history': {'completed_projects': completed}}
+    evidence['commitments'] = {'unreviewed_messages': unread, 'open_private_projects': projects['open_count'],
+                               'overdue_private_projects': projects['overdue_count'] or 0,
+                               'assignments_without_project': unlinked}
     if host.content_history.supports(account):
         platforms = host.content_history.summary(account)
         comparable, growing = host.content_history.progression(account)

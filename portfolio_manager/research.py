@@ -347,6 +347,8 @@ class ResearchJobs:
                     ' The owner-approved account evidence describes recorded observations only. '
                     'Use it to prioritize practical follow-up and compare against the account’s visible projects. '
                     'Missing observations describe measurement gaps. Counter growth describes recorded change '
+                    'Private workload counts are incomplete local indicators, not verified external commitments; '
+                    'do not infer their contents or treat unreviewed messages as assignments. '
                     'between two observations. Account for unequal observation intervals and limited coverage. '
                     'Identify assumptions, use separate public '
                     'sources to verify project proposals, and keep these local signals out of candidate titles, '

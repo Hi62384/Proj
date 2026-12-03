@@ -2193,11 +2193,18 @@ class WorkspaceWindow(QMainWindow):
                       'Leave all boxes clear to use public research only.')
         text.setWordWrap(True)
         layout.addWidget(text)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        sections = QWidget()
+        section_layout = QVBoxLayout(sections)
+        scroll.setWidget(sections)
+        layout.addWidget(scroll, 1)
         choices = {}
-        titles = {'history': 'Completed work', 'content': 'Content performance', 'finances': 'Financial indicators'}
+        titles = {'history': 'Completed work', 'commitments': 'Private workload counts',
+                  'content': 'Content performance', 'finances': 'Financial indicators'}
         for section, values in evidence.items():
             choice = choices[section] = QCheckBox(titles[section])
-            layout.addWidget(choice)
+            section_layout.addWidget(choice)
             lines = []
             for key, value in values.items():
                 if type(value) is bool:
@@ -2208,7 +2215,7 @@ class WorkspaceWindow(QMainWindow):
             details = QLabel('\n'.join(lines))
             details.setTextFormat(Qt.TextFormat.PlainText)
             details.setWordWrap(True)
-            layout.addWidget(details)
+            section_layout.addWidget(details)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Start management research')
         buttons.accepted.connect(dialog.accept)

@@ -94,6 +94,20 @@ class Accounts:
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
 
+    def completed_private_projects(self, ident):
+        """Return the latest retained completion for private projects still complete."""
+        with self.coordinator._database() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_account_projects'").fetchone():
+                return []
+            return [json.loads(row['payload']) for row in db.execute('''SELECT h.payload
+                FROM income_account_history h JOIN private_account_projects p
+                  ON p.account_id=h.account_id AND p.id=CASE WHEN json_valid(h.payload)
+                     THEN json_extract(h.payload, '$.id') ELSE NULL END
+                WHERE h.account_id=? AND h.kind='private_project_completed' AND json_valid(h.payload)
+                  AND p.state='complete' AND CASE WHEN json_valid(h.payload)
+                      THEN json_extract(h.payload, '$.revision') ELSE NULL END=p.revision
+                ORDER BY h.created_at DESC, h.event_id''', (ident,))]
+
     def all_completed_projects(self):
         """Load retained completions for active accounts in one database read."""
         with self.coordinator._database() as db:

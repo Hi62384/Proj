@@ -1,5 +1,5 @@
 """Finite account work with a stable local identity and private notes."""
-from datetime import date
+from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
 import re
@@ -55,6 +55,16 @@ class PrivateProjects:
                 if legacy:
                     db.execute('INSERT INTO private_account_projects SELECT * FROM mailbox_project_migration')
                     db.execute('DROP TABLE mailbox_project_migration')
+                # Preserve previously completed private work before hiding it from active navigation.
+                timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+                for row in db.execute("SELECT * FROM private_account_projects WHERE state='complete'").fetchall():
+                    payload = {'id': row['id'], 'title': row['title'], 'due_date': row['due_date'],
+                               'notes': row['notes'], 'source_version': row['source_version'],
+                               'thread_key': row['thread_key'], 'revision': row['revision'],
+                               'completed_at': timestamp, 'completion_time_known': False}
+                    db.execute('INSERT OR IGNORE INTO income_account_history VALUES (?, ?, ?, ?, ?)',
+                               (row['account_id'], f"private-completed:{row['id']}:{row['revision']}",
+                                'private_project_completed', json.dumps(payload, ensure_ascii=False, sort_keys=True), timestamp))
 
     @staticmethod
     def _insert(db, account, thread_key, title, due, version):
@@ -157,3 +167,11 @@ class PrivateProjects:
             db.execute("""UPDATE private_account_projects SET title=?,due_date=?,state=?,notes=?,
                           source_version=?,revision=revision+1 WHERE id=?""",
                        (title, due, state, notes, version, ident))
+            if state == 'complete':
+                timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+                payload = {'id': ident, 'title': title, 'due_date': due, 'notes': notes,
+                           'source_version': version, 'thread_key': row['thread_key'],
+                           'revision': revision + 1, 'completed_at': timestamp}
+                db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
+                           (row['account_id'], f'private-completed:{ident}:{revision + 1}',
+                            'private_project_completed', json.dumps(payload, ensure_ascii=False, sort_keys=True), timestamp))

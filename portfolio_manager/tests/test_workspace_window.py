@@ -895,6 +895,15 @@ class WorkspaceWindowTests(unittest.TestCase):
             private.state.setCurrentIndex(private.state.findData('complete'))
             private.save.click()
             self.assertEqual(host.private_projects.get(ident)['state'], 'complete')
+            window._sync_account_tree()
+            matches = window.tree.findItems('Report', Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)
+            self.assertFalse(any(item.data(0, ROLE) == 'private-project:' + ident for item in matches))
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertIn('Completed private project: Report', window.account_history.toPlainText())
+            with patch('portfolio_manager.workspace_window.QInputDialog.getItem', return_value=('1. Report', True)):
+                window.completed_private.click()
+            self.assertEqual(window.workspace_state['selection'], 'private-project:' + ident)
+            self.assertFalse(window.private_project_panel.isHidden())
             dialog.deleteLater()
             window._test_close()
 

@@ -777,6 +777,9 @@ class WorkspaceWindow(QMainWindow):
         self.open_completed_files = QPushButton('Open completed project files…')
         self.open_completed_files.clicked.connect(self._open_completed_account_files)
         accounts_layout.addRow(self.open_completed_files)
+        self.completed_private = QPushButton('Completed private projects…')
+        self.completed_private.clicked.connect(self._open_completed_private_project)
+        accounts_layout.addRow(self.completed_private)
         self.account_choice.currentIndexChanged.connect(self._show_income_account)
         self.new_account_project = QPushButton('New project for this account')
         self.new_account_project.clicked.connect(lambda: self._new_project(for_account=True))
@@ -1106,6 +1109,8 @@ class WorkspaceWindow(QMainWindow):
                     item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
                     account_items[account['id']] = item
                 for project in self._private_projects:
+                    if project['state'] == 'complete':
+                        continue
                     parent = account_items.get(project['account_id'])
                     if parent is None:
                         continue
@@ -1994,6 +1999,8 @@ class WorkspaceWindow(QMainWindow):
         if not selected_project and not selected_receipt:
             niche_paths = {row[4]: row[0] for row in self._niche_entries}
             for project in self._private_projects:
+                if project['state'] == 'complete':
+                    continue
                 ident, owner = project['id'], project['account_id']
                 account = accounts.get(owner)
                 if account is None or (selected_account and selected_account != owner) or (
@@ -2566,6 +2573,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_history.setVisible(account is not None)
         self.edit_account_platforms.setEnabled(account is not None)
         self.account_notes.setEnabled(account is not None and self.host.account_notes.available)
+        self.completed_private.setEnabled(account is not None and self.host.private_projects.available)
         if account is None:
             return
         lines = [account['title'], 'Status: ' + account['status']]
@@ -2588,6 +2596,8 @@ class WorkspaceWindow(QMainWindow):
             record = project.get('completed_record')
             if isinstance(record, str) and record:
                 lines.extend(('', 'Completed project record:', record))
+        for project in self.host.income_accounts.completed_private_projects(ident):
+            lines.extend(('', 'Completed private project: ' + project['title'], project['notes']))
         self.account_history.setPlainText('\n'.join(lines))
 
     def _open_account_notes(self):
@@ -2622,6 +2632,20 @@ class WorkspaceWindow(QMainWindow):
             folder = next(path for name, path in choices if name == selected)
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
                 self.notice.setText('Could not open the retained project folder.')
+
+    def _open_completed_private_project(self):
+        account = self.account_choice.currentData()
+        if not account:
+            return
+        projects = self.host.income_accounts.completed_private_projects(account)
+        if not projects:
+            self.notice.setText('No completed private projects are available for this account.')
+            return
+        labels = [f"{index}. {project['title']}" for index, project in enumerate(projects, 1)]
+        selected, accepted = QInputDialog.getItem(self, 'Completed private projects',
+                                                   'Choose a retained project to inspect or reopen:', labels, 0, False)
+        if accepted and self.account_choice.currentData() == account:
+            self._open_private_project(projects[labels.index(selected)]['id'])
 
     def _edit_schedules(self):
         from .schedule_dialog import ScheduleDialog

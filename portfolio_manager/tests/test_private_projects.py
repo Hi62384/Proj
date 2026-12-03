@@ -1,6 +1,7 @@
 """Private assignment conversion, updates, and local work isolation."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sqlite3
 import unittest
 
 from portfolio_manager.communications import _message
@@ -64,3 +65,38 @@ class PrivateProjectTests(unittest.TestCase):
             self.assertEqual(host.finances.report(owner.replace('-', ':', 1))['amounts']['CAD']['outstanding'], 90 * SCALE)
             self.assertEqual(set(host.coordinator._catalog()[0]), {'FAKE-001'})
             self.assertEqual(len(store.list()), 1)
+            current = store.get(ident)
+            with host.coordinator._database(write=True) as db:
+                db.execute('''CREATE TRIGGER test_block_completion BEFORE INSERT ON income_account_history
+                    WHEN NEW.kind='private_project_completed' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END''')
+            with self.assertRaises(sqlite3.IntegrityError):
+                store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',
+                           notes='Delivered with owner-reviewed evidence', revision=current['revision'])
+            self.assertEqual(store.get(ident)['state'], 'working')
+            with host.coordinator._database(write=True) as db:
+                db.execute('DROP TRIGGER test_block_completion')
+            store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',
+                       notes='Delivered with owner-reviewed evidence', revision=current['revision'])
+            completed, = host.income_accounts.completed_private_projects(owner)
+            self.assertEqual((completed['id'], completed['notes']), (ident, 'Delivered with owner-reviewed evidence'))
+            self.assertEqual(host.income_accounts.completed_private_projects(other), [])
+            self.assertEqual((files / 'deliverable.txt').read_text(), 'Local fixture')
+            current = store.get(ident)
+            store.save(ident, title='Reviewed title', due=current['due_date'], state='working',
+                       notes=current['notes'], revision=current['revision'])
+            self.assertEqual(host.income_accounts.completed_private_projects(owner), [])
+            current = store.get(ident)
+            store.save(ident, title='Reviewed title', due=current['due_date'], state='complete',
+                       notes='Updated completion evidence', revision=current['revision'])
+            self.assertEqual(host.income_accounts.completed_private_projects(owner)[0]['notes'], 'Updated completion evidence')
+            with host.coordinator._database() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM income_account_history WHERE account_id=? AND kind='private_project_completed'",
+                                            (owner,)).fetchone()[0], 2)
+            with host.coordinator._database(write=True) as db:
+                db.execute("DELETE FROM income_account_history WHERE account_id=? AND kind='private_project_completed'", (owner,))
+            from portfolio_manager.private_projects import PrivateProjects
+            PrivateProjects(host.coordinator)
+            migrated, = host.income_accounts.completed_private_projects(owner)
+            self.assertFalse(migrated['completion_time_known'])
+            PrivateProjects(host.coordinator)
+            self.assertEqual(len(host.income_accounts.completed_private_projects(owner)), 1)

@@ -57,6 +57,22 @@ class WorkerBrowserTests(unittest.TestCase):
                 self.service.command('P-001', self.account, 'share-token',
                                      {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
 
+    def test_form_field_metadata_does_not_expose_existing_values(self):
+        future = Future()
+        future.set_result({'title': 'Draft', 'url': 'https://example.test/', 'text': 'Draft', 'observation': 'obs',
+                           'controls': [{'element': 1, 'label': 'Title', 'type': 'text', 'tag': 'INPUT',
+                                         'value': 'private existing value', 'private': False, 'disabled': False},
+                                        {'element': 2, 'label': 'Password', 'type': 'password', 'tag': 'INPUT',
+                                         'value': '[private]', 'private': True, 'disabled': False}]})
+        self.browsers.agent_command.return_value = future
+        result = self.service.command('P-001', self.account, 'share-token',
+                                      {'operation': 'fill', 'observation': 'obs', 'element': 1, 'value': 'Draft'}, Event())
+        self.assertEqual([field['label'] for field in result['fields']], ['Title'])
+        self.assertNotIn('private existing value', str(result))
+        self.assertIn('owner review', result['notice'])
+        self.browsers.agent_command.assert_called_once_with(self.account, 'share-token', 'fill',
+                                                              observation='obs', element=1, value='Draft')
+
     def test_shared_screenshot_is_returned_as_a_bounded_image(self):
         future = Future(); future.set_result(b'\x89PNG\r\n\x1a\nfixture')
         self.browsers.agent_command.return_value = future

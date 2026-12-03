@@ -66,6 +66,7 @@ class BrowserSite(BaseHTTPRequestHandler):
         body = b'''<!doctype html><title>Account fixture</title>
             <p>Session: <span id="account"></span></p>
             <label>Draft <input name="draft"></label>
+            <label>Password <input type="password" name="password"></label>
             <a href="/view">View page</a>
             <a href="/attachment?signature=fixture-private">Receipt</a>
             <a href="/attachment-redirect">Redirected file</a>
@@ -205,13 +206,25 @@ class RealAccountBrowserTests(unittest.TestCase):
                     self.assertIsNone(browsers.agent_share_token(first))
                     browsers.share_with_agent(first, True)
                     token = browsers.agent_share_token(first)
+                    page = worker.command('FAKE-001', first, token,
+                        {'operation': 'inspect', 'observation': '', 'element': 0}, Event())
+                    field = next(row for row in page['fields'] if row['type'] == 'text')
+                    self.assertFalse(any(row['type'] == 'password' for row in page['fields']))
+                    prepared = worker.command('FAKE-001', first, token,
+                        {'operation': 'fill', 'observation': page['observation'], 'element': field['element'],
+                         'value': 'Prepared by worker'}, Event())
+                    self.assertIn('owner review', prepared['notice'])
+                    self.assertTrue(browsers.agent_has_prepared_form(first))
+                    self.assertNotIn('Prepared by worker', str(prepared))
                     page = browsers.read(first, 'inspect').result(timeout=20)
                     field = next(row for row in page['controls'] if row['type'] == 'text')
+                    self.assertEqual(field['value'], 'Prepared by worker')
                     browsers.prepare(first, page['observation'], field['element'], operation='fill', value='Private draft').result(timeout=20)
                     self.assertIsNone(browsers.agent_share_token(first))
                     with self.assertRaisesRegex(ValueError, 'no longer shared'):
                         browsers.agent_command(first, token, 'inspect')
                     self.assertNotIn(('/draft-write', 'POST'), site.requests)
+                    self.assertFalse(any(path == '/draft-read' for path, _ in site.requests))
                 finally:
                     browsers.stop_all()
                     self._await_closed(browsers, first); self._await_closed(browsers, second)

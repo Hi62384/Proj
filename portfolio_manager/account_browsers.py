@@ -192,6 +192,7 @@ class AccountBrowserSession:
     agent_origin: str | None = None
     agent_token: str | None = None
     page_origin: str | None = None
+    agent_preparing: bool = False
 
 
 class AccountBrowsers:
@@ -274,7 +275,8 @@ class AccountBrowsers:
         if permissions.halted.is_set():
             raise Denied('The account browser was stopped.')
         action = command['operation']
-        if agent_token is not None and (session.agent_token != agent_token or session.browser.preparing
+        if agent_token is not None and (session.agent_token != agent_token or
+                                        (session.browser.preparing and not session.agent_preparing)
                                         or session.page_origin != session.agent_origin):
             raise Denied('This account browser is no longer shared with its project worker.')
         if browser.preparing and action in {'navigate', 'follow_link', 'reload', 'back', 'forward'}:
@@ -292,6 +294,8 @@ class AccountBrowsers:
                 # Keep routing disabled even for GET while the page holds
                 # prepared values. Inspect and screenshot still work locally.
                 browser.preparing = True
+                if agent_token is not None:
+                    session.agent_preparing = True
             if agent_token is not None and action in {'follow_link', 'download_link'}:
                 command = {**command, 'agent_guard': True}
             direct = {'download_link': browser.save_link, 'follow_link': browser.follow_link,
@@ -379,11 +383,12 @@ class AccountBrowsers:
         with self._lock:
             session = self._sessions.get(account)
             if (not session or session.closing is not None or session.ready is not None or
-                    not session.agent_token or session.browser.preparing or not session.page_origin):
+                    not session.agent_token or (session.browser.preparing and not session.agent_preparing)
+                    or not session.page_origin):
                 return None
             return session.agent_token if session.page_origin == session.agent_origin else None
 
-    def agent_command(self, account, token, operation, *, observation='', element=0):
+    def agent_command(self, account, token, operation, *, observation='', element=0, value=None):
         with self._lock:
             if not token or self.agent_share_token(account) != token:
                 raise ValueError('This account browser is no longer shared with its project worker.')
@@ -395,9 +400,22 @@ class AccountBrowsers:
                 command = {'operation': 'follow_link', 'observation': observation, 'element': element}
             elif operation == 'download' and isinstance(observation, str) and type(element) is int:
                 command = {'operation': 'download_link', 'observation': observation, 'element': element}
+            elif operation in {'fill', 'select', 'check'} and isinstance(observation, str) and type(element) is int:
+                if operation == 'check' and type(value) is bool:
+                    field = {'checked': value}
+                elif operation in {'fill', 'select'} and isinstance(value, str) and len(value) <= 20000:
+                    field = {'text': value}
+                else:
+                    raise ValueError('Provide a valid form value.')
+                command = {'operation': operation, 'observation': observation, 'element': element, **field}
             else:
                 raise ValueError('Choose an inspected account link or inspect the page.')
             return self._submit(account, command, agent_token=token)
+
+    def agent_has_prepared_form(self, account):
+        with self._lock:
+            session = self._sessions.get(account)
+            return bool(session and session.agent_preparing and session.browser.preparing)
 
     def download_folder(self, account):
         if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)

@@ -24,6 +24,7 @@ class AccountBrowserPanel(QWidget):
         self.upload_targets = []
         self.pending_upload = None
         self.last_status = None
+        self._seen_agent_prepared = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.toggle = QPushButton('Account browser')
@@ -70,7 +71,8 @@ class AccountBrowserPanel(QWidget):
         self.agent_share.setToolTip('Shared page text, screenshots, link labels, and text attachments a worker downloads may be sent to hosted Codex. '
                                     'Screenshot form controls are masked, but other private page content may be visible. '
                                     'Workers can inspect, follow GET links, and save attachments to this account’s private downloads; known action URLs are blocked, '
-                                    'but a site can still attach side effects to a GET. Forms and POST submissions remain blocked. '
+                                    'but a site can still attach side effects to a GET. Workers can prepare form fields locally; '
+                                    'traffic pauses and the owner must review. Submissions remain blocked. '
                                     'Share before starting a worker or its next turn.')
         self.agent_share.toggled.connect(self._share_agent)
         content.addWidget(self.agent_share)
@@ -111,6 +113,7 @@ class AccountBrowserPanel(QWidget):
             return
         self.account, self.future = account, None
         self.last_status = None
+        self._seen_agent_prepared = False
         self.setVisible(account is not None)
         self.url.clear()
         self.status.clear()
@@ -336,6 +339,10 @@ class AccountBrowserPanel(QWidget):
         if not self.account:
             return
         status = self.browsers.status(self.account)
+        agent_prepared = status == 'open' and self.browsers.agent_has_prepared_form(self.account)
+        if agent_prepared and not self._seen_agent_prepared:
+            self.status.setText('A project worker prepared a form locally. Inspect it to review; page traffic is paused.')
+        self._seen_agent_prepared = agent_prepared
         if status == 'closing' or (status == 'closed' and self.last_status not in {None, 'closed'}):
             self._clear_page()
             self.status.setText('Account browser closed.' if status == 'closed' else 'Closing the account browser…')

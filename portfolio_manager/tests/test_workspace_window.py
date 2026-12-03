@@ -601,6 +601,38 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.reject()
             window._test_close()
 
+    def test_saved_contract_report_can_be_imported_without_duplicates(self):
+        from PySide6.QtWidgets import QPushButton
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            dialog = ContractsDialog(window, window.host.contracts, account, window.host.research)
+            finding = {'kind': 'fixed', 'title': 'Fixture', 'customer': 'Customer',
+                       'source': 'https://example.invalid/listing', 'evidence': {'scope': 'Reported scope'}}
+            report = 'Review evidence.\n\n```json\n' + json.dumps([finding]) + '\n```\n'
+            def review(parent, title, fields, save, **kwargs):
+                self.assertEqual(fields[0][1], report)
+                return True, save([fields[0][1]], False)
+            with patch.object(window.host.research, 'latest_completed_report', return_value={'report': report, 'status': 'complete'}), \
+                 patch('portfolio_manager.contracts_dialog.edit_record', side_effect=review):
+                dialog._view_research()
+                dialog._report_future.result(timeout=5)
+                dialog._finish_research_load()
+                button = next(item for item in dialog._report_dialog.findChildren(QPushButton)
+                              if item.text() == 'Review findings for import…')
+                button.click()
+                button.click()
+            self.assertEqual(len(window.host.contracts.list(account)), 1)
+            self.assertEqual(dialog.entry['stage'], 'discovered')
+            self.assertEqual(dialog.entry['evidence']['scope'], 'Reported scope')
+            dialog.reject()
+            window._test_close()
+
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture

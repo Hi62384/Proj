@@ -273,6 +273,9 @@ class ResearchJobs:
                                  or node['path'] == request['niche']
                                  or node['path'].startswith(request['niche'] + '/')],
                 public_projects=public_projects[:100],
+                public_active_project_count=sum(1 for project in public_projects
+                                                if project['work_state'] in {'active', 'ready_for_test'}),
+                workload_context_note='Public portfolio records only; private commitments and actual capacity may be unknown.',
             )
             if draft is not None:
                 context['phase_1a_draft'] = draft

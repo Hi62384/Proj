@@ -715,6 +715,30 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.reject()
             window._test_close()
 
+    def test_contract_proposal_review_includes_source_and_risk(self):
+        from portfolio_manager.contracts import EVIDENCE
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contracts')
+            ident = window.host.contracts.add(account, kind='fixed', title='Fixture', customer='Customer',
+                                              source='https://example.invalid/listing')
+            facts = {key: 'Fixture ' + label for key, label in EVIDENCE.items()}
+            window.host.contracts.review(account, ident, revision=0, evidence=facts)
+            dialog = ContractsDialog(window, window.host.contracts, account)
+            with patch('portfolio_manager.contracts_dialog.review_excerpt', return_value='Approved') as review:
+                dialog._draft()
+            preview = review.call_args.args[1]
+            self.assertIn('https://example.invalid/listing', preview)
+            self.assertIn('Customer legitimacy', preview)
+            self.assertIn('Scams, deposit requests', preview)
+            dialog.reject()
+            window._test_close()
+
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture

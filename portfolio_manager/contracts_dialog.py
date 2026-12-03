@@ -262,8 +262,11 @@ class ContractsDialog(QDialog):
 
     def _draft(self):
         row = self.entry
-        preview = row['title'] + '\n' + '\n'.join(EVIDENCE[key] + ': ' + row['evidence'][key]
-                                                   for key in ('scope', 'effort', 'skills'))
+        preview = '\n'.join([row['title'], 'Customer: ' + row['customer'],
+                             'Source: ' + (row['source'] or 'Not provided'),
+                             'Tracker stage: ' + STAGES[row['stage']],
+                             *(label + ': ' + row['evidence'].get(key, 'Unknown')
+                               for key, label in EVIDENCE.items())])
         excerpt = review_excerpt(self, preview, accessible_name='Approved contract proposal facts')
         if excerpt:
             self.proposal_requested.emit(excerpt)

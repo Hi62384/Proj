@@ -456,6 +456,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window._research_job_openings(selection, window._job_search_niche(search), dialog)
                 self.assertEqual(research.call_args.args[0], selection)
                 self.assertTrue(research.call_args.kwargs['review_only'])
+                self.assertEqual(research.call_args.kwargs['report_kind'], 'job_openings')
                 self.assertIn('Canadian eligibility', research.call_args.kwargs['instructions'])
                 self.assertIn('Canada only', research.call_args.kwargs['instructions'])
             for stage in ('prepared', 'applied', 'accepted'):
@@ -521,6 +522,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('location eligibility', args[3])
             self.assertIn('contact rules and consent', args[3])
             self.assertIn('recorded in the account opportunity tracker', args[3])
+            self.assertEqual(report.call_args.kwargs['report_kind'], 'contract_opportunities')
             window._test_close()
 
     def test_account_research_selection_change_is_reported(self):

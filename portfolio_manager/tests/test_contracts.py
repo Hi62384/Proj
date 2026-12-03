@@ -2,7 +2,9 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.communications import Communications
@@ -39,6 +41,44 @@ def agreed_fixture(host, account):
 
 
 class ContractTests(unittest.TestCase):
+    def test_research_handoff_recovers_and_does_not_change_agreement(self):
+        from portfolio_manager.research import ResearchJobs
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            niche = contract_fixture(repo)
+            host = ManagerHost(repo, root / 'state')
+            jobs = ResearchJobs(host.coordinator, lambda *args: None)
+            try:
+                account = host.income_accounts.create(niche, 'Contracts')
+                agreed = agreed_fixture(host, account)
+                selection = account.replace('-', ':', 1)
+                findings = [
+                    {'kind': 'fixed', 'title': 'Different title', 'customer': 'Customer',
+                     'source': 'https://example.invalid/contract', 'evidence': {'scope': 'Conflicting claim'}},
+                    {'kind': 'fixed', 'title': 'New lead', 'customer': 'Another customer',
+                     'source': 'https://example.invalid/new', 'evidence': {'scope': 'Reported scope'}}]
+                report = 'Inspected https://example.test/fresh\n```json\n' + json.dumps(findings) + '\n```'
+                with patch.object(jobs, '_enqueue'), patch.object(jobs, '_pass', side_effect=[
+                        ({'kind': 'result', 'summary': 'Draft'}, ['https://example.test/initial']),
+                        ({'kind': 'result', 'summary': report}, ['https://example.test/fresh'])]), \
+                     patch.object(jobs, '_apply_review', side_effect=InterruptedError('Stopped')):
+                    ident = jobs.start_account(selection, 'business_portfolio/niches/paid-work/freelancing-and-contracts',
+                                               review_only=True, report_kind='contract_opportunities')
+                    jobs._run(ident, Event())
+                self.assertEqual(jobs.latest(selection)['stage'], 'apply')
+                with patch.object(jobs, '_pass', side_effect=AssertionError('Must not repeat research')):
+                    jobs._run(ident, Event())
+                    jobs._run(ident, Event())
+                self.assertEqual(jobs.latest(selection)['status'], 'complete')
+                rows = host.contracts.list(account)
+                self.assertEqual(len(rows), 2)
+                new = next(row for row in rows if row['id'] != agreed['id'])
+                self.assertEqual(new['stage'], 'discovered')
+                self.assertEqual(host.contracts.get(account, agreed['id'])['agreement'], agreed['agreement'])
+                self.assertEqual(host.contracts.get(account, agreed['id'])['evidence'], agreed['evidence'])
+            finally:
+                jobs.close(); jobs.executor.shutdown(wait=True); host.close()
+
     def test_findings_parser_accepts_one_fenced_array_and_rejects_ambiguity(self):
         report = 'Findings and evidence\n\n```json\n[{"kind":"fixed"}]\n```\n'
         self.assertEqual(parse_findings(report), [{'kind': 'fixed'}])

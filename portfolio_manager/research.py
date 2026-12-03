@@ -148,7 +148,7 @@ class ResearchJobs:
         if review_only:
             request['review_only'] = True
         if report_kind is not None:
-            if report_kind != 'job_openings' or not review_only:
+            if report_kind not in {'job_openings', 'contract_opportunities'} or not review_only:
                 raise ValueError('Choose a supported account review report.')
             request['report_kind'] = report_kind
         if reviewed_evidence is not None:
@@ -488,21 +488,30 @@ class ResearchJobs:
     def _apply_review(self, ident, request, report, stop):
         if stop.is_set() or _stopped(self.coordinator):
             raise InterruptedError('Research stopped before saving findings.')
-        if request.get('report_kind') != 'job_openings':
+        kind = request.get('report_kind')
+        if kind not in {'job_openings', 'contract_opportunities'}:
             self._update(ident, status='complete', detail='Independent account review saved.')
             return
-        from .applications import Applications
         from .contracts import parse_findings
         try:
             findings = parse_findings(report)
-            results = Applications(self.coordinator).import_findings(request['account_id'], findings) if findings else []
+            if kind == 'job_openings':
+                from .applications import Applications
+                service = Applications(self.coordinator)
+                label = 'openings'
+            else:
+                from .contracts import Contracts
+                from .private_projects import PrivateProjects
+                service = Contracts(PrivateProjects(self.coordinator))
+                label = 'opportunities'
+            results = service.import_findings(request['account_id'], findings) if findings else []
         except (OSError, ValueError) as error:
             self._update(ident, status='complete', detail='Review saved; findings were not imported: '
                          + sanitize(error)[:350])
             return
         created = sum(result['created'] for result in results)
-        self._update(ident, status='complete', detail=f'Account review saved; {created} unverified openings added, '
-                     f'{len(results) - created} existing openings unchanged.')
+        self._update(ident, status='complete', detail=f'Account review saved; {created} unverified {label} added, '
+                     f'{len(results) - created} existing {label} unchanged.')
 
     def _apply_discovery(self, ident, request, report, opened, stop):
         from .accounts import Accounts

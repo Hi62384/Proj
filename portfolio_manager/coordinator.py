@@ -625,7 +625,9 @@ class Coordinator:
                 raise CoordinatorError('Only a manually claimed task can change its development scope')
             if expected_sha256 != lease['record_sha256']:
                 raise CoordinatorError('The project record hash changed. Refresh the task before configuring it')
-            self._record_path(lease)
+            record = self._record_path(lease)
+            if scope.bootstrap and (self.repo / scope.folder).resolve() != (record.parent / 'work').resolve():
+                raise CoordinatorError('A first build must use the selected project’s own work folder')
             verification = {'kind': 'development', 'folder': scope.folder}
             db.execute('UPDATE tasks SET verification=?,updated_at=? WHERE project_id=? AND id=?',
                        (_json(verification), time.time(), lease['project_id'], lease['task_id']))

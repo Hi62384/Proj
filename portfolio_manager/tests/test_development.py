@@ -398,6 +398,19 @@ if not result.wasSuccessful() or result.testsRun != 1:
             with self.subTest(path=path), self.assertRaises(DevelopmentError):
                 self.call(workspace, 'write', path, 'blocked', 'new')
 
+    def test_first_build_cannot_target_another_projects_work_folder(self):
+        _record(self.repo, 'FAKE-001')
+        other = self.repo / 'business_portfolio/niches/example/other/work'
+        other.mkdir(parents=True)
+        (other.parent / 'project.md').write_text('Other project\n', encoding='utf-8')
+        manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
+        manual = manager.register('demo', kind='manual')
+        claim = manager.claim(manual['id'])
+        with self.assertRaisesRegex(CoordinatorError, 'selected project'):
+            manager.set_development_scope(manual['id'], claim['lease_token'],
+                                          expected_sha256=claim['record_sha256'],
+                                          folder=other.relative_to(self.repo).as_posix())
+
     def test_coordinator_dispatches_candidate_for_review_without_completing(self):
         _record(self.repo, 'FAKE-001')
         manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')

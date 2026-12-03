@@ -311,6 +311,7 @@ class DevelopmentWorkspace(Workspace):
                                 total = updated_total
                                 restored += 1
                         except (OSError, ValueError, DevelopmentError):
+                            self.recovery_warnings.append('Some retained files could not be safely restored.')
                             continue
                 if restored:
                     break

@@ -832,6 +832,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             meta, body = parse_project(child_path.read_text(encoding='utf-8'))
             meta['original_discovery_due_date'] = '2026-01-15'
             meta['due_date'] = '2030-01-01'
+            meta['deadline_history'] = [{'previous_due_date': '2026-01-15', 'due_date': '2030-01-01',
+                                         'changed_at': '2026-02-01T00:00:00+00:00'}]
             child_path.write_text('---\n' + json.dumps(meta) + '\n---\n' + body +
                                   '\n## Deadline planning rationale\n\nFixture schedule depends on available capacity.\n', encoding='utf-8')
             window = self._open_window(repo, root / 'state')
@@ -841,11 +843,13 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(item.parent().data(0, ROLE), parent['path'])
             self.assertTrue(item.parent().isExpanded())
             self.assertIn('2030-01-01', window.deadline_label.text())
+            self.assertIn('2026-01-15 → 2030-01-01', window.deadline_label.toolTip())
             self.assertIn('2026-01-15 UTC', window.deadline_rationale.text())
             self.assertIn('Fixture schedule depends', window.deadline_rationale.text())
             self.assertIn('unverified', window.deadline_rationale.text())
             self.assertTrue(window.select(parent['path']))
             self.assertTrue(window.deadline_rationale.isHidden())
+            self.assertEqual(window.deadline_label.toolTip(), '')
             self.assertNotIn('Fixture schedule depends', window.deadline_rationale.text())
             window._test_close()
 

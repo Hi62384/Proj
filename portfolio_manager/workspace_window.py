@@ -2030,6 +2030,14 @@ class WorkspaceWindow(QMainWindow):
             self.edit_project_priority.setText(f'Priority {priority}…' if priority else 'Edit priority…')
             due = current[2].get('due_date')
             self.deadline_label.setText('Due ' + due + ' (UTC)' if due else 'No deadline set')
+            history = current[2].get('deadline_history')
+            changes = []
+            if isinstance(history, list):
+                for entry in history[-10:]:
+                    if isinstance(entry, dict):
+                        changes.append(f"{entry.get('changed_at', 'Unknown time')}: "
+                                       f"{entry.get('previous_due_date') or 'No deadline'} → {entry.get('due_date', 'Unknown')}")
+            self.deadline_label.setToolTip(html.escape('Deadline revisions (UTC):\n' + '\n'.join(changes)) if changes else '')
         rationale = re.search(r'(?m)^## Deadline planning rationale\s*\n(.*?)(?=^## |\Z)', current[1], re.S) if active else None
         rationale_text = rationale.group(1).strip()[:1200] if rationale else ''
         original_due = current[2].get('original_discovery_due_date') if active else None

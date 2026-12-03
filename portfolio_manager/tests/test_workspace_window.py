@@ -640,6 +640,26 @@ class WorkspaceWindowTests(unittest.TestCase):
         self.assertEqual(observations, ['original', True])
         self.assertEqual(attempts, ['original', 'corrected'])
 
+    def test_async_record_save_start_failure_keeps_form_usable(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QLineEdit
+        from portfolio_manager.record_form import edit_record
+        observations = []
+        def submit():
+            dialog = QApplication.activeModalWidget()
+            buttons = dialog.findChild(QDialogButtonBox)
+            buttons.button(QDialogButtonBox.StandardButton.Save).click()
+            observations.extend((dialog.pending, buttons.isEnabled(), dialog.findChild(QLineEdit).text(),
+                                 any('shutdown' in label.text() for label in dialog.findChildren(QLabel))))
+            dialog.reject()
+        pool = ThreadPoolExecutor(max_workers=1)
+        pool.shutdown()
+        QTimer.singleShot(0, submit)
+        saved, result = edit_record(None, 'Fixture', [('Value', 'original', False)], lambda *_: None, executor=pool)
+        self.assertEqual((saved, result), (False, None))
+        self.assertEqual(observations, [False, True, 'original', True])
+
     def test_contract_tracker_imports_findings_as_unverified(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import contract_fixture

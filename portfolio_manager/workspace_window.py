@@ -576,7 +576,9 @@ class WorkspaceWindow(QMainWindow):
         project = self._current_project()
         if project is None:
             raise ValueError('Select a portfolio project before starting development.')
-        folder = QFileDialog.getExistingDirectory(self, 'Choose the project source folder', str(project[0].parent))
+        work = project[0].parent / 'work'
+        initial = work if work.is_dir() else project[0].parent
+        folder = QFileDialog.getExistingDirectory(self, 'Choose the project work or source folder', str(initial))
         if folder:
             self._queue_worker_start(self.host.prepare_selected_development, workspace, folder)
 

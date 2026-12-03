@@ -306,6 +306,10 @@ class OfficialExecutor:
                      'You may create bounded source files inside the selected folder by writing with sha256=new. '
                      'Keep the trusted tests and other input files read-only. The host will run the trusted tests.',
         }, ensure_ascii=False)
+        if workspace.scope.bootstrap:
+            prompt = json.dumps({'project_id': claim['project_id'], 'title': sanitize(claim['task']['title'])[:500],
+                                 'criteria': sanitize(claim['task']['criteria'])[:4000],
+                                 'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest or Node built-in tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
         existing = {name for name, digest in workspace.original.items() if digest != 'new'}
         restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call)
         with self.session(workspace, cancelled) as config:

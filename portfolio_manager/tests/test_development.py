@@ -133,6 +133,30 @@ if not result.wasSuccessful() or result.testsRun != 1:
         self.assertEqual(self.git('diff', 'HEAD'), b'')
         self.assertFalse((self.repo / 'demo/extra/value.py').exists())
 
+    def test_empty_project_can_build_and_review_candidate_authored_tests(self):
+        folder = 'business_portfolio/niches/example/project-1/work'
+        work = self.repo / folder
+        work.mkdir(parents=True)
+        (work.parent / 'project.md').write_text('Project record\n', encoding='utf-8')
+        (work / '.gitkeep').write_text('', encoding='utf-8')
+        self.git('add', 'business_portfolio')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'new project')
+        scope = DevelopmentScope.discover(self.repo, folder)
+        self.assertTrue(scope.bootstrap)
+        workspace = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        self.call(workspace, 'write', folder + '/app.py', 'value = 42\n', 'new')
+        with self.assertRaisesRegex(DevelopmentError, 'requires new source'):
+            workspace.verify(Mock(run=Mock(return_value=1)))
+        self.call(workspace, 'write', folder + '/test_app.py',
+                  'from unittest import TestCase\nclass Tests(TestCase):\n    def test_value(self): self.assertEqual(42, 42)\n', 'new')
+        evidence = workspace.verify(Mock(run=Mock(return_value=1)))
+        review = candidate_review(self.repo, self.private, evidence['path'], evidence['sha256'])
+        self.assertEqual(review['test_provenance'], 'candidate')
+        apply_reviewed_candidate(self.repo, self.private, evidence['path'], evidence['sha256'])
+        result = verify_applied(self.repo, self.private, evidence['path'], evidence['sha256'],
+                                Mock(run=Mock(return_value=1)), self.cancelled)
+        self.assertEqual(result['tests_run'], 1)
+
     def test_owner_review_applies_only_unchanged_verified_candidate(self):
         workspace = self.workspace()
         self.implement(workspace)

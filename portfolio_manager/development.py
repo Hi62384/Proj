@@ -114,6 +114,7 @@ class DevelopmentScope:
     read_paths: tuple[str, ...]
     edit_paths: tuple[str, ...]
     test_paths: tuple[str, ...]
+    bootstrap: bool = False
 
     @classmethod
     def discover(cls, repo, folder):
@@ -145,7 +146,15 @@ class DevelopmentScope:
                 readonly.append(name)
             else:
                 editable.append(name)
-        scope = cls(folder, tuple(sorted(readonly)), tuple(sorted(editable)), tuple(sorted(tests)))
+        # Only an empty canonical project work directory may bootstrap its own tests.
+        parts = folder_path.parts
+        work = repo.joinpath(*parts)
+        bootstrap = (len(parts) >= 5 and parts[:2] == ('business_portfolio', 'niches')
+                     and parts[-1] == 'work' and (work.parent / 'project.md').is_file()
+                     and work.is_dir() and _ordinary(work)
+                     and all(p.name == '.gitkeep' and p.is_file() and _ordinary(p)
+                             for p in work.iterdir()))
+        scope = cls(folder, tuple(sorted(readonly)), tuple(sorted(editable)), tuple(sorted(tests)), bootstrap)
         scope.validate()
         return scope
 
@@ -153,14 +162,14 @@ class DevelopmentScope:
         folder = PurePosixPath(self.folder)
         if not folder.parts or folder.is_absolute() or str(folder) != self.folder or '..' in folder.parts:
             raise DevelopmentError('Choose a specific repository folder for development.')
-        if not self.edit_paths or not self.test_paths:
+        if not self.bootstrap and (not self.edit_paths or not self.test_paths):
             raise DevelopmentError('Development requires explicit editable files and trusted tests.')
         paths = {*self.read_paths, *self.edit_paths, *self.test_paths}
         if len(paths) > _MAX_FILES or len({p.casefold() for p in paths}) != len(paths):
             raise DevelopmentError('The development scope has too many or ambiguous paths.')
-        if set(self.edit_paths) & set(self.test_paths):
+        if not self.bootstrap and set(self.edit_paths) & set(self.test_paths):
             raise DevelopmentError('Trusted tests must be read-only during the development task.')
-        if any(_looks_like_test(path) for path in self.edit_paths):
+        if not self.bootstrap and any(_looks_like_test(path) for path in self.edit_paths):
             raise DevelopmentError('Test files and fixtures must be read-only during development verification.')
         for path in paths:
             if not _scoped_name(path).is_relative_to(folder):
@@ -184,6 +193,11 @@ class DevelopmentWorkspace(Workspace):
         self.cancelled = cancelled
         self.allow_new_files = allow_new_files
         paths = scope.validate()
+        if scope.bootstrap:
+            # Recheck discovery at use time; caller-supplied scope cannot create authority.
+            fresh = DevelopmentScope.discover(self.repo, scope.folder)
+            if fresh != scope:
+                raise DevelopmentError('The empty project work folder changed before preparation.')
         def git(*args):
             return subprocess.check_output(['git', '--literal-pathspecs', '-C', str(self.repo), *args], timeout=10)
         if Path(os.fsdecode(git('rev-parse', '--show-toplevel').strip())).resolve() != self.repo:
@@ -215,6 +229,8 @@ class DevelopmentWorkspace(Workspace):
         self.policy = _POLICY
         if allow_new_files:
             self.policy += '\nNew source files may be created inside the selected folder with sha256=new.\n'
+            if scope.bootstrap:
+                self.policy += 'Create executable Python unittest or Node built-in tests alongside the new source. These tests are candidate-authored, not independent.\n'
         (root / 'AGENTS.md').write_text(self.policy, encoding='utf-8')
         for name, raw in source.items():
             if raw is not None:
@@ -242,7 +258,7 @@ class DevelopmentWorkspace(Workspace):
                 name = args['path']
                 path = _scoped_name(name)
                 if (not path.is_relative_to(PurePosixPath(self.scope.folder)) or
-                        _looks_like_test(name) or
+                        ( _looks_like_test(name) and not (self.scope.bootstrap and _test_kind(name))) or
                         safe_path(self.repo, name).exists() or safe_path(self.root, name).exists()):
                     raise DevelopmentError('The new file is outside the available development scope.')
                 return {'exists': False, 'content': '', 'sha256': 'new'}
@@ -253,13 +269,14 @@ class DevelopmentWorkspace(Workspace):
                         raise DevelopmentError('The exact file is not editable in this development workspace.')
                     path = _scoped_name(name)
                     if (not path.is_relative_to(PurePosixPath(self.scope.folder)) or
-                            _looks_like_test(name) or
+                            ( _looks_like_test(name) and not (self.scope.bootstrap and _test_kind(name))) or
                             safe_path(self.repo, name).exists() or len(self.paths) >= _MAX_FILES):
                         raise DevelopmentError('The new file is outside the available development scope.')
                     if args.get('sha256') != 'new':
                         raise DevelopmentError('A new file requires the new-file hash.')
                     previous_scope, previous_paths = self.scope, self.paths
-                    self.scope = replace(self.scope, edit_paths=(*self.scope.edit_paths, name))
+                    self.scope = replace(self.scope, edit_paths=(*self.scope.edit_paths, name),
+                                         test_paths=(*self.scope.test_paths, name) if self.scope.bootstrap and _test_kind(name) else self.scope.test_paths)
                     self.original[name] = 'new'
                     self.paths = self.paths | {name}
                     try:
@@ -313,6 +330,9 @@ class DevelopmentWorkspace(Workspace):
             changed = {name: value for name, value in candidate.items() if value != self.original[name]}
             if not changed:
                 raise DevelopmentError('The candidate contains no scoped edits.')
+            if self.scope.bootstrap and (not self.scope.test_paths or
+                    not any(not _looks_like_test(name) for name in changed)):
+                raise DevelopmentError('A first build requires new source and executable candidate-authored tests.')
             checks = verifier.run(self, self.cancelled)
             if type(checks) is not int or checks < 1:
                 raise DevelopmentError('The sandbox did not report successful executable checks.')
@@ -331,7 +351,7 @@ class DevelopmentWorkspace(Workspace):
                     raise DevelopmentError('The original workspace changed; review before integrating.')
             checkpoint = self.run_dir / 'verified-development.json'
             payload = {'base': self.base, 'scope': self.scope.folder, 'tests_run': checks,
-                       'test_paths': list(self.scope.test_paths), 'original': self.original,
+                       'test_paths': list(self.scope.test_paths), 'test_provenance': 'candidate' if self.scope.bootstrap else 'trusted', 'original': self.original,
                        'changed': changed, 'candidate': candidate, 'integration': 'pending_review'}
             with checkpoint.open('x', encoding='utf-8') as stream:
                 json.dump(payload, stream, sort_keys=True, indent=2)
@@ -357,6 +377,7 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
         folder = PurePosixPath(report['scope'])
         original, candidate, changed = report['original'], report['candidate'], report['changed']
         tests = report.get('test_paths')
+        provenance = report.get('test_provenance', 'trusted')
         if (report['integration'] != 'pending_review' or type(report['tests_run']) is not int or
                 report['tests_run'] < 1 or not isinstance(original, dict) or
                 not isinstance(candidate, dict) or not isinstance(changed, dict) or
@@ -364,7 +385,9 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
                 changed != {name: value for name, value in candidate.items() if value != original[name]} or
                 not isinstance(tests, list) or not tests or
                 any(not isinstance(name, str) or name not in original or not _test_kind(name)
-                    or candidate[name] != original[name] or original[name] == 'new' for name in tests)):
+                    or (provenance == 'trusted' and (candidate[name] != original[name] or original[name] == 'new'))
+                    or (provenance == 'candidate' and (original[name] != 'new' or name not in changed)) for name in tests)
+                or provenance not in {'trusted', 'candidate'}):
             raise ValueError('Invalid manifest')
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise DevelopmentError('The development checkpoint is invalid.') from exc
@@ -413,7 +436,7 @@ def candidate_review(repo, private_root, checkpoint_path, expected_sha256):
         raise DevelopmentError('The candidate contains an invalid change.')
     return {'checkpoint': str(checkpoint), 'sha256': expected_sha256, 'base': head,
             'record_sha256': original.get('PROJECT.md'), 'files': files, 'patch': ''.join(patch),
-            'test_paths': tests, 'tests_run': report['tests_run']}
+            'test_paths': tests, 'tests_run': report['tests_run'], 'test_provenance': provenance}
 
 
 def apply_reviewed_candidate(repo, private_root, checkpoint_path, expected_sha256):

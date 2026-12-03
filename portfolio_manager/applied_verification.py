@@ -34,7 +34,7 @@ def validate_applied(repo, private_root, checkpoint_path, expected_sha256):
                 or set(candidate) != set(original) or not changed
                 or changed != {name: value for name, value in candidate.items() if value != original[name]}):
             raise ValueError('Invalid manifest')
-        scope = DevelopmentScope(str(folder), (), tuple(changed), tests)
+        scope = DevelopmentScope(str(folder), (), tuple(changed), tests, report.get('test_provenance') == 'candidate')
         scope.validate()
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise DevelopmentError('The development checkpoint is invalid.') from exc

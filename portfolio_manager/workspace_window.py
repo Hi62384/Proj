@@ -347,6 +347,7 @@ class WorkspaceWindow(QMainWindow):
         self._preview_readme = None
         self._preview_future = None
         self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='workspace-files')
+        self._milestone_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='workspace-milestones')
         # Browser/index generation can take seconds on Windows. Keep writes off
         # the Qt event loop and separate from navigation/preview workers.
         self._creation_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='workspace-create')
@@ -1787,7 +1788,7 @@ class WorkspaceWindow(QMainWindow):
                     self._working_list_dirty = True
         if self._milestone_future is None and time.monotonic() >= self._next_milestone_check:
             self._next_milestone_check = time.monotonic() + 2
-            self._milestone_future = self._pool.submit(self.host.coordinator.snapshot)
+            self._milestone_future = self._milestone_pool.submit(self.host.coordinator.snapshot)
 
     def _sync_working_projects(self):
         ids = self.host.workspaces.working_projects()
@@ -3101,6 +3102,7 @@ class WorkspaceWindow(QMainWindow):
         self._drop_targets = ()
         self.prompt_menu.clear()
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)
         self.on_close(self.workspace_id)
         event.accept()

@@ -491,6 +491,29 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('recorded in the account opportunity tracker', args[3])
             window._test_close()
 
+    def test_account_research_selection_change_is_reported(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contracts')
+            selection = account.replace('-', ':', 1)
+            self.assertTrue(window.select(selection))
+            dialog = ContractsDialog(window, window.host.contracts, account)
+            def change_selection(**_):
+                window.select('business_portfolio/niches/paid-work/freelancing-and-contracts')
+                return 'Fixture focus', True
+            with patch.object(window, '_ask_idea', side_effect=change_selection), \
+                 patch.object(window.host.research, 'start_account') as start:
+                window._research_account_report(selection, niche, dialog, 'Research')
+            start.assert_not_called()
+            self.assertIn('Account selection changed', dialog.status.text())
+            dialog.reject()
+            window._test_close()
+
     def test_contract_proposal_selection_change_is_reported_in_dialog(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import contract_fixture

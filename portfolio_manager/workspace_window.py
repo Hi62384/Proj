@@ -2658,7 +2658,10 @@ class WorkspaceWindow(QMainWindow):
 
     def _research_account_report(self, selection, niche, dialog, instructions):
         focus, accepted = self._ask_idea(optional=True)
-        if not accepted or self.workspace_state['selection'] != selection:
+        if not accepted:
+            return
+        if self.workspace_state['selection'] != selection:
+            dialog.status.setText('Account selection changed; reopen the original account to start research.')
             return
         instructions += ' Owner focus: ' + focus
         try:

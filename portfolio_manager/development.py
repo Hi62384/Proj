@@ -140,9 +140,9 @@ class DevelopmentScope:
             raise DevelopmentError('Choose a specific repository folder for development.')
         parts = folder_path.parts
         work = repo.joinpath(*parts)
-        project_work = (len(parts) >= 5 and parts[:2] == ('business_portfolio', 'niches')
-                        and parts[-1] == 'work' and (work.parent / 'project.md').is_file()
-                        and work.is_dir() and _ordinary(work))
+        owner = project_work_owner(repo, folder)
+        project_work = owner is not None and work.is_dir() and _ordinary(work)
+        project_work_root = project_work and work == owner / 'work'
         try:
             options = ['--cached', '--others', '--exclude-standard'] if project_work else []
             output = subprocess.check_output(
@@ -167,7 +167,7 @@ class DevelopmentScope:
             else:
                 editable.append(name)
         # Only an empty canonical project work directory may bootstrap its own tests.
-        bootstrap = (project_work and all(p.name == '.gitkeep' and p.is_file() and _ordinary(p)
+        bootstrap = (project_work_root and all(p.name == '.gitkeep' and p.is_file() and _ordinary(p)
                              for p in work.iterdir()))
         scope = cls(folder, tuple(sorted(readonly)), tuple(sorted(editable)), tuple(sorted(tests)), bootstrap)
         scope.validate()
@@ -231,9 +231,7 @@ class DevelopmentWorkspace(Workspace):
                     raise DevelopmentError('A required source or trusted test is missing.')
                 source[name] = None
                 continue
-            project_work = (PurePosixPath(scope.folder).parts[:2] == ('business_portfolio', 'niches')
-                            and PurePosixPath(scope.folder).name == 'work'
-                            and (self.repo / scope.folder).parent.joinpath('project.md').is_file())
+            project_work = project_work_owner(self.repo, scope.folder) is not None
             if (name not in tracked and not project_work) or path.stat().st_size > _MAX_FILE:
                 raise DevelopmentError('Only bounded tracked or project-owned input files can enter this workspace.')
             raw = path.read_bytes()

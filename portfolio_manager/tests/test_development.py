@@ -210,6 +210,20 @@ if not result.wasSuccessful() or result.testsRun != 1:
         self.assertEqual(verify_applied(self.repo, self.private, followup['path'], followup['sha256'],
                                         Mock(run=Mock(return_value=1)), self.cancelled)['tests_run'], 1)
 
+    def test_nested_project_work_can_include_uncommitted_files(self):
+        folder = 'business_portfolio/niches/example/project-1/work/nested'
+        work = self.repo / folder
+        work.mkdir(parents=True)
+        (work.parent.parent / 'project.md').write_text('Project record\n', encoding='utf-8')
+        (work / 'app.py').write_text('value = 42\n', encoding='utf-8')
+        (work / 'test_app.py').write_text('import unittest\n', encoding='utf-8')
+        scope = DevelopmentScope.discover(self.repo, folder)
+        self.assertFalse(scope.bootstrap)
+        workspace = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
+        self.assertIn('value = 42', self.call(workspace, 'read', folder + '/app.py')['content'])
+        with self.assertRaises(DevelopmentError):
+            self.change(workspace, folder + '/test_app.py', 'changed\n')
+
     def test_owner_review_applies_only_unchanged_verified_candidate(self):
         workspace = self.workspace()
         self.implement(workspace)

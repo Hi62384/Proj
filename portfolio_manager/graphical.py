@@ -14,7 +14,7 @@ from .coordinator import _safe_path
 from .resources import GRAPHICAL_LIMITS
 
 
-APPLICATIONS = {'text': ('.md', '.txt'), 'blender': ('.blend',)}
+APPLICATIONS = {'text': ('.md', '.txt'), 'blender': ('.blend',), 'blender_render': ('.blend',)}
 
 
 class GraphicalSession:
@@ -25,6 +25,7 @@ class GraphicalSession:
         self.stop_requested = Event()
         self.messages = Queue(maxsize=2)
         self.active = False
+        self.accepts_input = True
 
     def start(self, application, source, *, cpu_seconds=GRAPHICAL_LIMITS['graphical_cpu_seconds'][2],
               address_mib=GRAPHICAL_LIMITS['graphical_address_mib'][2], reduced=False):
@@ -54,19 +55,29 @@ class GraphicalSession:
             raise ValueError('An isolated Linux graphical runtime is required.')
         if not mapped.startswith('/') or any(char in mapped for char in '\r\n\0'):
             raise ValueError('The isolated project document path could not be resolved.')
-        target = '/input/document' + ('.blend' if application == 'blender' else '')
+        target = '/input/document' + ('.blend' if application.startswith('blender') else '')
         script = Path(__file__).with_name('graphical_child.py').read_text(encoding='utf-8')
         address_bytes = address_mib * 1024 * 1024
         priority = ['/usr/bin/nice', '-n', '10'] if reduced else []
+        libraries = []
+        if application.startswith('blender'):
+            libraries.extend(('--symlink', '/proc/self/mounts', '/etc/mtab'))
+            # Ubuntu's BLAS/LAPACK linker names resolve through these exact system links.
+            for library in ('libblas', 'liblapack'):
+                for arch in ('x86_64-linux-gnu', 'aarch64-linux-gnu'):
+                    path = f'/etc/alternatives/{library}.so.3-{arch}'
+                    libraries.extend(('--ro-bind-try', path, path))
         command = [*prefix, '/usr/bin/bwrap', '--unshare-all', '--new-session', '--die-with-parent', '--clearenv',
                    '--uid', '0', '--gid', '0', '--cap-drop', 'ALL',
                    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
                    '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
                    '--proc', '/proc', '--dev', '/dev', '--size', '134217728', '--tmpfs', '/tmp',
                    '--dir', '/tmp/.X11-unix', '--dir', '/var/lib/xkb',
-                   '--ro-bind-try', '/etc/fonts', '/etc/fonts', '--ro-bind', mapped, target,
+                   '--ro-bind-try', '/etc/fonts', '/etc/fonts', *libraries, '--ro-bind', mapped, target,
                    '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'PATH', '/usr/bin',
-                   '--setenv', 'LIBGL_ALWAYS_SOFTWARE', '1', '--setenv', 'LANG', 'C.UTF-8', '--chdir', '/tmp',
+                   '--setenv', 'LIBGL_ALWAYS_SOFTWARE', '1', '--setenv', 'LP_NUM_THREADS', '2',
+                   '--setenv', 'GALLIUM_DRIVER', 'llvmpipe',
+                   '--setenv', 'LANG', 'C.UTF-8', '--chdir', '/tmp',
                    '--', *priority, '/usr/bin/timeout', '--kill-after=3', '1800',
                    '/usr/bin/prlimit', f'--cpu={cpu_seconds}:{cpu_seconds + 1}', f'--as={address_bytes}', '--',
                    '/usr/bin/python3', '-I', '-B', '-c', script, application, str(cpu_seconds), str(address_bytes),
@@ -88,9 +99,10 @@ class GraphicalSession:
 
         Thread(target=receive, daemon=True, name='graphical-worker-output').start()
         try:
-            ready = self._receive(22)
+            ready = self._receive(80 if application == 'blender_render' else 22)
             if not ready.get('ready'):
                 raise ValueError('The private display did not open.')
+            self.accepts_input = not ready.get('read_only', False)
             self.active = True
             return ready
         except Exception:
@@ -200,6 +212,8 @@ class GraphicalWorkers:
                 raise ValueError('This project’s graphical worker is busy.')
             if operation not in {'screenshot', 'click', 'key', 'type'}:
                 raise ValueError('Choose a supported graphical worker operation.')
+            if operation != 'screenshot' and not item.accepts_input:
+                raise ValueError('This worker shows a rendered preview.')
             item.action = item.executor.submit(item.run, {**arguments, 'operation': operation})
             return item.action
 
@@ -213,6 +227,11 @@ class GraphicalWorkers:
         with self.lock:
             self._collect()
             return project in self.sessions
+
+    def accepts_input(self, project):
+        with self.lock:
+            item = self.sessions.get(project)
+            return bool(item and item.active and item.accepts_input and item.closing is None)
 
     def stop(self, project):
         with self.lock:

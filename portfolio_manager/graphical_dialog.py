@@ -29,7 +29,8 @@ class GraphicalDialog(QDialog):
         layout.addLayout(actions)
         self.application = QComboBox()
         self.application.addItem('Text viewer', ('text', 'Text documents (*.md *.txt)'))
-        self.application.addItem('Blender', ('blender', 'Blender project (*.blend)'))
+        self.application.addItem('Blender interactive (experimental)', ('blender', 'Blender project (*.blend)'))
+        self.application.addItem('Blender still preview (CPU)', ('blender_render', 'Blender project (*.blend)'))
         actions.addWidget(self.application)
         self.open = QPushButton('Open project file…')
         self.open.clicked.connect(self.open_file)
@@ -59,7 +60,7 @@ class GraphicalDialog(QDialog):
         self.preview.setAccessibleName('Isolated graphical worker preview')
         self.preview.setFixedSize(600, 450)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.clicked.connect(lambda x, y: self.command('click', x=x, y=y))
+        self.preview.clicked.connect(self.click_preview)
         layout.addWidget(self.preview)
         self.status = QLabel('Choose a file from this project’s work folder.')
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -78,7 +79,8 @@ class GraphicalDialog(QDialog):
             return
         try:
             self.future = self.service.start(self.project, application, path)
-            self.status.setText('Opening the private graphical display…')
+            self.status.setText('Rendering in a private worker…' if application == 'blender_render'
+                                else 'Opening the private graphical display…')
         except (OSError, RuntimeError, ValueError) as error:
             self.status.setText(str(error)[:350])
         self.refresh()
@@ -86,6 +88,10 @@ class GraphicalDialog(QDialog):
     def stop_worker(self):
         self.service.stop(self.project)
         self.status.setText('Stopping the graphical worker…')
+
+    def click_preview(self, x, y):
+        if self.service.accepts_input(self.project):
+            self.command('click', x=x, y=y)
 
     def command(self, op, **args):
         if self.future is not None and not self.future.done():
@@ -116,7 +122,8 @@ class GraphicalDialog(QDialog):
                         self.preview.setPixmap(image.scaled(self.preview.size(),
                                                            Qt.AspectRatioMode.KeepAspectRatio))
                 elif result.get('ready'):
-                    self.status.setText('Private display is running. Closing the preview leaves the worker open.')
+                    self.status.setText('Software-rendered preview.' if result.get('read_only')
+                                        else 'Private display is running. Closing the preview leaves the worker open.')
             except (OSError, RuntimeError, ValueError) as error:
                 self.status.setText(str(error)[:350])
         active = self.service.active(self.project)
@@ -124,13 +131,17 @@ class GraphicalDialog(QDialog):
         if self.was_active and not busy:
             self.preview.setText('The private display is closed.')
             self.status.setText('Graphical worker stopped.')
-        self.was_active = active or self.was_active and busy
         self.open.setEnabled(not busy)
         self.application.setEnabled(not busy)
         self.stop.setEnabled(busy)
-        self.text.setEnabled(active)
-        self.type_text.setEnabled(active)
+        can_type = self.service.accepts_input(self.project)
+        if active and not can_type and not self.was_active:
+            self.status.setText('Software-rendered preview.')
+        self.was_active = active or self.was_active and busy
+        self.text.setEnabled(can_type)
+        self.type_text.setEnabled(can_type)
         for button in self.key_buttons:
-            button.setEnabled(active)
-        if active and self.future is None and self.isVisible():
+            button.setEnabled(can_type)
+        preview = self.preview.pixmap()
+        if active and self.future is None and self.isVisible() and (can_type or preview is None or preview.isNull()):
             self.command('screenshot')

@@ -1,6 +1,7 @@
 """Check private virtual displays using two non-sensitive project fixtures."""
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 import unittest
@@ -87,3 +88,61 @@ class GraphicalDisplayTests(unittest.TestCase):
                 self.assertEqual((saved['graphical_cpu_seconds'], saved['graphical_address_mib']), (51, 1536))
             finally:
                 service.close()
+
+
+@unittest.skipUnless(os.environ.get('PM_TEST_BLENDER') == '1', 'Explicit isolated Blender fixture opt-in')
+class BlenderDisplayTests(unittest.TestCase):
+    def run_fixture(self, application):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            work = project_fixture(repo, 'FAKE-001', 'Fictional project').parent
+            fixture = work / 'fixture.blend'
+            coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
+            workers = GraphicalWorkers(coordinator, ResourceLimits(coordinator))
+            prefix = ['wsl.exe', '-d', workers.distribution, '--exec'] if os.name == 'nt' else []
+            mapped = (subprocess.check_output([*prefix, '/usr/bin/wslpath', '-a', '-u', str(fixture)],
+                                             timeout=20).decode().strip() if prefix else str(fixture))
+            subprocess.run([*prefix, '/usr/bin/blender', '--background', '--factory-startup', '--disable-autoexec',
+                            '-noaudio', '--threads', '2', '--python-expr',
+                            'import bpy,sys; bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])', '--', mapped],
+                           check=True, capture_output=True, timeout=60)
+            original = fixture.read_bytes()
+            self.assertTrue(original.startswith(b'BLENDER'))
+            try:
+                ready = workers.start('FAKE-001', application, fixture).result(timeout=110)
+                self.assertTrue(ready['ready'])
+                first_frame = workers.command('FAKE-001', 'screenshot').result(timeout=12)
+                self.assertTrue(first_frame.startswith(b'\x89PNG'))
+                if application == 'blender_render':
+                    self.assertTrue(ready['read_only'])
+                    self.assertEqual(first_frame[16:24], b'\x00\x00\x01\x40\x00\x00\x00\xf0')
+                    self.assertGreater(len(first_frame), 1000)
+                    with self.assertRaisesRegex(ValueError, 'rendered preview'):
+                        workers.command('FAKE-001', 'key', key='Tab')
+                else:
+                    self.assertIn('document', ready['title'].casefold())
+                    self.assertTrue(workers.command('FAKE-001', 'click', x=320, y=260).result(timeout=8)['input'])
+                    self.assertTrue(workers.command('FAKE-001', 'key', key='Tab').result(timeout=8)['input'])
+                    deadline = monotonic() + 8
+                    while monotonic() < deadline:
+                        if workers.command('FAKE-001', 'screenshot').result(timeout=12) != first_frame:
+                            break
+                        sleep(.2)
+                    else:
+                        self.fail('Blender preview did not change after input.')
+                workers.stop('FAKE-001')
+                deadline = monotonic() + 8
+                while workers.busy('FAKE-001') and monotonic() < deadline:
+                    sleep(.05)
+                self.assertFalse(workers.busy('FAKE-001'))
+                self.assertEqual(fixture.read_bytes(), original)
+            finally:
+                workers.close()
+
+    def test_blender_cpu_renders_a_read_only_project_preview(self):
+        self.run_fixture('blender_render')
+
+    @unittest.skipUnless(os.environ.get('PM_TEST_BLENDER_GUI') == '1', 'Explicit interactive Blender fixture opt-in')
+    def test_blender_opens_a_project_and_responds_on_the_private_display(self):
+        self.run_fixture('blender')

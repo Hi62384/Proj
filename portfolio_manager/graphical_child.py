@@ -9,6 +9,7 @@ import signal
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryFile
 from time import monotonic, sleep
 import zlib
 
@@ -17,39 +18,65 @@ WIDTH, HEIGHT = 800, 600
 APPLICATIONS = {
     'text': ('/usr/bin/xmessage', '-file', '/input/document', '-buttons', 'Close:0',
              '-default', 'Close', '-geometry', '760x500+8+8'),
-    'blender': ('/usr/bin/blender', '--factory-startup', '--disable-autoexec', '/input/document.blend'),
+    'blender': ('/usr/bin/blender', '--factory-startup', '--disable-autoexec', '-noaudio', '--threads', '2',
+                '--window-border', '--window-geometry', '8', '8', '784', '584',
+                '/input/document.blend'),
 }
+BLENDER_RENDER = """import bpy
+s = bpy.context.scene
+s.render.engine = 'CYCLES'
+s.cycles.device = 'CPU'
+s.cycles.samples = 4
+s.cycles.use_denoising = False
+s.render.resolution_percentage = 100
+s.render.resolution_x = 320
+s.render.resolution_y = 240
+s.render.image_settings.file_format = 'PNG'
+s.render.filepath = '/tmp/portfolio-preview.png'
+bpy.ops.render.render(write_still=True)
+"""
 
 
 def emit(value):
     print(json.dumps(value, separators=(',', ':')), flush=True)
 
 
-def screenshot():
+def screen_pixels():
     raw = subprocess.check_output(['/usr/bin/xwd', '-root', '-silent'], timeout=4,
                                   stderr=subprocess.DEVNULL)
+    if len(raw) < 100:
+        raise RuntimeError('The private display returned an incomplete framebuffer.')
     header = struct.unpack_from('>25I', raw)
     size, version, fmt, depth, width, height, offset, order = header[:8]
     bpp, stride, _, red, green, blue = header[11:17]
     start = size + 12 * header[19]
-    if ((version, fmt, depth, width, height, offset, order, bpp, stride) !=
-            (7, 2, 24, WIDTH, HEIGHT, 0, 0, 32, WIDTH * 4)
+    if ((version, fmt, depth, width, height, offset, order, stride) !=
+            (7, 2, 24, WIDTH, HEIGHT, 0, 0, WIDTH * 4) or bpp not in {24, 32}
             or (red, green, blue) != (0xff0000, 0xff00, 0xff)
             or size < 100 or len(raw) != start + stride * height):
-        raise RuntimeError('Unsupported virtual framebuffer format.')
+        raise RuntimeError(f'Unsupported virtual framebuffer format ({width}×{height}, depth {depth}, '
+                           f'{bpp} bits/pixel, stride {stride}, {len(raw) - start} image bytes).')
+    return raw[start:], bpp // 8
+
+
+def screenshot():
+    data, channels = screen_pixels()
+    stride = WIDTH * 4
 
     def chunk(kind, payload):
         return (struct.pack('>I', len(payload)) + kind + payload
                 + struct.pack('>I', zlib.crc32(kind + payload)))
 
     working = bytearray()
-    for row in range(height):
-        pixels = raw[start + row * stride:start + (row + 1) * stride]
-        scanline = bytearray(width * 3)
-        scanline[0::3], scanline[1::3], scanline[2::3] = pixels[2::4], pixels[1::4], pixels[0::4]
+    for row in range(HEIGHT):
+        pixels = data[row * stride:row * stride + WIDTH * channels]
+        scanline = bytearray(WIDTH * 3)
+        scanline[0::3] = pixels[2::channels]
+        scanline[1::3] = pixels[1::channels]
+        scanline[2::3] = pixels[0::channels]
         working.extend(b'\0')
         working.extend(scanline)
-    png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+    png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', WIDTH, HEIGHT, 8, 2, 0, 0, 0))
            + chunk(b'IDAT', zlib.compress(working, 3)) + chunk(b'IEND', b''))
     return base64.b64encode(png).decode('ascii')
 
@@ -64,6 +91,40 @@ def stop(proc):
             proc.wait(timeout=2)
 
 
+def log_tail(log):
+    length = os.fstat(log.fileno()).st_size
+    return os.pread(log.fileno(), 440, max(0, length - 440)).decode('utf-8', errors='replace').strip()
+
+
+def render_blender(resources):
+    with TemporaryFile() as log:
+        process = subprocess.Popen(['/usr/bin/blender', '--background', '--factory-startup', '--disable-autoexec',
+                                 '-noaudio', '--threads', '2', '/input/document.blend',
+                                 '--python-exit-code', '1', '--python-expr', BLENDER_RENDER],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = monotonic() + 65
+            while process.poll() is None:
+                if monotonic() >= deadline:
+                    raise RuntimeError('Blender exceeded the preview render time limit.')
+                if select.select([sys.stdin], [], [], .15)[0] and not sys.stdin.readline():
+                    return
+        finally:
+            stop(process)
+        output = Path('/tmp/portfolio-preview.png')
+        if process.returncode or not output.is_file() or output.stat().st_size > 4 * 1024 * 1024:
+            raise RuntimeError('Blender could not render this scene. ' + log_tail(log))
+        image = output.read_bytes()
+    if not image.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('Blender returned an invalid preview.')
+    emit({'ready': True, 'read_only': True, 'width': 320, 'height': 240, **resources})
+    frame = base64.b64encode(image).decode('ascii')
+    for line in sys.stdin:
+        if json.loads(line).get('operation') != 'screenshot':
+            raise ValueError('This worker shows a rendered preview.')
+        emit({'png': frame})
+
+
 def main():
     cpu_seconds, address_bytes, minimum_priority = map(int, sys.argv[2:5])
     if (resource.getrlimit(resource.RLIMIT_CPU) != (cpu_seconds, cpu_seconds + 1)
@@ -76,22 +137,30 @@ def main():
         raise RuntimeError('Unexpected host resources in the graphical namespace.')
     if len(Path('/proc/net/route').read_text().splitlines()) != 1:
         raise RuntimeError('Unexpected network routes in the graphical namespace.')
-    document = '/input/document' + ('.blend' if sys.argv[1] == 'blender' else '')
+    application = sys.argv[1]
+    document = '/input/document' + ('.blend' if application.startswith('blender') else '')
     mounts = [line.split() for line in Path('/proc/mounts').read_text().splitlines()]
     if not any(parts[1] == document and 'ro' in parts[3].split(',') for parts in mounts):
         raise RuntimeError('The project document is not mounted read-only.')
+    limits = {'cpu_seconds': cpu_seconds, 'address_mib': address_bytes // (1024 * 1024), 'priority': priority}
+    if application == 'blender_render':
+        if not os.access('/usr/bin/blender', os.X_OK):
+            raise RuntimeError('Install Blender in the isolated Linux distribution.')
+        render_blender(limits)
+        return
     for program in ('Xvfb', 'xdotool', 'xwd'):
         if not os.access('/usr/bin/' + program, os.X_OK):
             raise RuntimeError(f'Install {program} in the isolated Linux distribution.')
-    app = APPLICATIONS[sys.argv[1]]
+    app = APPLICATIONS[application]
     if not os.access(app[0], os.X_OK):
         raise RuntimeError(f'Install {Path(app[0]).name} in the isolated Linux distribution.')
     read_fd, write_fd = os.pipe()
     xserver = client = None
+    app_log = TemporaryFile()
     try:
         try:
-            xserver = subprocess.Popen(['/usr/bin/Xvfb', '-displayfd', str(write_fd), '-screen', '0',
-                                       f'{WIDTH}x{HEIGHT}x24', '-nolisten', 'tcp'],
+            server = ['/usr/bin/Xvfb', '-screen', '0', f'{WIDTH}x{HEIGHT}x24']
+            xserver = subprocess.Popen([*server, '-displayfd', str(write_fd), '-nolisten', 'tcp'],
                                       pass_fds=(write_fd,), stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         finally:
@@ -106,22 +175,33 @@ def main():
         finally:
             os.close(read_fd)
         os.environ['DISPLAY'] = ':' + display.decode('ascii')
-        client = subprocess.Popen(app, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
+        if any(len(Path(f'/proc/net/{family}').read_text().splitlines()) > 1 for family in ('tcp', 'tcp6')):
+            raise RuntimeError('The graphical display opened an unexpected TCP socket.')
+        client = subprocess.Popen(app, stdin=subprocess.DEVNULL, stdout=app_log, stderr=subprocess.STDOUT)
         deadline = monotonic() + 12
         while True:
             if client.poll() is not None or xserver.poll() is not None or monotonic() > deadline:
-                raise RuntimeError('The graphical application could not open a window on its private display.')
-            visible = subprocess.run(['/usr/bin/xdotool', 'search', '--onlyvisible', '--name', '.'],
+                raise RuntimeError('The graphical application did not draw its private display. ' + log_tail(app_log))
+            window_name = 'document.*Blender' if application == 'blender' else '.'
+            visible = subprocess.run(['/usr/bin/xdotool', 'search', '--onlyvisible', '--name', window_name],
                                      capture_output=True, timeout=3)
             if visible.returncode == 0 and visible.stdout.strip():
                 window = visible.stdout.splitlines()[0].decode('ascii')
                 subprocess.run(['/usr/bin/xdotool', 'windowfocus', window], check=True, timeout=3,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if application == 'blender':
+                    pixels, channels = screen_pixels()
+                    stride = WIDTH * 4
+                    points = (y * stride + x * channels for y in range(80, 520, 16) for x in range(80, 720, 16))
+                    base = 80 * stride + 80 * channels
+                    if all(pixels[index:index + 3] == pixels[base:base + 3] for index in points):
+                        sleep(.2)
+                        continue
+                title = subprocess.check_output(['/usr/bin/xdotool', 'getwindowname', window], timeout=3,
+                                                stderr=subprocess.DEVNULL).decode('utf-8', errors='replace').strip()
                 break
             sleep(.1)
-        emit({'ready': True, 'width': WIDTH, 'height': HEIGHT, 'cpu_seconds': cpu_seconds,
-              'address_mib': address_bytes // (1024 * 1024), 'priority': priority})
+        emit({'ready': True, 'width': WIDTH, 'height': HEIGHT, 'title': title[:200], **limits})
         while True:
             if client.poll() is not None:
                 if client.returncode == -signal.SIGXCPU:
@@ -155,8 +235,11 @@ def main():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             emit({'input': True})
     finally:
-        stop(client)
-        stop(xserver)
+        try:
+            stop(client)
+            stop(xserver)
+        finally:
+            app_log.close()
 
 
 if __name__ == '__main__':

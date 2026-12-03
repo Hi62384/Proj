@@ -243,6 +243,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             window._test_close()
 
     def test_graphical_worker_is_scoped_to_the_selected_project(self):
+        from PySide6.QtCore import QBuffer, QIODevice
+        from PySide6.QtGui import QPixmap
         from portfolio_manager.graphical_dialog import GraphicalDialog
         from portfolio_manager.tests.test_graphical import project_fixture
 
@@ -260,6 +262,24 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIsNotNone(dialog)
             self.assertEqual(dialog.project, 'FAKE-001')
             self.assertEqual(dialog.work, document.parent)
+            image = QPixmap(12, 9)
+            image.fill(Qt.GlobalColor.red)
+            buffer = QBuffer()
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            self.assertTrue(image.save(buffer, 'PNG'))
+            frame = Future()
+            with patch.object(window.host.graphical, 'active', return_value=True), patch.object(
+                    window.host.graphical, 'busy', return_value=True), patch.object(
+                    window.host.graphical, 'accepts_input', return_value=False), patch.object(
+                    window.host.graphical, 'command', return_value=frame) as command:
+                dialog.refresh()
+                command.assert_called_once_with('FAKE-001', 'screenshot')
+                self.assertFalse(dialog.type_text.isEnabled())
+                frame.set_result(bytes(buffer.data()))
+                dialog.refresh()
+                self.assertFalse(dialog.preview.pixmap().isNull())
+                dialog.refresh()
+                command.assert_called_once()
             dialog.close()
             window._test_close()
 

@@ -1,13 +1,12 @@
 """Local opportunity review, agreement recording, and delivery tracking."""
 from concurrent.futures import ThreadPoolExecutor
-import json
 import sqlite3
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog, QLabel,
                                QPlainTextEdit, QPushButton, QVBoxLayout)
 
-from .contracts import EVIDENCE, KINDS, STAGES
+from .contracts import EVIDENCE, KINDS, STAGES, parse_findings
 from .excerpt_dialog import review_excerpt
 from .record_form import edit_record
 
@@ -185,12 +184,8 @@ class ContractsDialog(QDialog):
 
     def _import_findings(self):
         def save(values, _):
-            try:
-                findings = json.loads(values[0])
-            except (ValueError, TypeError) as error:
-                raise ValueError('Paste a valid JSON array of findings.') from error
-            return self.service.import_findings(self.account, findings)
-        fields = [('JSON array: kind, title, customer, source, evidence', '', True)]
+            return self.service.import_findings(self.account, parse_findings(values[0]))
+        fields = [('Research report or JSON array of findings', '', True)]
         saved, results = edit_record(self, 'Import unverified findings', fields, save, scroll=True)
         if saved:
             self._reload(results[0]['id'] if results else None)

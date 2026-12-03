@@ -6,7 +6,7 @@ import unittest
 
 from portfolio_manager.accounts import Accounts
 from portfolio_manager.communications import Communications
-from portfolio_manager.contracts import EVIDENCE
+from portfolio_manager.contracts import EVIDENCE, parse_findings
 from portfolio_manager.coordinator import Coordinator
 from portfolio_manager.finances import SCALE
 from portfolio_manager.integration import ManagerHost
@@ -39,6 +39,15 @@ def agreed_fixture(host, account):
 
 
 class ContractTests(unittest.TestCase):
+    def test_findings_parser_accepts_one_fenced_array_and_rejects_ambiguity(self):
+        report = 'Findings and evidence\n\n```json\n[{"kind":"fixed"}]\n```\n'
+        self.assertEqual(parse_findings(report), [{'kind': 'fixed'}])
+        self.assertEqual(parse_findings('[1]'), [1])
+        with self.assertRaisesRegex(ValueError, 'multiple JSON blocks'):
+            parse_findings(report + report)
+        with self.assertRaisesRegex(ValueError, 'JSON array'):
+            parse_findings('{}')
+
     def test_findings_import_is_atomic_idempotent_and_unverified(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

@@ -19,6 +19,22 @@ EVIDENCE = {'compensation': 'Compensation and evidence', 'scope': 'Scope and del
             'risk': 'Scams, deposit requests, and other risks'}
 
 
+def parse_findings(text):
+    """Accept a JSON array or a single fenced JSON block in a research report."""
+    if not isinstance(text, str) or len(text) > 250_000:
+        raise ValueError('Paste a research report of at most 250,000 characters.')
+    blocks = re.findall(r'(?ms)^```json[ \t]*\r?\n(.*?)^```[ \t]*$', text)
+    if len(blocks) > 1:
+        raise ValueError('The report has multiple JSON blocks; paste the intended array only.')
+    try:
+        value = json.loads(blocks[0] if blocks else text.strip())
+    except (ValueError, TypeError) as error:
+        raise ValueError('Paste a valid JSON array or a report with one fenced JSON block.') from error
+    if not isinstance(value, list):
+        raise ValueError('The findings must be a JSON array.')
+    return value
+
+
 class Contracts:
     def __init__(self, private_projects):
         self.projects = private_projects

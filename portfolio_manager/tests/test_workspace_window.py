@@ -491,6 +491,29 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('recorded in the account opportunity tracker', args[3])
             window._test_close()
 
+    def test_contract_proposal_selection_change_is_reported_in_dialog(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            observed = []
+            def change_selection(dialog):
+                self.assertTrue(window.select('business_portfolio/niches/paid-work/freelancing-and-contracts'))
+                dialog.proposal_requested.emit('Approved excerpt')
+                observed.append(dialog.status.text())
+                return 0
+            with patch.object(ContractsDialog, 'exec', change_selection), \
+                 patch.object(window.conversation_panel, 'draft_contract_proposal') as draft:
+                window._open_contracts()
+            draft.assert_not_called()
+            self.assertIn('Account selection changed', observed[0])
+            window._test_close()
+
     def test_contract_tracker_displays_selected_accounts_saved_research(self):
         from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit, QPushButton
         from portfolio_manager.contracts_dialog import ContractsDialog

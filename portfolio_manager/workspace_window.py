@@ -2576,6 +2576,9 @@ class WorkspaceWindow(QMainWindow):
         dialog = ContractsDialog(self, self.host.contracts, account, self.host.research)
 
         def draft(excerpt):
+            if self.workspace_state['selection'] != selection:
+                dialog.status.setText('Account selection changed; reopen this account to prepare the proposal.')
+                return
             self.conversation_panel.draft_contract_proposal(account, excerpt)
 
         def research():

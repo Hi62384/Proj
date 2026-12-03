@@ -1002,6 +1002,39 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(len(list(host.private_projects.work_folder(ident).glob('draft-*.md'))), 1)
             window._test_close()
 
+    def test_private_draft_activity_appears_in_working_projects_without_exposing_task(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            account = host.income_accounts.create('N-demo', 'Account')
+            ident = 'd' * 32
+            with host.coordinator._database(write=True) as db:
+                db.execute('''INSERT INTO private_account_projects
+                    (id,account_id,thread_key,title,due_date,state,notes,source_version)
+                    VALUES (?,?,NULL,?,NULL,'planned','','fixture')''', (ident, account, 'Private task'))
+            with patch.object(host.private_drafts, '_enqueue'):
+                job = host.private_drafts.start(ident, 'Sensitive owner task')
+            window._sync_account_tree()
+            self.assertTrue(window.select('business_portfolio/niches'))
+            rows = window._working_rows(set())
+            item = next(row for row in rows if row[1] == ident)
+            self.assertIn('Private draft: Queued', item[5])
+            self.assertNotIn('Sensitive owner task', item[5])
+            host.private_drafts._update(job, status='failed', detail='Fixture failure')
+            window._sync_account_tree()
+            window.work_status.setCurrentText('Blocked')
+            item = next(row for row in window._working_rows(set()) if row[1] == ident)
+            self.assertIn('Private draft: Failed', item[5])
+            window._working_list_dirty = True
+            window._sync_working_projects()
+            listed = next(window.working_projects_list.item(index) for index in range(window.working_projects_list.count())
+                          if window.working_projects_list.item(index).data(ROLE) == 'private-project:' + ident)
+            window.working_projects_list.itemClicked.emit(listed)
+            self.assertEqual(window.workspace_state['selection'], 'private-project:' + ident)
+            window._test_close()
+
     def test_project_effort_edit_updates_record_and_working_list(self):
         from PySide6.QtWidgets import QInputDialog
         from business_portfolio.tools.build_browser import parse_project

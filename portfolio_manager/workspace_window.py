@@ -361,6 +361,7 @@ class WorkspaceWindow(QMainWindow):
         self._project_entries = []
         self._account_rows = []
         self._private_projects = []
+        self._private_draft_states = {}
         self._next_account_check = 0.0
         self._working_records = None
         self._history_entries = []
@@ -1981,12 +1982,20 @@ class WorkspaceWindow(QMainWindow):
                     continue
                 state, due = project['state'], project['due_date'] or ''
                 status = {'planned': 'planning', 'complete': 'finished'}.get(state, 'working')
-                if ident != selected_private and status != 'working' and status_filter != status and not (
+                draft = self._private_draft_states.get(ident, {})
+                draft_state = draft.get('status', '')
+                if state != 'complete' and draft_state in {'queued', 'running', 'failed', 'interrupted'}:
+                    status = {'queued': 'queued', 'running': 'working', 'failed': 'blocked',
+                              'interrupted': 'blocked'}[draft_state]
+                if ident != selected_private and status not in {'working', 'queued', 'waiting', 'blocked'} and status_filter != status and not (
                         status == 'finished' and kind == 'finished'):
                     continue
                 finished = state == 'complete'
                 if include('finished' if finished else 'finite', [], status, due=due):
                     details = [PRIVATE_PROJECT_STATES[state], account['title']]
+                    if draft_state:
+                        details.append('Private draft: ' + draft_state.title())
+                        details.append('Draft updated ' + draft['updated_at'][:10])
                     if due:
                         details.append(('Deadline ' if finished else 'Overdue ' if due < today else 'Due ') + due)
                     add_row((project['title'], ident, 'private-project:' + ident, 100 if finished else None,
@@ -2496,7 +2505,11 @@ class WorkspaceWindow(QMainWindow):
     def _sync_account_tree(self):
         rows = self.host.income_accounts.list()
         private = self.host.private_projects.list()
+        draft_states = self.host.private_drafts.summaries()
         self.private_project_panel.refresh_source()
+        if draft_states != self._private_draft_states:
+            self._private_draft_states = draft_states
+            self._working_list_dirty = True
         if rows != self._account_rows or private != self._private_projects:
             self._account_rows = rows
             self._private_projects = private

@@ -39,6 +39,7 @@ class PrivateDrafts:
                 updated_at TEXT NOT NULL)''')
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_active_private_draft
                           ON private_draft_jobs(project_id) WHERE status IN ('queued','running')""")
+            db.execute('CREATE INDEX IF NOT EXISTS private_draft_project_history ON private_draft_jobs(project_id)')
             db.execute("""UPDATE private_draft_jobs SET status='interrupted', detail=?
                           WHERE status IN ('queued','running')""",
                        ('The controller stopped before the draft was saved. Resume to continue.',))
@@ -48,6 +49,14 @@ class PrivateDrafts:
             row = db.execute('SELECT * FROM private_draft_jobs WHERE project_id=? ORDER BY rowid DESC LIMIT 1',
                              (project_id,)).fetchone()
         return dict(row) if row else None
+
+    def summaries(self):
+        """Return the latest state per project without task text or draft content."""
+        with self.coordinator._database() as db:
+            rows = db.execute('''SELECT j.project_id,j.status,j.updated_at FROM private_draft_jobs j
+                WHERE j.rowid=(SELECT MAX(other.rowid) FROM private_draft_jobs other
+                               WHERE other.project_id=j.project_id)''').fetchall()
+        return {row['project_id']: dict(row) for row in rows}
 
     def start(self, project_id, task):
         if _stopped(self.coordinator):

@@ -462,6 +462,30 @@ class WorkspaceWindowTests(unittest.TestCase):
             dialog.deleteLater()
             window._test_close()
 
+    def test_contract_research_routes_posting_checks_to_selected_account(self):
+        from portfolio_manager.contracts_dialog import ContractsDialog
+        from portfolio_manager.tests.test_contracts import contract_fixture
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            niche = contract_fixture(repo)
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create(niche, 'Contract account')
+            selection = account.replace('-', ':', 1)
+            self.assertTrue(window.select(selection))
+            def research(dialog):
+                dialog.research_requested.emit()
+                return 0
+            with patch.object(ContractsDialog, 'exec', research), \
+                 patch.object(window, '_research_account_report') as report:
+                window._open_contracts()
+            args = report.call_args.args
+            self.assertEqual(args[0], selection)
+            self.assertIn('application deadline', args[3])
+            self.assertIn('location eligibility', args[3])
+            self.assertIn('contact rules and consent', args[3])
+            window._test_close()
+
     def test_contract_account_opens_delivery_editor_with_acceptance_evidence(self):
         from portfolio_manager.contracts_dialog import ContractsDialog
         from portfolio_manager.tests.test_contracts import agreed_fixture, contract_fixture

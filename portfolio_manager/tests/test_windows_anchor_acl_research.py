@@ -31,8 +31,9 @@ class AnchorAclResearchTests(unittest.TestCase):
         if broad:
             acl.AddAccessAllowedAce(s.ACL_REVISION, 0x1200a9, self.everyone)
         s.SetNamedSecurityInfo(str(path or self.root), s.SE_FILE_OBJECT,
-                               s.DACL_SECURITY_INFORMATION | s.PROTECTED_DACL_SECURITY_INFORMATION,
-                               None, None, acl, None)
+                               s.DACL_SECURITY_INFORMATION | s.PROTECTED_DACL_SECURITY_INFORMATION |
+                               s.OWNER_SECURITY_INFORMATION,
+                               self.user, None, acl, None)
 
     def test_expected_owner_identity_and_explicit_acl_pass(self):
         from portfolio_manager.tests.windows_path_research import DirectoryHandle

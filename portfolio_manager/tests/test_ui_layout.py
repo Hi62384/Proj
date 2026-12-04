@@ -7,6 +7,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 try:
     from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication, QPushButton
     from portfolio_manager.workspace_window import WorkspaceWindow
 except ModuleNotFoundError:
@@ -46,22 +47,55 @@ class NarrowWorkspaceTests(unittest.TestCase):
                 window.sync()
                 window._sync_account_tree()
                 window.show()
-                for selection, tab in ((account.replace('-', ':', 1), 'communications'),
-                                       ('private-project:' + private, 'overview')):
+                from portfolio_manager.theme import NAVY, GOLD, TEXT, SURFACE
+                self.assertEqual(window.palette().color(QPalette.ColorRole.Window), QColor(NAVY))
+                self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Base), QColor(SURFACE))
+                self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Text), QColor(TEXT))
+                self.assertEqual(window.palette().color(QPalette.ColorRole.Link), QColor(GOLD))
+                self.assertEqual(window.quick_research.property('pmRole'), 'primary')
+                self.assertEqual(window.conversation_panel.send.property('pmRole'), 'primary')
+                # Exercise the whole franchise workspace plus niche/public/private
+                # project views using the actual themed Qt widgets.
+                franchise = account.replace('-', ':', 1)
+                project = host.project_path_for_id('DEMO-001')
+                views = [(franchise, tab, f'franchise-{tab}') for tab in
+                         ('overview', 'research', 'chat', 'communications', 'browser', 'organize')]
+                views += [('business_portfolio/niches/demo', 'overview', 'niche'),
+                          (project, 'overview', 'public-project'),
+                          ('private-project:' + private, 'overview', 'private-project')]
+                for selection, tab, label in views:
                     self.assertTrue(window.select(selection))
                     window._open_detail_tab(tab)
-                    window.resize(900, 650)
-                    for _ in range(3):
-                        self.app.processEvents()
-                    page = window._detail_pages[tab]
-                    with self.subTest(tab=tab):
-                        self.assertEqual((window.width(), window.height()), (900, 650))
-                        self.assertEqual(page.horizontalScrollBar().maximum(), 0)
-                        for button in page.findChildren(QPushButton):
-                            if button.isVisible():
-                                self.assertGreaterEqual(button.height(), 26, button.text())
-                                self.assertGreaterEqual(button.width(), button.minimumSizeHint().width(),
-                                                        button.text())
+                    for width, height in ((1280, 800), (900, 650)):
+                        window.resize(width, height)
+                        for _ in range(3):
+                            self.app.processEvents()
+                        page = window._detail_pages[tab]
+                        with self.subTest(view=label, width=width):
+                            self.assertEqual((window.width(), window.height()), (width, height))
+                            self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+                            for button in page.findChildren(QPushButton):
+                                if button.isVisible():
+                                    self.assertGreaterEqual(button.height(), 26, button.text())
+                                    self.assertGreaterEqual(button.width(), button.minimumSizeHint().width(),
+                                                            button.text())
+                            # Test the rendered colors rather than just CSS text.
+                            image = window.grab().toImage()
+                            colors = {image.pixelColor(x, y).name()
+                                      for x in range(0, image.width(), 12)
+                                      for y in range(0, image.height(), 12)}
+                            self.assertIn(NAVY, colors)
+                            self.assertIn(SURFACE, colors)
+                            tabs = window.detail_tabs.tabBar().grab().toImage()
+                            accent = {tabs.pixelColor(x, y).name()
+                                      for x in range(tabs.width())
+                                      for y in range(tabs.height())}
+                            self.assertIn(GOLD, accent | colors)
+                            destination = os.environ.get('PM_THEME_SCREENSHOTS')
+                            if destination:
+                                folder = Path(destination)
+                                folder.mkdir(parents=True, exist_ok=True)
+                                self.assertTrue(image.save(str(folder / f'navy-gold-{label}-{width}.png')))
                 self.assertIn('Owner-created private project', window.private_project_panel.source.text())
             finally:
                 if window is not None:

@@ -50,7 +50,9 @@ class AccountBrowserPanel(QWidget):
         content.addLayout(actions)
         self.inspect = self._button(actions, 'Inspect', lambda: self._read('inspect'))
         self.screenshot = self._button(actions, 'Screenshot', lambda: self._read('screenshot'))
-        self.close_browser = self._button(actions, 'Close browser', self._stop)
+        navigation_actions = QHBoxLayout()
+        content.addLayout(navigation_actions)
+        self.close_browser = self._button(navigation_actions, 'Close browser', self._stop)
         self.navigation = QPushButton('⋯')
         self.navigation.setAccessibleName('Browser navigation')
         menu = QMenu(self.navigation)
@@ -69,8 +71,8 @@ class AccountBrowserPanel(QWidget):
         self.review_form = menu.addAction('Review prepared form…', self._review_form)
         self.show_forms = menu.addAction('Form submission history…', self._form_history)
         self.navigation.setMenu(menu)
-        actions.addWidget(self.navigation)
-        self.agent_share = QCheckBox('Share this site with its project workers')
+        navigation_actions.addWidget(self.navigation)
+        self.agent_share = QCheckBox('Share with project workers')
         self.agent_share.setToolTip('Shared page text, screenshots, link labels, and text attachments a worker downloads may be sent to hosted Codex. '
                                     'Screenshot form controls are masked, but other private page content may be visible. '
                                     'Workers can inspect, follow GET links, and save attachments to this account’s private downloads; known action URLs are blocked, '
@@ -94,7 +96,7 @@ class AccountBrowserPanel(QWidget):
         self.image.hide()
         content.addWidget(self.image)
 
-        form = QHBoxLayout()
+        form = QVBoxLayout()
         content.addLayout(form)
         self.fields = QComboBox()
         self.fields.setAccessibleName('Form field')

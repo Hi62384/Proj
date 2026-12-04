@@ -144,6 +144,44 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(saved[-1]['runtime_thread'], 'native-rebuilt')
         self.assertEqual(len(saved), 4)
 
+    def test_interrupted_first_native_turn_resumes_the_same_thread_after_restart(self):
+        calls = []
+        started = threading.Event()
+
+        def native(conversation, thread, prompt, stop, emit, save):
+            calls.append((conversation, thread, prompt))
+            save(thread or 'first-native-thread')
+            if len(calls) == 1:
+                started.set()
+                if not stop.wait(5):
+                    raise TimeoutError('The first turn was not stopped.')
+                raise InterruptedError('Stopped after native thread creation.')
+            return {'summary': 'Recovered first reply'}
+
+        account = Accounts(self.coordinator).create('N-demo', 'Fixture franchise')
+        selection = account.replace('-', ':', 1)
+        service = self.service(lambda *_: self.fail('Legacy path used'), native_turn=native)
+        scope = service.scope(selection)
+        chat = service.create(selection, 'Management')
+        service.send(chat, scope, 'Review the public opportunity.')
+        self.assertTrue(started.wait(5))
+        self.assertEqual(service.messages(chat, scope)[0]['runtime_thread'], 'first-native-thread')
+        service.stop(chat, scope)
+        self.wait_for(service, chat, scope, 'interrupted')
+        self.assertTrue(service.can_rebuild(chat, scope))
+        service.close()
+        service.executor.shutdown(wait=True)
+
+        restored = self.service(lambda *_: self.fail('Legacy path used'), native_turn=native)
+        self.assertEqual(restored.list(scope)[0]['id'], chat)
+        restored.resume(chat, scope)
+        row, = self.wait_for(restored, chat, scope, 'complete')
+        self.assertEqual(calls[0][:2], (chat, None))
+        self.assertEqual(calls[1][:2], (chat, 'first-native-thread'))
+        self.assertEqual(row['reply'], 'Recovered first reply')
+        self.assertEqual(row['runtime_thread'], 'first-native-thread')
+        self.assertEqual(len(restored.messages(chat, scope)), 1)
+
     def test_runtime_lease_rejects_a_second_owner_until_released(self):
         directory = self.repo.parent / 'disposable-conversation'
         directory.mkdir()

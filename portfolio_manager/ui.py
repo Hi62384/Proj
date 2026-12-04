@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from business_portfolio.tools import build_browser
 from business_portfolio.tools.serve_browser import PUBLIC_LINKS, public_results, result_file, safe_file
 from .runner import DRAFTS, MAX_FILE_BYTES
+from .theme import MANAGER_STYLE, apply_theme
 
 
 NICHE_ROOT = PurePosixPath("business_portfolio/niches")
@@ -53,27 +54,7 @@ KNOWN_DESCRIPTIONS = {
     "EX-002": "A spreadsheet that shows when a single inventory item falls below its reorder threshold.",
     "EX-007": "The local connection between official Codex and authorized browser or desktop actions.",
 }
-STYLE = """
-QWidget#portfolioManager { background: #f5f7f8; color: #1a2930; }
-QLabel#managerTitle { font-family: "Segoe UI"; font-size: 24px; font-weight: 700; color: #183a32; }
-QLabel#managerSummary, QLabel#folderScope, QLabel#managerNotice { color: #3f5459; }
-QLabel#detailTitle { font-size: 19px; font-weight: 650; color: #183a32; }
-QWidget#managerBar { background: white; border: 1px solid #dce5e3; border-radius: 8px; }
-QPushButton#primaryWorkerButton { background: #20594b; border-color: #20594b; color: white; font-weight: 600; }
-QPushButton#primaryWorkerButton:hover { background: #2b6a58; }
-QPushButton#primaryWorkerButton:disabled { background: #dce5e3; color: #465b57; border-color: #dce5e3; }
-QPushButton#emergencyButton { color: #982c23; border-color: #dca9a3; font-weight: 600; }
-QPushButton#emergencyButton:hover { background: #fff0ef; }
-QTreeWidget, QTextBrowser, QPlainTextEdit, QLineEdit, QComboBox {
-    background: white; border: 1px solid #d7e1df; border-radius: 5px; padding: 4px;
-    selection-background-color: #cce8df; selection-color: #12382e;
-}
-QHeaderView::section { padding: 6px; background: #edf2f1; border: 0; color: #3a5550; }
-QTabBar::tab { padding: 7px 13px; margin-right: 4px; }
-QTabBar::tab:selected { color: #20594b; font-weight: 600; }
-QGroupBox { border: 1px solid #dce5e3; border-radius: 6px; margin-top: 11px; padding-top: 8px; }
-QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 8px; }
-"""
+STYLE = MANAGER_STYLE
 
 
 def _label(text="", *, wrap=False):
@@ -292,7 +273,7 @@ class ManagerPanel(QWidget):
         self._verification_timer.setInterval(200)
         self._verification_timer.timeout.connect(self._receive_verification)
         self.setObjectName("portfolioManager")
-        self.setStyleSheet(STYLE)
+        apply_theme(self, STYLE)
         self._layout()
         self._updates = QTimer(self)
         self._updates.setInterval(2400)

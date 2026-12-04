@@ -422,11 +422,17 @@ class Codex:
                 method, p = event.get("method"), event.get("params", {})
                 if method == "relay/disconnected":
                     raise RelayError('transport', 'turn', 'Codex disconnected; owner must review before retry.')
+                # A resumed thread may still emit delayed notifications from
+                # an earlier turn. They are not evidence or actions of this turn.
+                # Older protocol fixtures can omit turnId; reject a conflicting
+                # ID whenever the server supplies it.
+                event_turn = p.get('turnId')
+                current_turn = event_turn is None or event_turn == self.turn_id
                 if "id" in event and method:
                     tool_name = p.get('tool')
                     if (not self.research and not self.no_workspace_tools and method == "item/tool/call" and
                             (tool_name == 'relay_workspace' or isinstance(tool_name, str) and tool_name in extra_tools)
-                            and p.get("threadId") == self.thread_id):
+                            and p.get("threadId") == self.thread_id and current_turn):
                         try:
                             args = p["arguments"]
                             if isinstance(args, str):
@@ -446,7 +452,7 @@ class Codex:
                         self.rpc.send({"id": event["id"], "error": {"code": -32601, "message": "Denied by local relay policy"}})
                         emit("POLICY_DENIED", str(method))
                     continue
-                if p.get("threadId") != self.thread_id:
+                if p.get("threadId") != self.thread_id or not current_turn:
                     continue
                 if method == 'thread/tokenUsage/updated' and p.get('turnId') == self.turn_id:
                     usage = p.get('tokenUsage')

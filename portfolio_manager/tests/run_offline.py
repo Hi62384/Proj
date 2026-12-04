@@ -100,6 +100,13 @@ def test_environment(environment, allow_local_integrations=False):
     result = dict(environment)
     result["QT_QPA_PLATFORM"] = "offscreen"
     result["PYTHONUNBUFFERED"] = "1"
+    result["PYTHONIOENCODING"] = "utf-8"
+    result["PYTHONUTF8"] = "1"
+    if os.name == "nt":
+        # tempfile may otherwise return an 8.3 alias for the user profile.
+        # Canonicalize only the existing test root, never the tested paths.
+        temp_root = str(Path(tempfile.gettempdir()).resolve(strict=True))
+        result["TMP"] = result["TEMP"] = temp_root
     if not allow_local_integrations:
         for name in OPT_IN_VARIABLES:
             result.pop(name, None)
@@ -185,6 +192,10 @@ def write_report(path: Path | None, report) -> None:
 
 
 def main(argv=None) -> int:
+    # Preserve diagnostics rather than crashing on a Windows code page.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--module", action="append", default=[], help="Run only this test module (repeatable)")
     parser.add_argument("--report", type=Path, help="Write complete JSON results, including skip reasons")

@@ -1014,9 +1014,15 @@ class WorkspaceWindow(QMainWindow):
         self.quick_manage.clicked.connect(lambda: self._start_from_overview('manage'))
         self.quick_inbox.clicked.connect(lambda: self._start_from_overview('communications'))
         self.quick_workers.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
+        # Two columns preserve full labels at the minimum window width, including
+        # the wider native Windows font metrics. Long contextual actions span both.
         for index, button in enumerate((self.quick_project, self.quick_franchise, self.quick_research,
-                                        self.quick_manage, self.quick_inbox, self.quick_workers)):
-            actions.addWidget(button, index // 3, index % 3)
+                                        self.quick_manage)):
+            actions.addWidget(button, index // 2, index % 2)
+        actions.addWidget(self.quick_inbox, 2, 0, 1, 2)
+        actions.addWidget(self.quick_workers, 3, 0, 1, 2)
+        actions.setColumnStretch(0, 1)
+        actions.setColumnStretch(1, 1)
         details.insertWidget(2, self.quick_actions)
         self.detail_tabs = QTabWidget()
         self.detail_tabs.setAccessibleName('Selected record workspace')

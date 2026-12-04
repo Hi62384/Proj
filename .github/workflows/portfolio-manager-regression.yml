@@ -116,6 +116,12 @@ jobs:
           node-version: '22'
       - name: Install application and regression dependencies
         run: python -m pip install --disable-pip-version-check -r apps/codex_desktop_assistant/requirements.txt
+      - name: Verify Windows themed layouts before full suite
+        run: |
+          python -m unittest portfolio_manager.tests.test_ui_layout.NarrowWorkspaceTests.test_messages_and_private_project_fit_without_horizontal_scrolling
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest portfolio_manager.tests.test_workspace_window.WorkspaceWindowTests.test_franchise_workspace_fits_laptop_and_keeps_selected_tab
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install Chromium on Windows
         run: python -m playwright install chromium
       - name: Full manager suite on Windows

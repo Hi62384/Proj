@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'portfolio_manager/**'
+      - 'portfolio_autopilot/codex_relay/**'
       - 'apps/codex_desktop_assistant/**'
       - 'business_portfolio/tools/**'
       - 'business_portfolio/niches/**'
@@ -19,7 +20,7 @@ permissions:
 
 jobs:
   verify-and-rebuild:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       QT_QPA_PLATFORM: offscreen
@@ -76,4 +77,34 @@ jobs:
         with:
           name: portfolio-manager-regressions
           path: ${{ runner.temp }}/portfolio-manager-regressions.json
+          if-no-files-found: warn
+
+  windows-offline:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Enable long paths for this disposable checkout
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install application and regression dependencies
+        run: python -m pip install --disable-pip-version-check -r apps/codex_desktop_assistant/requirements.txt
+      - name: Full manager suite on Windows
+        # No real login, external accounts, WSL provisioning or hosted inference.
+        run: python -m portfolio_manager.tests.run_offline --report "${{ runner.temp }}/portfolio-manager-windows.json"
+      - name: Preserve Windows regression report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portfolio-manager-windows
+          path: ${{ runner.temp }}/portfolio-manager-windows.json
           if-no-files-found: warn

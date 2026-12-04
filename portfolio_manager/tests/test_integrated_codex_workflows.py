@@ -146,8 +146,16 @@ class IntegratedCodexWorkflowTests(unittest.TestCase):
                         side_effect=lambda config, **kw: Codex(config, peer.connect, **kw))
         session.start()
         factory.start()
-        self.addCleanup(session.stop)
-        self.addCleanup(factory.stop)
+        def finish_peer():
+            try:
+                # Keep the disposable peer installed even if an assertion fails
+                # while a research or conversation task is still queued.
+                self.host.research.executor.shutdown(wait=True, cancel_futures=True)
+                self.host.conversations.executor.shutdown(wait=True, cancel_futures=True)
+            finally:
+                factory.stop()
+                session.stop()
+        self.addCleanup(finish_peer)
         return peer
 
     def await_terminal(self, getter):

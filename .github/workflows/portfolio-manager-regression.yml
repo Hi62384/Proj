@@ -20,7 +20,9 @@ permissions:
 
 jobs:
   verify-and-rebuild:
-    runs-on: ubuntu-24.04
+    # Ubuntu 22.04 supports unprivileged Chromium namespaces without the
+    # restrictive AppArmor defaults of newer images. Keep chromium_sandbox=True.
+    runs-on: ubuntu-22.04
     timeout-minutes: 25
     env:
       QT_QPA_PLATFORM: offscreen
@@ -54,6 +56,20 @@ jobs:
         run: python -m unittest discover -s business_portfolio/tests -v
       - name: Install Chromium for disposable background-browser tests
         run: python -m playwright install --with-deps chromium
+      - name: Verify sandboxed Chromium launches
+        env:
+          DEBUG: pw:browser
+        run: |
+          python - <<'PY'
+          from tempfile import TemporaryDirectory
+          from playwright.sync_api import sync_playwright
+          with TemporaryDirectory() as profile, sync_playwright() as pw:
+              context = pw.chromium.launch_persistent_context(profile, headless=True, chromium_sandbox=True)
+              try:
+                  context.pages[0].goto('about:blank')
+              finally:
+                  context.close()
+          PY
       - name: All Portfolio Manager offline regressions
         env:
           PM_TEST_CHROMIUM: '1'
@@ -84,6 +100,8 @@ jobs:
     timeout-minutes: 25
     env:
       QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
       - name: Enable long paths for this disposable checkout
         run: git config --global core.longpaths true
@@ -98,9 +116,13 @@ jobs:
           node-version: '22'
       - name: Install application and regression dependencies
         run: python -m pip install --disable-pip-version-check -r apps/codex_desktop_assistant/requirements.txt
+      - name: Install Chromium on Windows
+        run: python -m playwright install chromium
       - name: Full manager suite on Windows
+        env:
+          PM_TEST_CHROMIUM: '1'
         # No real login, external accounts, WSL provisioning or hosted inference.
-        run: python -m portfolio_manager.tests.run_offline --report "${{ runner.temp }}/portfolio-manager-windows.json"
+        run: python -m portfolio_manager.tests.run_offline --allow-local-integrations --report "${{ runner.temp }}/portfolio-manager-windows.json"
       - name: Preserve Windows regression report
         if: always()
         uses: actions/upload-artifact@v4

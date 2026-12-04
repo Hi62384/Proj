@@ -53,9 +53,16 @@ MOVED_NICHE_PATHS = {
 def context_path(repo, value):
     if not isinstance(value, (str, Path)) or len(str(value)) > 1000:
         raise ValueError('Choose a repository file or folder.')
-    repo = Path(repo).resolve(strict=True)
+    original_root = Path(repo).absolute()
+    repo = original_root.resolve(strict=True)
     path = Path(value)
-    candidate = path if path.is_absolute() else repo / path
+    # Match the caller's trusted repository anchor before resolving its spelling
+    # (e.g. Windows 8.3 paths). Do not resolve the untrusted child: link and
+    # excluded-component checks below must inspect its original components.
+    if path.is_absolute() and path.is_relative_to(original_root):
+        candidate = repo / path.relative_to(original_root)
+    else:
+        candidate = path if path.is_absolute() else repo / path
     if not candidate.is_relative_to(repo):
         raise ValueError('Choose a file or folder inside this repository.')
     relative = candidate.relative_to(repo)

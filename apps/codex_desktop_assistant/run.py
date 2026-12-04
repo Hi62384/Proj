@@ -27,9 +27,12 @@ def main():
     args=parser.parse_args()
     if args.standalone and (args.bridge or args.bridge_only or args.portfolio_only):
         parser.error('--standalone selects its own controller mode')
-    directory=private_directory();directory.mkdir(parents=True,exist_ok=True)
+    directory=private_directory().resolve()
     state=Path(args.data_dir).resolve() if args.data_dir else directory
-    if state.is_relative_to(ROOT) or not state.is_relative_to(Path.home()):raise ValueError('State must stay in the private user profile outside the checkout')
+    home=Path.home().resolve(strict=True)
+    if any(path.is_relative_to(ROOT) or not path.is_relative_to(home) for path in (directory,state)):
+        raise ValueError('State must stay in the private user profile outside the checkout')
+    directory.mkdir(parents=True,exist_ok=True)
     app=QApplication(sys.argv);app.setApplicationName('Portfolio Manager' if not args.bridge_only else 'Codex Computer Bridge');app.setStyle('Fusion');app.setQuitOnLastWindowClosed(args.portfolio_only)
     lock=QLockFile(str(directory/'application.lock'))
     if not lock.tryLock(100):

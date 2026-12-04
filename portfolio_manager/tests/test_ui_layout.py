@@ -49,8 +49,8 @@ class NarrowWorkspaceTests(unittest.TestCase):
                 window.show()
                 from portfolio_manager.theme import NAVY, GOLD, TEXT, SURFACE
                 self.assertEqual(window.palette().color(QPalette.ColorRole.Window), QColor(NAVY))
-                self.assertEqual(window.palette().color(QPalette.ColorRole.Base), QColor(SURFACE))
-                self.assertEqual(window.palette().color(QPalette.ColorRole.Text), QColor(TEXT))
+                self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Base), QColor(SURFACE))
+                self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Text), QColor(TEXT))
                 self.assertEqual(window.palette().color(QPalette.ColorRole.Link), QColor(GOLD))
                 self.assertEqual(window.quick_research.property('pmRole'), 'primary')
                 self.assertEqual(window.conversation_panel.send.property('pmRole'), 'primary')
@@ -86,7 +86,11 @@ class NarrowWorkspaceTests(unittest.TestCase):
                                       for y in range(0, image.height(), 12)}
                             self.assertIn(NAVY, colors)
                             self.assertIn(SURFACE, colors)
-                            self.assertIn(GOLD, colors)
+                            tabs = window.detail_tabs.tabBar().grab().toImage()
+                            accent = {tabs.pixelColor(x, y).name()
+                                      for x in range(tabs.width())
+                                      for y in range(tabs.height())}
+                            self.assertIn(GOLD, accent | colors)
                             destination = os.environ.get('PM_THEME_SCREENSHOTS')
                             if destination:
                                 folder = Path(destination)

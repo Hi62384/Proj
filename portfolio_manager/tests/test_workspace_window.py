@@ -41,6 +41,34 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_tree_working_checks_and_clicking_empty_space(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            record = _record(repo, 'DEMO-095')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Franchise')
+            window._sync_account_tree()
+            self.assertTrue(window.select(record.relative_to(repo).as_posix()))
+            project_item = window.tree.currentItem()
+            project_item.setCheckState(0, Qt.CheckState.Checked)
+            self.assertIn('DEMO-095', window.host.workspaces.working_projects())
+            niche = project_item.parent()
+            self.assertFalse(bool(niche.flags() & Qt.ItemFlag.ItemIsUserCheckable))
+            account_item = next(niche.child(i) for i in range(niche.childCount())
+                                if niche.child(i).data(0, ROLE) == account.replace('-', ':', 1))
+            account_item.setCheckState(0, Qt.CheckState.Checked)
+            self.assertIn(account, window.host.workspaces.working_projects())
+            window.show()
+            self.app.processEvents()
+            QTest.mouseClick(window.tree.viewport(), Qt.MouseButton.LeftButton,
+                             pos=QPoint(window.tree.viewport().width()-5, window.tree.viewport().height()-5))
+            self.assertEqual(window.workspace_state['selection'], 'business_portfolio/niches')
+            self.assertIsNone(window.tree.currentItem())
+            window._test_close()
+
     def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'
@@ -2630,10 +2658,12 @@ class WorkspaceWindowTests(unittest.TestCase):
                 deadline=perf_counter()+4
                 while (not first._entries_ready or not second._entries_ready) and perf_counter()<deadline:
                     first.sync();second.sync();self.app.processEvents()
+                for window in (first, second):
+                    window._tree_mode = 'niches'
+                    window._root_node()
                 self.assertEqual(first._drop_niche_from_item(find_item(first,'N-child')),
                                  'business_portfolio/niches/demo/child')
-                self.assertEqual(first._drop_niche_from_item(first.tree.topLevelItem(0)),
-                                 'business_portfolio/niches/demo')
+                self.assertIsNone(first._drop_niche_from_item(first.tree.topLevelItem(0)))
                 find_item(first,'N-child').setCheckState(0,Qt.CheckState.Checked)
                 with patch.object(first, '_load_navigation_entries', wraps=first._load_navigation_entries):
                     first._entries_ready = False

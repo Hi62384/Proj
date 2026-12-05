@@ -75,6 +75,7 @@ PROMPTS = {
 
 NICHE_ID_ROLE = ROLE + 2
 WORKING_ROLE = ROLE + 3
+RECORD_WORKING_ROLE = ROLE + 6
 PROJECT_RELATION_ROLE = ROLE + 4
 RECORD_FILTER_ROLE = ROLE + 5
 
@@ -658,6 +659,8 @@ class WorkspaceWindow(QMainWindow):
         self.search_status.hide()
         layout.addWidget(self.search_status)
         self.tree = QTreeWidget()
+        self.tree.viewport().installEventFilter(self)
+        self.tree.setMinimumHeight(420)
         self.tree.setHeaderLabels(['Projects', 'Progress', 'Due date'])
         self.tree.setColumnWidth(1, 64)
         self.tree.setColumnWidth(2, 90)
@@ -982,7 +985,7 @@ class WorkspaceWindow(QMainWindow):
         self._arrange_workspace_details(detail, details)
         splitter.addWidget(detail)
         splitter.setChildrenCollapsible(False)
-        splitter.setSizes([400, 840])
+        splitter.setSizes([560, 840])
         splitter.setStretchFactor(1, 2)
         self._root_node()
         return splitter
@@ -1236,11 +1239,42 @@ class WorkspaceWindow(QMainWindow):
         item.setData(0, ROLE + 1, directory)
         if relation is not None:
             item.setData(0, PROJECT_RELATION_ROLE, relation)
+            if filter_data and filter_data[0] == 'finite':
+                self._add_working_check(item, relation[0])
         if filter_data is not None:
             item.setData(0, RECORD_FILTER_ROLE, filter_data)
         if directory:
             item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
         return item
+
+    def _add_working_check(self, item, ident):
+        item.setData(0, RECORD_WORKING_ROLE, ident)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(0, Qt.CheckState.Checked if ident in self.host.workspaces.working_projects()
+                           else Qt.CheckState.Unchecked)
+        item.setToolTip(0, item.toolTip(0) + '\nWorking marks this record for your list.')
+
+    def _niche_icon(self, path, working):
+        icons = {
+            'paid-work': QStyle.StandardPixmap.SP_ComputerIcon,
+            'audience-and-content': QStyle.StandardPixmap.SP_MediaVolume,
+            'functional-products': QStyle.StandardPixmap.SP_FileDialogDetailedView,
+            'creative-products': QStyle.StandardPixmap.SP_FileDialogContentsView,
+            'investing': QStyle.StandardPixmap.SP_DriveHDIcon,
+            'other-income': QStyle.StandardPixmap.SP_DialogApplyButton,
+        }
+        category = path.removeprefix('business_portfolio/niches/').split('/')[0]
+        icon = self.style().standardIcon(icons.get(category, QStyle.StandardPixmap.SP_DirIcon))
+        if not working:
+            return icon
+        pixmap = icon.pixmap(32, 32)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QColor('white'))
+        painter.setBrush(QColor('#16835d'))
+        painter.drawEllipse(20, 1, 10, 10)
+        painter.end()
+        return QIcon(pixmap)
 
     @staticmethod
     def _project_tree_details(meta, body, stage):
@@ -1341,9 +1375,8 @@ class WorkspaceWindow(QMainWindow):
                         nodes[name].setText(0, label)
                         nodes[name].setData(0, NICHE_ID_ROLE, niche[4])
                         nodes[name].setData(0, WORKING_ROLE, niche[5])
-                        nodes[name].setIcon(0, self._working_folder_icon if niche[5] else self._folder_icon)
-                        nodes[name].setFlags(nodes[name].flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        nodes[name].setCheckState(0, Qt.CheckState.Checked if niche[5] else Qt.CheckState.Unchecked)
+                        nodes[name].setIcon(0, self._niche_icon(name, niche[5]))
+                        nodes[name].setFlags(nodes[name].flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
                         nodes[name].setToolTip(0, 'Working marks this niche and its parents. It does not start a worker.')
                         if count == 0:
                             nodes[name].setForeground(0, QBrush(QColor(MUTED)))
@@ -1360,6 +1393,7 @@ class WorkspaceWindow(QMainWindow):
                     item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_DriveNetIcon))
                     item.setData(0, ROLE, account['id'].replace('-', ':', 1))
                     item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
+                    self._add_working_check(item, account['id'])
                     account_items[account['id']] = item
                 private_items = {}
                 for project in self._private_projects:
@@ -1385,6 +1419,7 @@ class WorkspaceWindow(QMainWindow):
                         item.setText(0, text)
                     private_items[project['id']] = item
                     item.setData(0, ROLE, 'private-project:' + project['id'])
+                    self._add_working_check(item, project['id'])
                     item.setData(0, RECORD_FILTER_ROLE, ('finite', project['platform_tags']))
                     item.setIcon(0, self._phase_icons['complete'] if state == 'complete' else self._file_icon)
                     item.setToolTip(0, 'Private franchise project')
@@ -1536,6 +1571,18 @@ class WorkspaceWindow(QMainWindow):
             self.completed_detail.hide()
 
     def _niche_working_changed(self, item, column):
+        record_id = item.data(0, RECORD_WORKING_ROLE)
+        if column == 0 and record_id:
+            try:
+                self.host.workspaces.set_project_working(record_id, item.checkState(0) == Qt.CheckState.Checked)
+                self._sync_working_projects()
+            except (OSError, ValueError, sqlite3.Error) as error:
+                with QSignalBlocker(self.tree):
+                    item.setCheckState(0, Qt.CheckState.Checked if record_id in self.host.workspaces.working_projects()
+                                       else Qt.CheckState.Unchecked)
+                self.notice.setText(str(error)[:300])
+                self.notice.show()
+            return
         if column != 0 or not item.data(0, NICHE_ID_ROLE):
             return
         value = item.checkState(0) == Qt.CheckState.Checked
@@ -1563,6 +1610,14 @@ class WorkspaceWindow(QMainWindow):
     def eventFilter(self, watched, event):
         if self._closing:
             return False
+        if (watched is self.tree.viewport() and event.type() == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+                and self.tree.itemAt(event.position().toPoint()) is None
+                and self._tree_mode == 'projects'):
+            self.tree.clearSelection()
+            self.tree.setCurrentItem(None)
+            self.select('business_portfolio/niches')
+            return True
         if event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             return self._project_drop_event(event, watched)
         return super().eventFilter(watched, event)
@@ -1961,8 +2016,10 @@ class WorkspaceWindow(QMainWindow):
                     row = current[ident]
                     value = row[5]
                     item.setData(0, WORKING_ROLE, value)
-                    item.setIcon(0, self._working_folder_icon if value else self._folder_icon)
-                    item.setCheckState(0, Qt.CheckState.Checked if value else Qt.CheckState.Unchecked)
+                    item.setIcon(0, self._niche_icon(row[0], value) if self._tree_mode == 'projects'
+                                 else self._working_folder_icon if value else self._folder_icon)
+                    if self._tree_mode == 'niches':
+                        item.setCheckState(0, Qt.CheckState.Checked if value else Qt.CheckState.Unchecked)
                     status = 'Working' if value else 'Not Working'
                     if row[6] is None:
                         item.setText(0, f'{row[1]} · {self._category_working_count(row[0])} working · {status}')
@@ -2162,6 +2219,14 @@ class WorkspaceWindow(QMainWindow):
         if ids != self._working_project_ids:
             self._working_project_ids = ids
             self._working_list_dirty = True
+            with QSignalBlocker(self.tree):
+                pending = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+                while pending:
+                    item = pending.pop()
+                    pending.extend(item.child(i) for i in range(item.childCount()))
+                    ident = item.data(0, RECORD_WORKING_ROLE)
+                    if ident:
+                        item.setCheckState(0, Qt.CheckState.Checked if ident in ids else Qt.CheckState.Unchecked)
         if self._working_list_dirty:
             rows = self._working_rows(ids)
             with QSignalBlocker(self.working_projects_list):
@@ -2360,7 +2425,7 @@ class WorkspaceWindow(QMainWindow):
                 if niche_scope and not (niche_path == niche_scope or niche_path.startswith(niche_scope + '/')):
                     continue
                 state, due = project['state'], project['due_date'] or ''
-                status = {'planned': 'planning', 'complete': 'finished'}.get(state, 'working')
+                status = 'working' if ident in ids else {'planned': 'planning', 'complete': 'finished'}.get(state, 'working')
                 draft = self._private_draft_states.get(ident, {})
                 draft_state = draft.get('status', '')
                 if state != 'complete' and draft_state in {'queued', 'running', 'failed', 'interrupted'}:
@@ -2390,7 +2455,7 @@ class WorkspaceWindow(QMainWindow):
                 niche_path = niche_paths.get(account['niche_id'], '')
                 if not niche_path or (niche_scope and niche_path != niche_scope and not niche_path.startswith(niche_scope + '/')):
                     continue
-                if (kind == 'account' or ident == selected_account or status_filter == account['status']
+                if (kind == 'account' or ident in ids or ident == selected_account or status_filter == account['status']
                         or (not kind and not status_filter and account['status'] == 'active')) and include(
                         'account', account['platforms'], account['status']):
                     add_row((account['title'], ident, ident.replace('-', ':', 1), None, False,

@@ -1141,8 +1141,9 @@ class WorkspaceWindow(QMainWindow):
     def _detail_tab_changed(self, *_):
         current = self.detail_tabs.currentWidget()
         if getattr(self, '_tool_tab', None) and current is not self._detail_pages[self._tool_tab]:
-            self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[self._tool_tab]), False)
+            previous = self._tool_tab
             self._tool_tab = None
+            self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[previous]), False)
         if current is self._detail_pages['chat']:
             self.conversation_panel.toggle.setChecked(True)
         elif current is self._detail_pages['communications']:
@@ -1174,6 +1175,9 @@ class WorkspaceWindow(QMainWindow):
             self.preview.hide()
         create = subniche or bool(account) or active
         self.creation_panel.set_scope(selection if create else None)
+        for model in self.host.research.available_models:
+            if self.conversation_panel.model.findText(model) < 0:
+                self.conversation_panel.model.addItem(model)
         availability = {
             'progress': bool(account or current),
             'overview': bool(account or current or private or finished or files),
@@ -3266,7 +3270,16 @@ class WorkspaceWindow(QMainWindow):
                 overview.append('<p><b>' + html.escape(project.get('title', project.get('id', 'Project'))) +
                                 '</b><br>' + html.escape(str(project.get('description') or project.get('notes', ''))[:900]).replace('\n', '<br>') + '</p>')
             overview.append('<p>Full retained history, private notes, deadlines and settings are available under <b>Create and settings</b>.</p>')
-            self.franchise_status.setHtml(''.join(overview[:-1]))
+            overview = overview[:-1]
+            overview.append('<h3>Important links</h3>')
+            links = list(dict.fromkeys(url for project in outcomes for key in ('sale_links', 'marketing_links', 'other_links')
+                                       for url in project.get(key, ()) if isinstance(url, str) and
+                                       url.startswith(('https://', 'http://'))))
+            overview.extend('<p><a href="' + html.escape(url, quote=True) + '">' + html.escape(url) + '</a></p>'
+                            for url in links)
+            if not links:
+                overview.append('<p>No links recorded.</p>')
+            self.franchise_status.setHtml(''.join(overview))
             self.franchise_overview.setHtml(
                 '<h2>' + html.escape(account['title']) + '</h2><h3>Description & purpose</h3><p>' +
                 html.escape(account['purpose'] or 'Not recorded').replace('\n', '<br>') +

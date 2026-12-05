@@ -59,9 +59,9 @@ class NarrowWorkspaceTests(unittest.TestCase):
                 franchise = account.replace('-', ':', 1)
                 project = host.project_path_for_id('DEMO-001')
                 views = [(franchise, tab, f'franchise-{tab}') for tab in
-                         ('overview', 'research', 'chat', 'communications', 'browser', 'organize')]
-                views += [('business_portfolio/niches/demo', 'overview', 'niche'),
-                          (project, 'overview', 'public-project'),
+                         ('progress', 'overview', 'create', 'research', 'chat', 'communications', 'browser', 'organize')]
+                views += [(project, tab, 'public-project-' + tab) for tab in ('progress', 'overview', 'chat', 'create')]
+                views += [
                           ('private-project:' + private, 'overview', 'private-project')]
                 for selection, tab, label in views:
                     self.assertTrue(window.select(selection))

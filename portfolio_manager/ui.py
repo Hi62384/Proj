@@ -301,7 +301,7 @@ class ManagerPanel(QWidget):
         self.mode.addItem("Human Available", "human")
         self.mode.activated.connect(self._set_mode)
         self.mode.setEnabled(False)
-        row.addWidget(self.mode)
+        self.mode.hide()
         self.stop_all = _button("Stop All", self._stop_all)
         row.addWidget(self.stop_all)
         self.resume = _button("Resume scheduling", self._resume_workers)

@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -41,6 +41,19 @@ class CreationPanel(QWidget):
         self.message.setAccessibleName('Creation instructions')
         self.message.setMaximumHeight(110)
         layout.addWidget(self.message)
+        options = QHBoxLayout()
+        self.model = QComboBox()
+        self.model.setEditable(True)
+        self.model.addItem('Codex default', '')
+        self.model.setAccessibleName('Creation model')
+        self.effort = QComboBox()
+        self.effort.setAccessibleName('Creation reasoning effort')
+        for label, value in [('Default effort', ''), ('Low', 'low'), ('Medium', 'medium'),
+                             ('High', 'high'), ('Extra high', 'xhigh')]:
+            self.effort.addItem(label, value)
+        options.addWidget(self.model, 1)
+        options.addWidget(self.effort)
+        layout.addLayout(options)
         actions = QHBoxLayout()
         self.send = QPushButton('Send')
         primary(self.send)
@@ -74,13 +87,17 @@ class CreationPanel(QWidget):
         self.refresh()
 
     def refresh(self):
+        for model in getattr(self.research, 'available_models', []):
+            if self.model.findData(model) < 0:
+                self.model.addItem(model, model)
         history = self.research.creation_history(self.selection) if self.selection else []
         latest = self.research.latest(self.selection) if history else None
         if latest and latest['id'] != history[-1]['id']:
             latest = None
         active = bool(latest and latest['status'] in {'queued', 'running'})
         self.pending = (latest['id'] if latest and latest['status'] == 'awaiting approval' else None)
-        self.send.setEnabled(bool(self.selection) and not active and not self.pending)
+        applying = bool(latest and latest['stage'] == 'apply' and latest['status'] in {'interrupted', 'failed'})
+        self.send.setEnabled(bool(self.selection) and not active and not self.pending and not applying)
         self.next_decision.setEnabled(self.send.isEnabled())
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
@@ -114,6 +131,8 @@ class CreationPanel(QWidget):
             return
         try:
             settings = self.settings()
+            model = self.model.currentText().strip()
+            settings.update(model_choice="" if model == "Codex default" else model, effort=self.effort.currentData())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:

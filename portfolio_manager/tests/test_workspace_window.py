@@ -67,6 +67,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                              pos=QPoint(window.tree.viewport().width()-5, window.tree.viewport().height()-5))
             self.assertEqual(window.workspace_state['selection'], 'business_portfolio/niches')
             self.assertIsNone(window.tree.currentItem())
+            self.assertTrue(window.detail_tabs.isHidden())
+            self.assertTrue(window.record_header.isHidden())
             window._test_close()
 
     def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
@@ -82,19 +84,20 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window.resize(width, height)
                 self.app.processEvents()
                 self.assertLessEqual(window.minimumSizeHint().height(), height)
-                for button in (window.quick_project, window.quick_franchise, window.quick_research,
-                               window.quick_manage, window.quick_inbox):
+                self.assertTrue(window.quick_actions.isHidden())
+                for button in (window.open_record_folder, window.record_tools):
                     self.assertTrue(button.isVisible())
                     self.assertGreaterEqual(button.height(), 26)
                     self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
                 self.assertIn('Original science videos', window.franchise_overview.toPlainText())
-            window._open_detail_tab('chat')
+            window._open_detail_tab('create')
             window.sync()
-            self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['chat'])
+            self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['create'])
             self.assertTrue(window.select(project))
-            self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['overview'])
-            self.assertTrue(window.quick_workers.isVisible())
-            self.assertTrue(window.quick_manage.isHidden())
+            self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['progress'])
+            self.assertTrue(window.quick_actions.isHidden())
+            self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
+                              if window.detail_tabs.isTabVisible(i)], ['Progress', 'Overview', 'Chat', 'Create'])
             window._test_close()
 
     def test_research_my_idea_receives_reviewed_franchise_context(self):
@@ -130,16 +133,16 @@ class WorkspaceWindowTests(unittest.TestCase):
             accounts = window.host.income_accounts
             account = accounts.create('N-demo', 'Science channel')
             self.assertTrue(window.select(account.replace('-', ':', 1)))
-            self.assertIn('Planning', window.franchise_overview.toPlainText())
+            self.assertIn('Planning', window.franchise_status.toPlainText())
             accounts.update_status(account, 'paused', expected='planning')
             window._sync_account_tree()
-            self.assertIn('Paused', window.franchise_overview.toPlainText())
+            self.assertIn('Paused', window.franchise_status.toPlainText())
             for day in range(1, 22):
                 accounts.record_event(account, f'finished:{day}', 'project_completed',
                     dict(id=f'DEMO-{day:03d}', title=f'Episode {day:02d}', completed_at=f'2026-11-{day:02d}',
                          description='Saved outcome'))
             window._sync_account_tree()
-            overview = window.franchise_overview.toPlainText()
+            overview = window.franchise_status.toPlainText()
             self.assertLess(overview.index('Episode 21'), overview.index('Episode 20'))
             self.assertIn('Episode 07', overview)
             self.assertNotIn('Episode 06', overview)
@@ -203,7 +206,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(len(window._working_rows(set())), 1)
             selection = 'business_portfolio/completed_projects/DEMO-090.json'
             self.assertTrue(window.select(selection))
-            self.assertIn('Full research and verified phase evidence DEMO-090', window.completed_detail.toPlainText())
+            self.assertIn('Finished fixture', window.completed_detail.toPlainText())
+            self.assertNotIn('Full research and verified phase evidence DEMO-090', window.completed_detail.toPlainText())
             self.assertIn('.local/completed/DEMO-090/work', window.completed_detail.toPlainText())
             item = window.tree.currentItem()
             self.assertEqual(item.text(1), '100%')
@@ -2742,7 +2746,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertTrue(second.select(record))
                 self.assertEqual(first.workspace_state['selection'], 'source.py')
                 self.assertIn('DEMO-001', second.preview.toPlainText())
-                self.assertTrue(second.project_tabs.isVisible())
+                self.assertTrue(second.project_tabs.isHidden())
+                self.assertTrue(second.project_progress.isVisible())
                 self.assertIn('Next step:', second.project_overview.toPlainText())
                 self.assertIn('Progress percentage: not measured.', second.project_tasks.toPlainText())
                 for item in (second.tree.topLevelItem(0), second.tree.topLevelItem(0).child(0)):
@@ -2790,7 +2795,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window._entry_future.result(timeout=10)
                 window.sync()
                 self.assertTrue(window.select(relative))
-                self.assertFalse(window.project_tabs.isHidden())
+                self.assertTrue(window.project_tabs.isHidden())
+                self.assertFalse(window.project_progress.isHidden())
                 self.assertIn('work',window.project_files.toPlainText())
                 set_phase(repo,relative,'working_phase_3',actor='codex',evidence='Build checked.')
                 set_phase(repo,relative,'working_phase_4',actor='codex',evidence='Release checked.')

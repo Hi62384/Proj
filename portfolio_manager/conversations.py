@@ -47,6 +47,10 @@ class Conversations:
                 message TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, detail TEXT NOT NULL,
                 runtime_thread TEXT, updated_at TEXT NOT NULL
             )""")
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(scope_turns)')}
+            for column in ('model_choice', 'effort'):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE scope_turns ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS scope_turns_one_active
                           ON scope_turns(conversation_id) WHERE status IN ('queued','running')""")
             db.execute("""CREATE TABLE IF NOT EXISTS scope_runtime_threads (
@@ -127,7 +131,9 @@ class Conversations:
         with self.lock:
             return [dict(row, progress=self.progress.get(row['id'], ''), activity=self.activity.get(row['id'], '')) for row in rows]
 
-    def send(self, conversation, scope, message):
+    def send(self, conversation, scope, message, *, model_choice="", effort=""):
+        from portfolio_autopilot.codex_relay.config import validate_model_settings
+        validate_model_settings(model_choice, effort)
         if _stopped(self.coordinator):
             raise ValueError('Resume Portfolio Manager before sending a message.')
         if not isinstance(message, str) or not message.strip() or len(message) > 12_000:
@@ -143,8 +149,8 @@ class Conversations:
                                (conversation,)).fetchone()
             if prior and prior['status'] in {'running', 'queued'}:
                 raise ValueError('A reply is already in progress.')
-            db.execute("""INSERT INTO scope_turns(id,conversation_id,message,status,detail,updated_at)
-                          VALUES (?,?,?,'queued',?,?)""", (ident, conversation, message.strip(), 'Queued', _now()))
+            db.execute("""INSERT INTO scope_turns(id,conversation_id,message,status,detail,updated_at,model_choice,effort)
+                          VALUES (?,?,?,'queued',?,?,?,?)""", (ident, conversation, message.strip(), 'Queued', _now(), model_choice, effort))
         self._enqueue(ident)
 
     def resume(self, conversation, scope):
@@ -312,7 +318,8 @@ class Conversations:
                     raise InterruptedError('Conversation stopped before its AI turn.')
                 self._update(ident, status='running', detail='Waiting for Codex')
                 if self.native_turn:
-                    result = self.native_turn(conversation['id'], thread_id, prompt, stop, emit, save_thread)
+                    options = {key: turn[key] for key in ('model_choice', 'effort') if turn[key]}
+                    result = self.native_turn(conversation['id'], thread_id, prompt, stop, emit, save_thread, **options)
                 else:
                     result = self.turn(ident, 'conversation', prompt, stop, emit, save_thread)
             if stop.is_set() or _stopped(self.coordinator):

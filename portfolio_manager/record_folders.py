@@ -35,7 +35,18 @@ def record_folder(host, selection):
                     if folder.is_dir():
                         return folder
                 except (OSError, ValueError):
-                    continue
+                    # Completed artifacts may be intentionally retained in the
+                    # ignored .local tree, which the general explorer excludes.
+                    from .runner import _ensure_private_dir
+                    root = (host.repo / 'business_portfolio' / '.local').resolve()
+                    try:
+                        if '..' in candidate.parts or not candidate.is_relative_to(root) or not candidate.exists():
+                            continue
+                        folder = candidate if candidate.is_dir() else candidate.parent
+                        if folder.resolve().is_relative_to(root):
+                            return _ensure_private_dir(folder, root)
+                    except (OSError, ValueError):
+                        continue
         raise ValueError('No retained work folder is available for this completed project.')
     if path.is_file():
         return path.parent
@@ -48,7 +59,7 @@ def project_panels(meta, body, archived=False):
     from .workspace_window import overall_project_progress
     escape = lambda value: html.escape(str(value))
     def field(label, value):
-        return '<p><b>' + escape(label) + '</b> · ' + escape(value or 'Not recorded') + '</p>'
+        return '<p><b>' + escape(label) + '</b> · ' + escape(value if value is not None and value != '' else 'Not recorded') + '</p>'
     def values(key):
         value = meta.get(key, [])
         return ', '.join(str(v) for v in value) if isinstance(value, list) else str(value or '')

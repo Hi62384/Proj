@@ -50,6 +50,7 @@ class ResearchJobs:
         self.active = {}
         self.progress = {}
         self.activity = {}
+        self.available_models = []
         self.closed = False
         with coordinator._database(write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS portfolio_research (
@@ -156,8 +157,11 @@ class ResearchJobs:
             request['reviewed_evidence'] = checked_evidence(reviewed_evidence)
         return self._start(selection, request, run_id=run_id)
 
-    def start_creation(self, selection, *, instructions, budget='100', days=21, reviewed_evidence=None):
+    def start_creation(self, selection, *, instructions, budget='100', days=21, reviewed_evidence=None,
+                       model_choice='', effort=''):
         """Research child records without granting permission to materialize them."""
+        from portfolio_autopilot.codex_relay.config import validate_model_settings
+        validate_model_settings(model_choice, effort)
         self._validate_request(instructions, budget, days)
         from .accounts import Accounts
         account_id = account_selection_id(selection)
@@ -188,6 +192,7 @@ class ResearchJobs:
             selection = folder.relative_to(self.repo).as_posix()
         request = dict(discovery=True, approval_required=True, budget=budget, days=days,
                        instructions=instructions.strip(), niche=niche['path'],
+                       model_choice=model_choice, effort=effort,
                        model=income_model({'niche_path': niche['path']}))
         if account_id:
             request['account_id'] = account_id
@@ -221,7 +226,26 @@ class ResearchJobs:
                 parsed = json.loads(report)
                 if isinstance(parsed, dict) and isinstance(parsed.get('report'), str):
                     report = parsed['report']
-            except ValueError:
+                    if row['status'] in ('awaiting approval', 'rejected', 'complete') and row['report']:
+                        items = []
+                        for item in parsed.get('candidates', []):
+                            if not isinstance(item, dict):
+                                continue
+                            parent = ' (under proposal ' + item['parent'] + ')' if item.get('parent') else ''
+                            ref = ' [' + item['ref'] + ']' if item.get('ref') else ''
+                            if item.get('kind') == 'project':
+                                project = item['project']
+                                items.append('Project: ' + project['title'] + ref + parent +
+                                             ' · CAD ' + project['cost_cad'] + ' · ' + str(project['deadline_days']) + ' days')
+                            else:
+                                items.append('Franchise: ' + item['title'] + ref + parent + ' · ' + item['purpose'])
+                                for project in item['projects']:
+                                    items.append('  Starter project: ' + project['title'] + ' · CAD ' + project['cost_cad'])
+                        for update in parsed.get('priority_updates', []):
+                            items.append('Priority: ' + update['project_id'] + ' · ' + update['before'] + ' → ' + update['after'])
+                        if items:
+                            report += '\n\nVerified proposal records:\n' + '\n'.join(items)
+            except (ValueError, TypeError, KeyError):
                 pass
             history.append(dict(id=row['id'], message=request['instructions'], reply=report,
                                 status=row['status'], detail=row['detail'], stage=row['stage']))
@@ -269,7 +293,8 @@ class ResearchJobs:
                     return ident
                 raise ValueError('Research run identity has already been used.')
             active = db.execute("""SELECT 1 FROM portfolio_research
-                                   WHERE scope=? AND status IN ('queued','running','awaiting approval')""", (selection,)).fetchone()
+                                   WHERE scope=? AND (status IN ('queued','running','awaiting approval')
+                                   OR (stage='apply' AND status IN ('interrupted','failed')))""", (selection,)).fetchone()
             if active:
                 raise ValueError('Research is already running for this workspace.')
             db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,detail,updated_at)
@@ -334,12 +359,13 @@ class ResearchJobs:
     def private_draft_turn(self, ident, stage, prompt, stop, emit, save_thread):
         return self._runtime_turn(prompt, stop, emit, save_thread, private_draft=True)
 
-    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread):
+    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort=''):
         if not isinstance(conversation, str) or not re.fullmatch('[0-9a-f]{32}', conversation):
             raise ValueError('Invalid conversation runtime identity.')
         owner = self.coordinator.db_path.parent.resolve().as_uri()
         key = uuid5(NAMESPACE_URL, owner + '/' + conversation).hex
-        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id)
+        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id,
+                                  model_choice=model_choice, effort=effort)
 
     @staticmethod
     @contextmanager
@@ -357,7 +383,8 @@ class ResearchJobs:
                 raise ValueError('The private Codex session is busy or its local storage is unavailable.') from error
             yield
 
-    def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None, private_draft=False):
+    def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None, private_draft=False,
+                      model_choice='', effort='', discover_models=False):
         private = self.coordinator.db_path.parent
         if private.resolve().is_relative_to(self.repo):
             raise ValueError('Integrated research requires private controller storage outside the repository.')
@@ -374,6 +401,9 @@ class ResearchJobs:
             runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not private_draft,
                                                                         no_workspace_tools=private_draft))
             with runner.session(staged, stop, conversation=conversation) as config:
+                config.model = model_choice or config.model
+                config.reasoning_effort = effort or config.reasoning_effort
+                config.discover_models = discover_models
                 return runner._turn(config, prompt, SimpleNamespace(paths=()), stop, emit, save_thread,
                                     thread_id=thread_id)
 
@@ -525,6 +555,9 @@ class ResearchJobs:
                         sources.add(url._replace(query='', fragment='').geturl()[:2048])
                 except ValueError:
                     pass
+            elif event == 'CODEX_MODELS':
+                with self.lock:
+                    self.available_models = sorted(set(value))
             elif event == 'CODEX_PROGRESS':
                 with self.lock:
                     self.progress[ident] = value[-24_000:]
@@ -542,8 +575,13 @@ class ResearchJobs:
                 raise InterruptedError('Research stopped before its AI turn.')
             self._update(ident, status='running', detail='Researching public sources' if stage == '1a'
                          else 'Checking the draft in a separate conversation')
-            answer = self.turn(ident, stage, self._prompt(request, draft), stop, emit,
-                               lambda thread: self._update(ident, **{thread_field: thread}))
+            save = lambda thread: self._update(ident, **{thread_field: thread})
+            if request.get('approval_required') and self.turn == self._official_turn:
+                answer = self._runtime_turn(self._prompt(request, draft), stop, emit, save,
+                                            model_choice=request.get('model_choice', ''),
+                                            effort=request.get('effort', ''), discover_models=True)
+            else:
+                answer = self.turn(ident, stage, self._prompt(request, draft), stop, emit, save)
         if stop.is_set():
             raise InterruptedError('Research stopped.')
         if answer['kind'] == 'result' and not sources:

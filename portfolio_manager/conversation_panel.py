@@ -52,6 +52,22 @@ class ConversationPanel(QWidget):
         self.private_notice.hide()
         content.addWidget(self.private_notice)
 
+        self.model_options = QWidget()
+        model_row = QHBoxLayout(self.model_options)
+        model_row.setContentsMargins(0, 0, 0, 0)
+        self.model = QComboBox()
+        self.model.setEditable(True)
+        self.model.addItem('Codex default')
+        self.model.setAccessibleName('Project chat model')
+        self.effort = QComboBox()
+        self.effort.setAccessibleName('Project chat reasoning effort')
+        for label, value in [('Default effort', ''), ('Low', 'low'), ('Medium', 'medium'),
+                             ('High', 'high'), ('Extra high', 'xhigh')]:
+            self.effort.addItem(label, value)
+        model_row.addWidget(self.model, 1)
+        model_row.addWidget(self.effort)
+        content.addWidget(self.model_options)
+        self.model_options.hide()
         actions = QHBoxLayout()
         self.send = QPushButton('Send')
         primary(self.send)
@@ -77,6 +93,7 @@ class ConversationPanel(QWidget):
         self.single_project = enabled
         self.threads.setVisible(not enabled)
         self.new_conversation.setVisible(not enabled)
+        self.model_options.setVisible(enabled)
 
     def set_selection(self, selection):
         if selection == self.selection:
@@ -164,7 +181,11 @@ class ConversationPanel(QWidget):
             if self.single_project:
                 ident = self.conversations.project_chat(self.selection)
                 self._reload(ident)
-            self.conversations.send(ident, self.scope, self.message.toPlainText())
+            options = {}
+            if self.single_project:
+                model = self.model.currentText().strip()
+                options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
+            self.conversations.send(ident, self.scope, self.message.toPlainText(), **options)
             self.message.clear()
             self.status.clear()
             self.refresh()

@@ -47,6 +47,9 @@ class ManagerHost:
 
         self.repo = Path(repo).resolve()
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
+        # Always make owner requests reviewable in the desktop application.
+        # The legacy coordinator API remains available to older integrations.
+        self.coordinator.set_mode('human')
         self.coordinator.recover_controller()
         self.resources = ResourceLimits(self.coordinator)
         self.graphical = GraphicalWorkers(self.coordinator, self.resources)

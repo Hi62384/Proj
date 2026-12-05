@@ -98,6 +98,22 @@ class Conversations:
                        (ident, scope, selection, purpose, title, _now()))
         return ident
 
+    def project_chat(self, selection):
+        """Reuse one canonical project chat; keep older conversations in storage."""
+        scope = self.scope(selection)
+        if not scope or not scope.startswith('project:'):
+            raise ValueError('Select an active public project.')
+        with self.coordinator._database(write=True) as db:
+            row = db.execute("""SELECT id FROM scope_conversations WHERE scope=?
+                              ORDER BY CASE WHEN purpose='Execution planning' THEN 0 ELSE 1 END, rowid DESC LIMIT 1""",
+                             (scope,)).fetchone()
+            if row:
+                return row['id']
+            ident = uuid4().hex
+            db.execute('INSERT INTO scope_conversations VALUES (?,?,?,?,?,?)',
+                       (ident, scope, selection, 'Execution planning', 'Project chat', _now()))
+            return ident
+
     def list(self, scope):
         with self.coordinator._database() as db:
             return [dict(row) for row in db.execute(

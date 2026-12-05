@@ -183,6 +183,8 @@ class ResearchJobs:
             niche_selection = selection
         folder, niche = _niche(self.repo, niche_selection)
         if not account_id and not parent_project:
+            if not niche.get('parent'):
+                raise ValueError('Choose a subniche for creation research.')
             selection = folder.relative_to(self.repo).as_posix()
         request = dict(discovery=True, approval_required=True, budget=budget, days=days,
                        instructions=instructions.strip(), niche=niche['path'],

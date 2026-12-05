@@ -1,0 +1,149 @@
+"""The same persistent proposal conversation for every eligible parent."""
+import sqlite3
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+                               QVBoxLayout, QWidget)
+
+from .theme import primary, danger
+from .workspace import account_selection_id
+
+
+class CreationPanel(QWidget):
+    def __init__(self, research, settings, share_context):
+        super().__init__()
+        self.research = research
+        self.settings = settings
+        self.share_context = share_context
+        self.selection = None
+        self.drafts = {}
+        self.pending = None
+        self._last_text = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('Create with Codex'), 1)
+        self.next_decision = QPushButton('Next Decision')
+        self.next_decision.clicked.connect(self._next)
+        row.addWidget(self.next_decision)
+        layout.addLayout(row)
+        self.transcript = QPlainTextEdit()
+        self.transcript.setAccessibleName('Creation conversation')
+        self.transcript.setReadOnly(True)
+        self.transcript.setMinimumHeight(240)
+        layout.addWidget(self.transcript, 1)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.status)
+        self.message = QPlainTextEdit()
+        self.message.setPlaceholderText('Describe an idea or ask what project or franchise is worth creating.')
+        self.message.setAccessibleName('Creation instructions')
+        self.message.setMaximumHeight(110)
+        layout.addWidget(self.message)
+        actions = QHBoxLayout()
+        self.send = QPushButton('Send')
+        primary(self.send)
+        self.send.clicked.connect(self._send)
+        self.approve = QPushButton('Approve & create')
+        primary(self.approve)
+        self.approve.clicked.connect(lambda: self._decide(True))
+        self.reject = QPushButton('Reject proposal')
+        danger(self.reject)
+        self.reject.clicked.connect(lambda: self._decide(False))
+        self.resume = QPushButton('Resume')
+        self.resume.clicked.connect(lambda: self._control('resume'))
+        self.stop = QPushButton('Stop')
+        self.stop.clicked.connect(lambda: self._control('stop'))
+        for button in (self.send, self.approve, self.reject, self.resume, self.stop):
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        self.set_scope(None)
+
+    def set_scope(self, selection):
+        if selection != self.selection:
+            if self.selection:
+                self.drafts[self.selection] = self.message.toPlainText()
+            self.selection = selection
+            self.pending = None
+            self._last_text = None
+            self.message.setPlainText(self.drafts.get(selection, ''))
+            self.status.clear()
+            self.transcript.clear()
+        self.next_decision.setVisible(bool(account_selection_id(selection)))
+        self.refresh()
+
+    def refresh(self):
+        history = self.research.creation_history(self.selection) if self.selection else []
+        latest = self.research.latest(self.selection) if history else None
+        if latest and latest['id'] != history[-1]['id']:
+            latest = None
+        active = bool(latest and latest['status'] in {'queued', 'running'})
+        self.pending = (latest['id'] if latest and latest['status'] == 'awaiting approval' else None)
+        self.send.setEnabled(bool(self.selection) and not active and not self.pending)
+        self.next_decision.setEnabled(self.send.isEnabled())
+        self.approve.setVisible(bool(self.pending))
+        self.reject.setVisible(bool(self.pending))
+        self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
+        self.stop.setVisible(active)
+        chunks = []
+        for turn in history:
+            chunks.extend(('You\n' + turn['message'], 'Codex\n' + (turn['reply'] or 'Working…'),
+                           turn['status'].capitalize() + ' · ' + turn['detail']))
+        if active and latest.get('progress'):
+            chunks.append('Codex activity\n' + latest['progress'])
+        text = '\n\n'.join(chunks)
+        if self._last_text != text:
+            scroll = self.transcript.verticalScrollBar()
+            old, at_end = scroll.value(), scroll.value() == scroll.maximum()
+            self.transcript.setPlainText(text)
+            scroll.setValue(scroll.maximum() if at_end else old)
+            self._last_text = text
+
+    def _next(self):
+        self._submit('Analyze this franchise, review its work and alternatives, and recommend the best next '
+                     'decision for sustainable growth. Propose child projects or franchises only when justified.')
+
+    def _send(self):
+        self._submit(self.message.toPlainText())
+
+    def _submit(self, instructions):
+        selection = self.selection
+        if not selection or not instructions.strip():
+            self.status.setText('Enter your instructions first.')
+            return
+        try:
+            settings = self.settings()
+            if account_selection_id(selection):
+                reviewed = self.share_context(selection)
+                if reviewed is None or self.selection != selection:
+                    return
+                settings['reviewed_evidence'] = reviewed
+            if self.selection != selection:
+                return
+            self.research.start_creation(selection, instructions=instructions, **settings)
+            self.message.clear()
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+
+    def _decide(self, approve):
+        if not self.pending or not self.selection:
+            return
+        try:
+            self.research.decide_creation(self.selection, self.pending, approve)
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+
+    def _control(self, action):
+        if not self.selection:
+            return
+        try:
+            getattr(self.research, action)(self.selection)
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))

@@ -257,12 +257,15 @@ class WorkspaceWindowTests(unittest.TestCase):
             root = Path(temp)
             repo = root / 'repo'
             _record(repo, 'DEMO-096')
+            self._copy_templates(repo)
+            from portfolio_manager.project_management import create_niche
+            child = create_niche(repo, 'business_portfolio/niches/demo', 'Work')
             window = self._open_window(repo, root / 'state')
-            self.assertTrue(window.select('business_portfolio/niches/demo'))
+            self.assertTrue(window.select(child['path']))
             with patch.object(QInputDialog, 'getText', return_value=('Science Channel', True)):
                 window.new_account.click()
             self.assertEqual(window.account_choice.currentText(), 'Science Channel · planning')
-            account, = window.host.income_accounts.list('N-demo')
+            account, = window.host.income_accounts.list(child['id'])
             self.assertTrue(window.edit_account_status.isEnabled())
             with patch.object(QInputDialog, 'getItem', return_value=('Active', True)):
                 window.edit_account_status.click()
@@ -281,7 +284,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('Compare two original episode formats.', selected[1])
             window.creation_name.setText('Series production')
             window.new_child_franchise.click()
-            subsidiary, = [row for row in window.host.income_accounts.list('N-demo')
+            subsidiary, = [row for row in window.host.income_accounts.list(child['id'])
                            if row['id'] != account['id']]
             self.assertEqual(subsidiary['parent_id'], selected[2]['id'])
             window._test_close()
@@ -2131,8 +2134,10 @@ class WorkspaceWindowTests(unittest.TestCase):
             root = Path(temp); repo = root / 'repo'
             _record(repo, 'DEMO-060')
             self._copy_templates(repo)
+            from portfolio_manager.project_management import create_niche
+            child = create_niche(repo, 'business_portfolio/niches/demo', 'Work')
             window = self._open_window(repo, root / 'state')
-            self.assertTrue(window.select('business_portfolio/niches/demo'))
+            self.assertTrue(window.select(child['path']))
             from portfolio_manager.project_management import build_browser
             original_build = build_browser.build
             started = threading.Event()
@@ -2172,9 +2177,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             root = Path(temp); repo = root / 'repo'
             _record(repo, 'DEMO-011')
             self._copy_templates(repo)
+            from portfolio_manager.project_management import create_niche
+            child = create_niche(repo, 'business_portfolio/niches/demo', 'Work')
             window = self._open_window(repo, root / 'state')
             self.assertTrue(window.research_tools.isHidden())
-            self.assertTrue(window.select('business_portfolio/niches/demo'))
+            self.assertTrue(window.select(child['path']))
             self.assertFalse(window.niche_tools.isHidden())
             self.assertTrue(window.research_tools.isHidden())
             self.assertEqual(window.prompt_menu.actions(), [])
@@ -2203,7 +2210,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('"maximum": 10', template)
             self.assertIn(path.read_text(encoding='utf-8'), copied)
             self.assertIn('BASE_SHA256: ' + snapshot_sha256(path.read_text(encoding='utf-8')), copied)
-            self.assertIn('BUSINESS_NICHE: Demo', copied)
+            self.assertIn('BUSINESS_NICHE: Work', copied)
             self.assertIn('BUDGET_CEILING_CAD: 50.25', copied)
             self.assertFalse(copied.startswith('/goal'))
             with patch.object(window, '_ask_idea', return_value=('A useful pathfinding system', True)):
@@ -2563,9 +2570,15 @@ class WorkspaceWindowTests(unittest.TestCase):
             parent = 'business_portfolio/niches/demo'
             window.select(parent)
             from PySide6.QtWidgets import QInputDialog, QMessageBox
-            with patch.object(QInputDialog, 'getText', return_value=('Work', True)):
-                window.new_niche.click()
-            child = window.workspace_state['selection']
+            self.assertTrue(window.new_niche.isHidden())
+            self.assertTrue(window.new_project.isHidden())
+            self.assertTrue(window.new_account.isHidden())
+            from portfolio_manager.project_management import create_niche
+            child = create_niche(repo, parent, 'Work')['path']
+            window._refresh_after_edit(child)
+            window._entry_future.result(timeout=10)
+            window.sync()
+            window.select(child)
             self.assertEqual(child, parent + '/work')
             self.assertTrue((repo / child / 'NICHE.json').is_file())
             window.new_project.click()

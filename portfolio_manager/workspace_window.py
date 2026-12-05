@@ -660,7 +660,7 @@ class WorkspaceWindow(QMainWindow):
         layout.addWidget(self.search_status)
         self.tree = QTreeWidget()
         self.tree.viewport().installEventFilter(self)
-        self.tree.setMinimumHeight(420)
+        self.tree.setMinimumHeight(120)
         self.tree.setHeaderLabels(['Projects', 'Progress', 'Due date'])
         self.tree.setColumnWidth(1, 64)
         self.tree.setColumnWidth(2, 90)
@@ -1115,7 +1115,7 @@ class WorkspaceWindow(QMainWindow):
                              for row in self._private_projects)
         niche = bool(self._selected_niche(selection)) and self._tree_mode == 'projects'
         root = selection in {'.', 'business_portfolio', 'business_portfolio/niches'}
-        create = niche or bool(account) or active or private_active
+        create = (niche and self._is_subniche(selection)) or bool(account) or active or private_active
         self.quick_project.setVisible(create)
         self.quick_franchise.setVisible(create)
         self.quick_project.setText('Create Project' if niche else 'Create Subproject')
@@ -2122,6 +2122,9 @@ class WorkspaceWindow(QMainWindow):
         except (OSError, ValueError, TypeError):
             return None
 
+    def _is_subniche(self, selection):
+        return any(row[0] == selection and row[6] is not None for row in self._niche_entries)
+
     def _open_worker_drafts(self):
         from .coordinator import _safe_path
         project = self._current_project()
@@ -2545,15 +2548,17 @@ class WorkspaceWindow(QMainWindow):
         key = ('project', selection, current[3]) if current else (
             ('niche', selection) if niche else ('account', selection) if account_id else ('none', selection))
         self.niche_tools.setVisible(bool(niche))
+        self.new_project.setVisible(bool(niche and self._is_subniche(selection)))
+        self.new_niche.hide()
         self.niche_accounts.setVisible(bool(niche or account_id))
         self.schedule_reviews.setVisible(bool(account_id))
-        self.new_account.setVisible(bool(niche or account_id))
+        self.new_account.setVisible(bool((niche and self._is_subniche(selection)) or account_id))
         self.new_account.setText('Create Subfranchise' if account_id else 'Create Franchise')
         active = current is not None and current[3] != 'complete'
         private_id = private_project_id(selection)
         private_active = any(row['id'] == private_id and row['state'] != 'complete'
                              for row in self._private_projects)
-        self.creation_fields.setVisible(bool(niche or account_id or active or private_active))
+        self.creation_fields.setVisible(bool((niche and self._is_subniche(selection)) or account_id or active or private_active))
         self.private_creation_actions.setVisible(private_active)
         if getattr(self, '_creation_field_scope', None) != selection:
             self._creation_field_scope = selection
@@ -3462,6 +3467,8 @@ class WorkspaceWindow(QMainWindow):
                 niche_id = current[2]['niche_id']
             else:
                 _, niche = _niche(self.repo, selection)
+                if not niche.get('parent'):
+                    raise ValueError('Choose a subniche to create a franchise.')
                 niche_id = niche['id']
             ident = self.host.income_accounts.create(niche_id, title, self.creation_idea.toPlainText(),
                                                     parent_id=parent_id)
@@ -3502,7 +3509,7 @@ class WorkspaceWindow(QMainWindow):
         if for_account and selected_account:
             account = self.host.income_accounts.get(selected_account)
             niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), '')
-        if not self._selected_niche(niche):
+        if not self._selected_niche(niche) or not self._is_subniche(niche):
             return
         account_id = self.account_choice.currentData() if for_account else None
         if for_account and account_id is None:

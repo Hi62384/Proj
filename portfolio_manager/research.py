@@ -156,6 +156,98 @@ class ResearchJobs:
             request['reviewed_evidence'] = checked_evidence(reviewed_evidence)
         return self._start(selection, request, run_id=run_id)
 
+    def start_creation(self, selection, *, instructions, budget='100', days=21, reviewed_evidence=None):
+        """Research child records without granting permission to materialize them."""
+        self._validate_request(instructions, budget, days)
+        from .accounts import Accounts
+        account_id = account_selection_id(selection)
+        parent_project = None
+        if account_id:
+            account = Accounts(self.coordinator).get(account_id)
+            if not account:
+                raise ValueError('The selected franchise is unavailable.')
+            niches = load_portfolio(self.repo / 'business_portfolio')['niches']
+            niche = next((row for row in niches if row['id'] == account['niche_id']), None)
+            if niche is None:
+                raise ValueError('The selected franchise has no active niche.')
+            niche_selection = 'business_portfolio/niches/' + niche['path']
+        elif isinstance(selection, str) and selection.endswith('.md'):
+            path = record_path(self.repo, selection)
+            selection = path.relative_to(self.repo).as_posix()
+            meta, _ = parse_project(path.read_text(encoding='utf-8'), selection)
+            if project_phase(meta) == 'complete' or meta.get('privacy') != 'public':
+                raise ValueError('Select an active public parent project.')
+            parent_project = meta['id']
+            niche_selection = 'business_portfolio/niches/' + meta['niche_path']
+        else:
+            niche_selection = selection
+        folder, niche = _niche(self.repo, niche_selection)
+        if not account_id and not parent_project:
+            selection = folder.relative_to(self.repo).as_posix()
+        request = dict(discovery=True, approval_required=True, budget=budget, days=days,
+                       instructions=instructions.strip(), niche=niche['path'],
+                       model=income_model({'niche_path': niche['path']}))
+        if account_id:
+            request['account_id'] = account_id
+        if parent_project:
+            request['parent_project'] = parent_project
+        if reviewed_evidence is not None:
+            if not account_id:
+                raise ValueError('Reviewed franchise context requires a franchise.')
+            from .management_evidence import checked_evidence
+            request['reviewed_evidence'] = checked_evidence(reviewed_evidence)
+        # Prior requests and readable reports retain the conversation across turns.
+        # Never share reviewed private context, raw candidate plans or credentials.
+        history = self.creation_history(selection)
+        request['history'] = [
+            {'message': row['message'][:3000], 'reply': row['reply'][:5000], 'status': row['status']}
+            for row in history[-10:]
+            if not SENSITIVE_TEXT.search(row['message'] + row['reply'])
+        ]
+        return self._start(selection, request)
+
+    def creation_history(self, selection):
+        with self.coordinator._database() as db:
+            rows = db.execute('SELECT * FROM portfolio_research WHERE scope=? ORDER BY rowid', (selection,)).fetchall()
+        history = []
+        for row in rows:
+            request = json.loads(row['request'])
+            if not request.get('approval_required'):
+                continue
+            report = row['report'] or row['draft'] or ''
+            try:
+                parsed = json.loads(report)
+                if isinstance(parsed, dict) and isinstance(parsed.get('report'), str):
+                    report = parsed['report']
+            except ValueError:
+                pass
+            history.append(dict(id=row['id'], message=request['instructions'], reply=report,
+                                status=row['status'], detail=row['detail'], stage=row['stage']))
+        return history
+
+    def decide_creation(self, selection, ident, approve):
+        """Approve or reject exactly the verified proposal shown to the owner."""
+        if approve and _stopped(self.coordinator):
+            raise ValueError('Resume Portfolio Manager before approving creation.')
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT * FROM portfolio_research WHERE id=? AND scope=?',
+                             (ident, selection)).fetchone()
+            if not row or row['status'] != 'awaiting approval' or row['stage'] != 'approval':
+                raise ValueError('This proposal is no longer awaiting approval.')
+            request = json.loads(row['request'])
+            if not request.get('approval_required'):
+                raise ValueError('This research run is not a creation proposal.')
+            if approve:
+                request['owner_approved'] = True
+                db.execute("""UPDATE portfolio_research SET status='queued',stage='apply',
+                              request=?,detail=?,updated_at=? WHERE id=?""",
+                           (json.dumps(request), 'Owner approved; saving verified local records.', _now(), ident))
+            else:
+                db.execute("""UPDATE portfolio_research SET status='rejected',detail=?,updated_at=? WHERE id=?""",
+                           ('Owner rejected this proposal. No records created.', _now(), ident))
+        if approve:
+            self._enqueue(ident)
+
     def _validate_request(self, instructions, budget, days):
         if not isinstance(instructions, str) or len(instructions) > 12_000:
             raise ValueError('Use up to 12,000 characters of research instructions.')
@@ -175,7 +267,7 @@ class ResearchJobs:
                     return ident
                 raise ValueError('Research run identity has already been used.')
             active = db.execute("""SELECT 1 FROM portfolio_research
-                                   WHERE scope=? AND status IN ('queued','running')""", (selection,)).fetchone()
+                                   WHERE scope=? AND status IN ('queued','running','awaiting approval')""", (selection,)).fetchone()
             if active:
                 raise ValueError('Research is already running for this workspace.')
             db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,detail,updated_at)
@@ -305,6 +397,14 @@ class ResearchJobs:
                                                 if project['work_state'] in {'active', 'ready_for_test'}),
                 workload_context_note='Public portfolio records only; private commitments and actual capacity may be unknown.',
             )
+            if request.get('approval_required'):
+                context['creation_history'] = request.get('history', [])
+                if request.get('parent_project'):
+                    parent = next((row for row in catalog['records'] if row['id'] == request['parent_project']), None)
+                    if not parent or parent.get('privacy') != 'public':
+                        raise ValueError('The original parent project is unavailable.')
+                    context['selected_parent_project'] = {
+                        key: parent[key] for key in ('id', 'title', 'niche_path', 'work_state')}
             if draft is not None:
                 context['phase_1a_draft'] = draft
             directive = (
@@ -318,6 +418,15 @@ class ResearchJobs:
                 'account or project type, scope, costs, evidence and next steps. Include zero recommendations when warranted. '
                 'Use kind=result for a substantiated report or kind=owner to report a blocker or no-go.'
             )
+            if request.get('approval_required'):
+                directive += (' Continue the persistent creation conversation. Treat earlier messages and reports as context, '
+                              'not authorization. Respect the latest owner instructions. Do not create files or take external '
+                              'actions. The owner must explicitly approve a verified proposal in the application. '
+                              'Explain the recommendation, alternatives, costs, risks and intended child records plainly. '
+                              'If there is no worthwhile creation, report that honestly. ')
+                if request.get('parent_project'):
+                    directive += (' Every root candidate is a child of the selected parent project in its exact niche. '
+                                  'Compare against its existing work and avoid duplication. ')
             if request.get('account_id'):
                 from business_portfolio.tools.project_ownership import account_owner
                 records = {row['id']: row for row in catalog['records']}
@@ -500,6 +609,21 @@ class ResearchJobs:
                     self._update(ident, stage='apply', detail='Saving independent account review findings.')
                     self._apply_review(ident, request, report, stop)
                     return
+                if request.get('approval_required'):
+                    from .accounts import Accounts
+                    from .discovery import validate_discovery
+                    account = Accounts(self.coordinator).get(request['account_id']) if request.get('account_id') else None
+                    if request.get('account_id') and not account:
+                        raise ValueError('The original franchise is unavailable.')
+                    _, plans = validate_discovery(self.repo, report, ident, request, opened, bound_account=account)
+                    if stop.is_set() or _stopped(self.coordinator):
+                        raise InterruptedError('Research stopped before proposing records.')
+                    if plans:
+                        self._update(ident, status='awaiting approval', stage='approval',
+                                     detail='Independent verification passed. Approve or reject the proposal.')
+                    else:
+                        self._update(ident, status='complete', detail='No verified records proposed.')
+                    return
                 self._update(ident, stage='apply', detail='Validating the discovery plan before saving local records.')
                 self._apply_discovery(ident, request, report, opened, stop)
                 return
@@ -554,6 +678,8 @@ class ResearchJobs:
                      f'{len(results) - created} existing {label} unchanged.')
 
     def _apply_discovery(self, ident, request, report, opened, stop):
+        if request.get('approval_required') and not request.get('owner_approved'):
+            raise ValueError('Explicit owner approval is required before creating records.')
         from .accounts import Accounts
         from .discovery import materialize_discovery, validate_discovery
         accounts = Accounts(self.coordinator)

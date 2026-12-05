@@ -125,6 +125,12 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
         raise ValueError('A GO report must include at least one verified opportunity.')
     catalog = load_portfolio(repo / 'business_portfolio')
     niches = {row['path']: row for row in catalog['niches']}
+    parent_project = request.get('parent_project')
+    if parent_project:
+        parent_record = next((row for row in catalog['records'] if row['id'] == parent_project), None)
+        if (not parent_record or parent_record.get('privacy') != 'public'
+                or parent_record['niche_path'] != request['niche'] or phase_of(parent_record) == 'complete'):
+            raise ValueError('The selected parent project is no longer active in this niche.')
     seen = set()
     cost = Decimal(0)
     validated = []
@@ -138,6 +144,8 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
         if not isinstance(niche, str) or niche not in niches or (
                 scope and niche != scope and not niche.startswith(scope + '/')):
             raise ValueError('A candidate lies outside the selected research scope.')
+        if parent_project and niche != scope:
+            raise ValueError('Parent project research must stay in its exact niche.')
         if bound_account and bound_account['niche_id'] != niches[niche]['id']:
             raise ValueError('Franchise research can only add work in the franchise’s own niche.')
         ref = item.get('ref')
@@ -173,6 +181,8 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
         account_title = account[0] if account else bound_account['id'] if bound_account else ''
         if account and bound_account:
             account_title = bound_account['id'] + '/' + account_title
+        if parent_project:
+            account_title = json.dumps([parent_project, account_title], ensure_ascii=False)
         if parent:
             account_title = json.dumps([identities[parent], account_title], ensure_ascii=False)
         projects = [_validate_project(plan, niche, run_id, account_title,
@@ -225,13 +235,14 @@ def materialize_discovery(repo, accounts, validated, request, stopped):
             raise InterruptedError('Discovery paused before saving the next record.')
         account_id = request.get('account_id')
         ref, parent_ref = placement or (None, None)
-        parent_project = None
+        parent_project = request.get('parent_project')
         if parent_ref:
             kind, parent_id = resolved[parent_ref]
             if kind == 'project':
                 parent_project, account_id = parent_id, None
             else:
                 account_id = parent_id
+                parent_project = None
         if account:
             account_id = accounts.create(niche['id'], *account, reuse_existing=True,
                                          parent_id=parent_project or account_id)

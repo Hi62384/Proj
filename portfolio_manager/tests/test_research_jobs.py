@@ -17,6 +17,44 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class ResearchJobTests(unittest.TestCase):
+    def test_creation_waits_for_approval_and_preserves_parent_and_history(self):
+        selection = self.project['path']
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            plan = dict(title='Verified child', body=VERIFIED_BODY + '\n' + url,
+                        deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                        checks=verified_fields()['research_verification'])
+            return {'kind': 'result', 'summary': json.dumps(dict(verdict='GO',
+                    report='Verified follow-up ' + url,
+                    candidates=[dict(kind='project', niche='demo', project=plan)]))}
+        jobs = self.jobs(turn)
+        ident = jobs.start_creation(selection, instructions='Research a child')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'awaiting approval')
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertFalse(any(row['title'] == 'Verified child' for row in
+                             load_portfolio(self.repo / 'business_portfolio')['records']))
+        with self.assertRaises(ValueError):
+            jobs.start_creation(selection, instructions='Another idea')
+        with self.assertRaises(ValueError):
+            jobs.decide_creation('business_portfolio/niches/demo', ident, True)
+        jobs.decide_creation(selection, ident, True)
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        child, = [row for row in load_portfolio(self.repo / 'business_portfolio')['records']
+                  if row['title'] == 'Verified child']
+        self.assertEqual(child['parent_project'], self.project['id'])
+        self.assertFalse(child['execution_authorized'])
+        with self.assertRaises(ValueError):
+            jobs.decide_creation(selection, ident, True)
+        self.assertEqual(jobs.creation_history(selection)[0]['message'], 'Research a child')
+        second = jobs.start_creation(selection, instructions='Research a different approach')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'awaiting approval')
+        jobs.decide_creation(selection, second, False)
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'rejected')
+        self.assertEqual(len(jobs.creation_history(selection)), 2)
+
     def test_live_activity_is_visible_only_while_research_is_running(self):
         started, release = threading.Event(), threading.Event()
         def turn(ident, stage, prompt, stop, emit, save):

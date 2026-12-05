@@ -2632,7 +2632,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                     first.sync();second.sync();self.app.processEvents()
                 self.assertEqual(first._drop_niche_from_item(find_item(first,'N-child')),
                                  'business_portfolio/niches/demo/child')
-                self.assertIsNone(first._drop_niche_from_item(first.tree.topLevelItem(0)))
+                self.assertEqual(first._drop_niche_from_item(first.tree.topLevelItem(0)),
+                                 'business_portfolio/niches/demo')
                 find_item(first,'N-child').setCheckState(0,Qt.CheckState.Checked)
                 with patch.object(first, '_load_navigation_entries', wraps=first._load_navigation_entries):
                     first._entries_ready = False

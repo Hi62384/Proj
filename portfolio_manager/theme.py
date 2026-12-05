@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QPalette
 NAVY = "#0b172b"
 SURFACE = "#14243b"
 RAISED = "#1d3350"
-BORDER = "#3a5272"
+BORDER = "#e6c27a"
 GOLD = "#e6c27a"
 GOLD_HOVER = "#f1d598"
 TEXT = "#f4f1e9"
@@ -20,10 +20,12 @@ COMMON_STYLE = """
 QMainWindow, QDialog, QWidget#workspaceFrame, QWidget#portfolioManager {
     background: #0b172b; color: #f4f1e9;
 }
+QWidget#detailPageContent { background: #14243b; color: #f4f1e9; }
+QCheckBox { color: #f4f1e9; background: transparent; }
 QLabel { background: transparent; color: #f4f1e9; }
 QLabel#working_project_estimate { color: #b8c6da; }
 QLineEdit, QTreeWidget, QListWidget, QTableWidget, QPlainTextEdit, QTextEdit, QTextBrowser {
-    background: #14243b; color: #f4f1e9; border: 1px solid #3a5272;
+    background: #14243b; color: #f4f1e9; border: 1px solid #e6c27a;
     border-radius: 5px; padding: 5px;
     selection-background-color: #304a70; selection-color: #f4f1e9;
     alternate-background-color: #182b45;
@@ -32,8 +34,8 @@ QTreeWidget::item:selected, QListWidget::item:selected, QTableWidget::item:selec
     background: #304a70; color: #f4f1e9;
 }
 QHeaderView::section { padding: 6px; background: #1d3350; color: #e6c27a; border: 0;
-    border-bottom: 1px solid #3a5272; }
-QPushButton { background: #1d3350; color: #f4f1e9; border: 1px solid #3a5272;
+    border-bottom: 1px solid #e6c27a; }
+QPushButton { background: #1d3350; color: #f4f1e9; border: 1px solid #e6c27a;
     border-radius: 5px; padding: 7px 12px; }
 QPushButton:hover { background: #304a70; border-color: #e6c27a; }
 QPushButton:focus, QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {
@@ -59,23 +61,23 @@ QPushButton#emergencyButton:disabled {
 }
 QLabel:disabled, QCheckBox:disabled, QComboBox:disabled { color: #91a1b8; }
 QComboBox { background: #14243b; color: #f4f1e9; padding: 5px;
-    border: 1px solid #3a5272; border-radius: 4px; }
+    border: 1px solid #e6c27a; border-radius: 4px; }
 QComboBox QAbstractItemView { background: #14243b; color: #f4f1e9;
-    border: 1px solid #3a5272; selection-background-color: #304a70;
+    border: 1px solid #e6c27a; selection-background-color: #304a70;
     selection-color: #f4f1e9; }
-QTabWidget::pane { border: 1px solid #3a5272; border-radius: 5px; background: #14243b; }
+QTabWidget::pane { border: 1px solid #e6c27a; border-radius: 5px; background: #14243b; }
 QTabBar::tab { background: #14243b; color: #b8c6da; padding: 8px 10px;
     border-bottom: 2px solid transparent; }
 QTabBar::tab:selected { background: #1d3350; color: #e6c27a;
     border-bottom-color: #e6c27a; font-weight: 600; }
 QTabBar::tab:hover { color: #e6c27a; }
 QScrollArea { border: 0; background: transparent; }
-QGroupBox { border: 1px solid #3a5272; border-radius: 6px; margin-top: 11px; padding-top: 8px; }
+QGroupBox { border: 1px solid #e6c27a; border-radius: 6px; margin-top: 11px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 8px; color: #e6c27a; }
-QProgressBar { border: 1px solid #3a5272; border-radius: 4px; min-height: 16px;
+QProgressBar { border: 1px solid #e6c27a; border-radius: 4px; min-height: 16px;
     text-align: center; background: #14243b; color: #f4f1e9; }
 QProgressBar::chunk { background: #836129; border-radius: 3px; }
-QMenu { background: #14243b; color: #f4f1e9; border: 1px solid #3a5272; }
+QMenu { background: #14243b; color: #f4f1e9; border: 1px solid #e6c27a; }
 QMenu::item:selected { background: #304a70; color: #e6c27a; }
 QToolTip { background: #1d3350; color: #f4f1e9; border: 1px solid #e6c27a; }
 QSplitter::handle { background: #263b57; }
@@ -89,7 +91,7 @@ MANAGER_STYLE = COMMON_STYLE + """
 QLabel#managerTitle { font-family: "Segoe UI"; font-size: 24px; font-weight: 700; color: #e6c27a; }
 QLabel#managerSummary, QLabel#folderScope, QLabel#managerNotice { color: #b8c6da; }
 QLabel#detailTitle { font-size: 19px; font-weight: 650; color: #e6c27a; }
-QWidget#managerBar { background: #14243b; border: 1px solid #3a5272; border-radius: 8px; }
+QWidget#managerBar { background: #14243b; border: 1px solid #e6c27a; border-radius: 8px; }
 """
 
 

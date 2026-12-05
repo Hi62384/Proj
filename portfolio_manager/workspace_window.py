@@ -643,6 +643,9 @@ class WorkspaceWindow(QMainWindow):
         self.view_mode.addItem('Files', 'files')
         self.view_mode.activated.connect(self._change_view)
         layout.addWidget(self.view_mode)
+        self.portfolio_overview_button = QPushButton('Portfolio overview')
+        self.portfolio_overview_button.clicked.connect(lambda: self.select('business_portfolio/niches'))
+        layout.addWidget(self.portfolio_overview_button)
         self.tree_type_filter, self.tree_platform_filter, self.tree_match_all = self._record_filters(
             layout, 'Tree', self._apply_tree_filters)
         self.find = QLineEdit()
@@ -1035,6 +1038,7 @@ class WorkspaceWindow(QMainWindow):
             page = QScrollArea()
             page.setWidgetResizable(True)
             content = QWidget()
+            content.setObjectName('detailPageContent')
             content.setMinimumSize(0, 0)
             layout = QVBoxLayout(content)
             layout.setContentsMargins(12, 12, 12, 12)
@@ -1456,7 +1460,17 @@ class WorkspaceWindow(QMainWindow):
                         if ancestor is None:
                             item.parent().removeChild(item)
                             parent.addChild(item)
-            root.setExpanded(True)
+            if self._tree_mode == 'projects':
+                niche_root = nodes.get('business_portfolio/niches')
+                if niche_root is not None:
+                    while niche_root.childCount():
+                        self.tree.addTopLevelItem(niche_root.takeChild(0))
+                if finished_root is not None and finished_root.parent() is not None:
+                    finished_root.parent().removeChild(finished_root)
+                    self.tree.addTopLevelItem(finished_root)
+                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(root))
+            else:
+                root.setExpanded(True)
 
     def _record_filters(self, layout, accessible_name, changed):
         row = QHBoxLayout()
@@ -1486,9 +1500,8 @@ class WorkspaceWindow(QMainWindow):
         match_all = self.tree_match_all.isChecked()
 
         with QSignalBlocker(self.tree):
-            root = self.tree.topLevelItem(0)
-            if root is not None:
-                items = [root.child(index) for index in range(root.childCount())]
+            if self.tree.topLevelItemCount():
+                items = [self.tree.topLevelItem(index) for index in range(self.tree.topLevelItemCount())]
                 for item in items:
                     items.extend(item.child(index) for index in range(item.childCount()))
                 for item in reversed(items):
@@ -1634,10 +1647,8 @@ class WorkspaceWindow(QMainWindow):
                 self.tree.setCurrentItem(None)
                 return
             item = self.tree.topLevelItem(0)
-            if self._tree_mode == 'projects' and (
-                    account_selection_id(selection) or private_project_id(selection) or project_record_leaf(selection) or
-                    selection.startswith('business_portfolio/completed_projects/')):
-                pending = [item]
+            if self._tree_mode == 'projects':
+                pending = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
                 while pending:
                     candidate = pending.pop()
                     if candidate.data(0, ROLE) == selection:

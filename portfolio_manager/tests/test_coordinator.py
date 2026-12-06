@@ -187,15 +187,14 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaisesRegex(CoordinatorError, 'Unknown task dependency'):
             self.manager.configure_plan('TST-001', [a])
 
-    def test_afk_login_waits_and_independent_projects_continue(self):
+    def test_login_waits_and_independent_projects_continue_in_human_mode(self):
         worker = self.worker()
         claim = self.manager.claim(worker)
         request = self.manager.request_human(worker, claim['lease_token'], kind='login',
                           action='Sign in manually', reason='Fixture sign-in required', scope='example.invalid')
-        self.assertEqual(self.manager.control()['mode'], 'afk')
+        self.assertEqual(self.manager.control()['mode'], 'human')
+        self.assertEqual(self.manager.set_mode('afk')['mode'], 'human')
         self.assertEqual(self.row(claim['project_id'])['status'], 'waiting')
-        with self.assertRaisesRegex(CoordinatorError, 'Human Available'):
-            self.manager.resolve_request(request['id'], 'complete')
         independent = self.manager.claim(worker)
         self.assertNotEqual(independent['project_id'], claim['project_id'])
         self.manager.finish(worker, independent['lease_token'], outcome='blocked', summary='Fixture blocked')
@@ -287,14 +286,18 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaisesRegex(CoordinatorError, 'cannot be replayed'):
             restarted.begin_effect(worker, next_claim['lease_token'], **kwargs)
 
-    def test_mode_revisions_invalidate_approval_and_stop_persists(self):
+    def test_legacy_availability_migration_revokes_approval_and_stop_persists(self):
         self.manager.set_mode('human')
         worker = self.worker('agency/deep')
         claim = self.manager.claim(worker)
         request = self.manager.request_human(worker, claim['lease_token'], action='Approve draft', reason='Fixture', scope='draft')
         self.manager.resolve_request(request['id'], 'approve')
-        self.manager.set_mode('afk')
-        self.assertEqual(self.manager.set_mode('human')['mode_epoch'], 3)
+        self.assertEqual(self.manager.set_mode('afk')['mode'], 'human')
+        with self.manager._database(write=True) as db:
+            db.execute("UPDATE settings SET mode='afk' WHERE id=1")
+        self.manager = Coordinator(self.repo)
+        self.assertEqual(self.manager.control()['mode'], 'human')
+        self.assertEqual(self.manager.control()['mode_epoch'], 1)
         resumed = self.manager.claim(worker)
         self.assertFalse(resumed['human_responses'])
         self.manager.stop_all(emergency=True)

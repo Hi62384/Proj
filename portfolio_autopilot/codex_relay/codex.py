@@ -342,6 +342,18 @@ class Codex:
                 raise InterruptedError('Stopped during startup')
             status = preflight(self.rpc, self.config)  # No thread/inference if OS isolation is unavailable.
             self.last_health = {'available': True, 'authentication': 'ChatGPT', 'inference_tested': False, **status}
+            if self.config.discover_models:
+                # The authenticated App Server is the authority on available model IDs.
+                try:
+                    catalog = self.rpc.request("model/list", {"limit": 100})
+                    models = []
+                    for model in catalog.get("data", []):
+                        if isinstance(model, dict) and not model.get("hidden") and isinstance(model.get("model"), str):
+                            models.append(model["model"])
+                    emit("CODEX_MODELS", models)
+                except (RuntimeError, ValueError, TypeError, AttributeError, KeyError):
+                    # Older servers may not expose a catalog. Keep their default model usable.
+                    pass
             configuration = overrides()
             policy = POLICY
             extra_tools = getattr(workspace, 'extra_tools', {})
@@ -397,10 +409,15 @@ class Codex:
                 raise RuntimeError("External MCP servers detected; relay execution is blocked")
             if cancelled.is_set():
                 raise InterruptedError("Stopped before turn start")
-            result = self.rpc.request("turn/start", {"threadId": self.thread_id,
+            turn_params = {"threadId": self.thread_id,
                 "input": [{"type": "text", "text": prompt}], "approvalPolicy": "never",
                 "permissions": PROFILE,
-                "outputSchema": OUTPUT_SCHEMA})
+                "outputSchema": OUTPUT_SCHEMA}
+            if self.config.model:
+                turn_params["model"] = self.config.model
+            if self.config.reasoning_effort:
+                turn_params["effort"] = self.config.reasoning_effort
+            result = self.rpc.request("turn/start", turn_params)
             self.turn_id = result["turn"]["id"]
             baseline = None if task.get('thread_id') else (0, 0)
             last_usage = (0, 0)

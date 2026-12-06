@@ -168,8 +168,9 @@ class PortfolioMCPSessionTests(unittest.TestCase):
 
                 # Update the shared setting through the same owner-side method as the UI.
                 coordinator = Coordinator(ROOT, state / 'portfolio-manager' / 'coordinator.sqlite3')
-                mode = 'human' if first_context['mode'] == 'afk' else 'afk'
-                coordinator.set_mode(mode)
+                self.assertEqual(first_context['mode'], 'human')
+                self.assertEqual(coordinator.set_mode('afk')['mode'], 'human')
+                mode = 'human'
                 for session in (first, second):
                     self.assertEqual((await call(session, 'portfolio_context'))['mode'], mode)
 

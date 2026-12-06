@@ -458,7 +458,7 @@ class DispatchTests(unittest.TestCase):
         _wait(lambda: supervisor.status().get(worker['id'], {}).get('state') == 'idle')
         self.assertEqual(self.coordinator.worker(worker['id'])['state'], 'running')
 
-    def test_afk_parks_request_and_continues_after_missing_evidence(self):
+    def test_owner_request_parks_and_independent_work_continues(self):
         self.coordinator.set_mode('afk')
         worker = self.coordinator.register('demo', kind='background')
         executor = FictionalTurns({'FAKE-001': 'wait', 'FAKE-002': 'no-evidence'})
@@ -466,14 +466,14 @@ class DispatchTests(unittest.TestCase):
         supervisor.start(worker['id'])
         _wait(lambda: supervisor.status().get(worker['id'], {}).get('state') == 'idle' and len(executor.claimed) == 3)
         snapshot = self.coordinator.snapshot()
-        self.assertEqual(snapshot['mode'], 'afk')
+        self.assertEqual(snapshot['mode'], 'human')
         self.assertEqual(len(snapshot['requests']), 1)
         self.assertEqual(snapshot['requests'][0]['project_id'], 'FAKE-001')
         projects = self._state()
         self.assertEqual(projects['FAKE-002']['milestones'][0]['status'], 'blocked')
         self.assertEqual(projects['FAKE-003']['milestones'][0]['status'], 'completed')
         self.assertEqual([x[0] for x in executor.claimed], ['FAKE-001', 'FAKE-002', 'FAKE-003'])
-        self.coordinator.set_mode('human')
+        self.assertEqual(snapshot['requests'][0]['status'], 'pending')
         self.coordinator.resolve_request(snapshot['requests'][0]['id'], 'complete')
         _wait(lambda: self._state()['FAKE-001']['milestones'][0]['status'] == 'completed')
         self.assertEqual(executor.claimed[-1], ('FAKE-001', 'next-action'))

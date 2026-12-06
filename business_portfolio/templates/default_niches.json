@@ -1,0 +1,218 @@
+[
+  {
+    "path": "paid-work",
+    "title": "Paid Work",
+    "id": "N-income-paid-work",
+    "parent": null,
+    "priority": 1,
+    "working": false,
+    "description": "Paid Work"
+  },
+  {
+    "path": "paid-work/remote-employment",
+    "title": "Remote Employment",
+    "id": "N-income-paid-work--remote-employment",
+    "parent": "N-income-paid-work",
+    "priority": 1,
+    "working": false,
+    "description": "Remote Employment"
+  },
+  {
+    "path": "paid-work/freelancing-and-contracts",
+    "title": "Freelancing & Contracts",
+    "id": "N-income-paid-work--freelancing-and-contracts",
+    "parent": "N-income-paid-work",
+    "priority": 2,
+    "working": false,
+    "description": "Freelancing & Contracts"
+  },
+  {
+    "path": "paid-work/direct-business-opportunities",
+    "title": "Direct Business Opportunities",
+    "id": "N-income-paid-work--direct-business-opportunities",
+    "parent": "N-income-paid-work",
+    "priority": 3,
+    "working": false,
+    "description": "Direct Business Opportunities"
+  },
+  {
+    "path": "audience-and-content",
+    "title": "Audience & Content",
+    "id": "N-income-audience-and-content",
+    "parent": null,
+    "priority": 2,
+    "working": false,
+    "description": "Audience & Content"
+  },
+  {
+    "path": "audience-and-content/social-media-and-video",
+    "title": "Social Media & Video",
+    "id": "N-income-audience-and-content--social-media-and-video",
+    "parent": "N-income-audience-and-content",
+    "priority": 1,
+    "working": false,
+    "description": "Social Media & Video"
+  },
+  {
+    "path": "audience-and-content/websites-and-publications",
+    "title": "Websites & Publications",
+    "id": "N-income-audience-and-content--websites-and-publications",
+    "parent": "N-income-audience-and-content",
+    "priority": 2,
+    "working": false,
+    "description": "Websites & Publications"
+  },
+  {
+    "path": "audience-and-content/virtual-creators",
+    "title": "Virtual Creators",
+    "id": "N-income-audience-and-content--virtual-creators",
+    "parent": "N-income-audience-and-content",
+    "priority": 3,
+    "working": false,
+    "description": "Virtual Creators"
+  },
+  {
+    "path": "functional-products",
+    "title": "Functional Products",
+    "id": "N-income-functional-products",
+    "parent": null,
+    "priority": 3,
+    "working": false,
+    "description": "Functional Products"
+  },
+  {
+    "path": "functional-products/software-and-applications",
+    "title": "Software & Applications",
+    "id": "N-gdm-20261115",
+    "parent": "N-income-functional-products",
+    "priority": 1,
+    "working": false,
+    "description": "Software & Applications"
+  },
+  {
+    "path": "functional-products/digital-products-and-assets",
+    "title": "Digital Products & Assets",
+    "id": "N-income-functional-products--digital-products-and-assets",
+    "parent": "N-income-functional-products",
+    "priority": 2,
+    "working": false,
+    "description": "Digital Products & Assets"
+  },
+  {
+    "path": "functional-products/physical-products",
+    "title": "Physical Products",
+    "id": "N-income-functional-products--physical-products",
+    "parent": "N-income-functional-products",
+    "priority": 3,
+    "working": false,
+    "description": "Physical Products"
+  },
+  {
+    "path": "creative-products",
+    "title": "Creative Products",
+    "id": "N-income-creative-products",
+    "parent": null,
+    "priority": 4,
+    "working": false,
+    "description": "Creative Products"
+  },
+  {
+    "path": "creative-products/games-and-interactive-entertainment",
+    "title": "Games & Interactive Entertainment",
+    "id": "N-income-creative-products--games-and-interactive-entertainment",
+    "parent": "N-income-creative-products",
+    "priority": 1,
+    "working": false,
+    "description": "Games & Interactive Entertainment"
+  },
+  {
+    "path": "creative-products/books-and-stories",
+    "title": "Books & Stories",
+    "id": "N-required-books-and-ebooks",
+    "parent": "N-income-creative-products",
+    "priority": 2,
+    "working": false,
+    "description": "Books & Stories"
+  },
+  {
+    "path": "creative-products/art-audio-and-entertainment",
+    "title": "Art, Audio & Entertainment",
+    "id": "N-income-creative-products--art-audio-and-entertainment",
+    "parent": "N-income-creative-products",
+    "priority": 3,
+    "working": false,
+    "description": "Art, Audio & Entertainment"
+  },
+  {
+    "path": "investing",
+    "title": "Investing",
+    "id": "N-category-investing",
+    "parent": null,
+    "priority": 5,
+    "working": false,
+    "description": "Investing"
+  },
+  {
+    "path": "investing/stocks-and-funds",
+    "title": "Stocks & Funds",
+    "id": "N-income-investing--stocks-and-funds",
+    "parent": "N-category-investing",
+    "priority": 1,
+    "working": false,
+    "description": "Stocks & Funds"
+  },
+  {
+    "path": "investing/savings-and-fixed-income",
+    "title": "Savings & Fixed Income",
+    "id": "N-income-investing--savings-and-fixed-income",
+    "parent": "N-category-investing",
+    "priority": 2,
+    "working": false,
+    "description": "Savings & Fixed Income"
+  },
+  {
+    "path": "investing/real-estate-and-alternative-investments",
+    "title": "Real Estate & Alternative Investments",
+    "id": "N-income-investing--real-estate-and-alternative-investments",
+    "parent": "N-category-investing",
+    "priority": 3,
+    "working": false,
+    "description": "Real Estate & Alternative Investments"
+  },
+  {
+    "path": "other-income",
+    "title": "Other Income",
+    "id": "N-income-other-income",
+    "parent": null,
+    "priority": 6,
+    "working": false,
+    "description": "Other Income"
+  },
+  {
+    "path": "other-income/bounties-and-competitions",
+    "title": "Bounties & Competitions",
+    "id": "N-income-other-income--bounties-and-competitions",
+    "parent": "N-income-other-income",
+    "priority": 1,
+    "working": false,
+    "description": "Bounties & Competitions"
+  },
+  {
+    "path": "other-income/rewards-and-paid-participation",
+    "title": "Rewards & Paid Participation",
+    "id": "N-income-other-income--rewards-and-paid-participation",
+    "parent": "N-income-other-income",
+    "priority": 2,
+    "working": false,
+    "description": "Rewards & Paid Participation"
+  },
+  {
+    "path": "other-income/other-opportunities",
+    "title": "Other Opportunities",
+    "id": "N-income-other-income--other-opportunities",
+    "parent": "N-income-other-income",
+    "priority": 3,
+    "working": false,
+    "description": "Other Opportunities"
+  }
+]

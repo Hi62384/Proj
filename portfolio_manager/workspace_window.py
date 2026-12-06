@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
 from .theme import GOLD, MUTED, DANGER, apply_theme, primary, danger
+from .record_icons import record_icon
+from .creation_panel import CreationPanel
 from .applications import EMPLOYMENT_NICHE
 from .contracts import CONTRACT_NICHES
 from .content_history import CONTENT_PATH
@@ -402,7 +404,9 @@ class WorkspaceWindow(QMainWindow):
         painter.drawEllipse(20, 1, 10, 10)
         painter.end()
         self._working_folder_icon = QIcon(marked)
-        self._file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+        self._niche_icons = {}
+        self._file_icon = record_icon('project')
+        self._franchise_icon = record_icon('franchise')
         self._phase_icons = {}
         for phase, symbol, color in (('working_phase_1', '1', '#526e7a'),
                                       ('working_phase_2', '2', '#3377ad'),
@@ -445,12 +449,6 @@ class WorkspaceWindow(QMainWindow):
         self.chat_label.setAccessibleName('Current project or chat')
         self.chat_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(self.chat_label)
-        self.mode = QComboBox()
-        self.mode.setAccessibleName('Global availability')
-        self.mode.addItem('AI Only (AFK)', 'afk')
-        self.mode.addItem('Human Available', 'human')
-        self.mode.activated.connect(self._set_mode)
-        header.addWidget(self.mode)
         self.resume_after_stop = QPushButton('Resume after stop')
         self.resume_after_stop.setAccessibleName('Resume after stop')
         self.resume_after_stop.setToolTip('Clear the stopped state without starting background workers.')
@@ -644,9 +642,6 @@ class WorkspaceWindow(QMainWindow):
         self.view_mode.addItem('Files', 'files')
         self.view_mode.activated.connect(self._change_view)
         layout.addWidget(self.view_mode)
-        self.portfolio_overview_button = QPushButton('Portfolio overview')
-        self.portfolio_overview_button.clicked.connect(lambda: self.select('business_portfolio/niches'))
-        layout.addWidget(self.portfolio_overview_button)
         self.tree_type_filter, self.tree_platform_filter, self.tree_match_all = self._record_filters(
             layout, 'Tree', self._apply_tree_filters)
         self.find = QLineEdit()
@@ -731,10 +726,6 @@ class WorkspaceWindow(QMainWindow):
         self.image_scroll.setWidget(self.image)
         detail = QWidget()
         details = QVBoxLayout(detail)
-        self.path_label = QLabel()
-        self.path_label.setWordWrap(True)
-        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        details.addWidget(self.path_label)
         self.project_working = QCheckBox('Working on this project')
         self.project_working.setToolTip('Mark this project for your working list. This does not start work or authorize actions.')
         self.project_working.toggled.connect(self._set_project_working)
@@ -870,6 +861,8 @@ class WorkspaceWindow(QMainWindow):
         details.addWidget(self.content_history)
         self.research_tools = QWidget()
         research_layout = QFormLayout(self.research_tools)
+        research_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        research_layout.setContentsMargins(0, 0, 0, 0)
         self.research_budget = QLineEdit(self._load_research_budget())
         self.research_budget.setAccessibleName('Budget ceiling in CAD')
         self.research_budget.setPlaceholderText('100')
@@ -898,6 +891,8 @@ class WorkspaceWindow(QMainWindow):
         integrated.setContentsMargins(0, 0, 0, 0)
         self.discovery_settings = QWidget()
         settings_form = QFormLayout(self.discovery_settings)
+        settings_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        settings_form.setContentsMargins(0, 0, 0, 0)
         self.discovery_budget = QLineEdit(self.research_budget.text())
         self.discovery_days = QLineEdit(self.project_days.text())
         self.discovery_budget.textChanged.connect(self.research_budget.setText)
@@ -905,7 +900,7 @@ class WorkspaceWindow(QMainWindow):
         settings_form.addRow('Budget ceiling (CAD)', self.discovery_budget)
         settings_form.addRow('Project day limit', self.discovery_days)
         integrated.addWidget(self.discovery_settings)
-        research_actions = QHBoxLayout()
+        research_actions = QVBoxLayout()
         self.start_research = QPushButton('Start integrated research')
         primary(self.start_research)
         self.start_research.clicked.connect(self._start_integrated_research)
@@ -1001,43 +996,22 @@ class WorkspaceWindow(QMainWindow):
         self.record_heading.setTextFormat(Qt.TextFormat.PlainText)
         self.record_heading.setWordWrap(True)
         self.record_heading.setStyleSheet(f'font-size: 20px; font-weight: 600; color: {GOLD};')
-        details.insertWidget(0, self.record_heading)
-        self.path_label.setStyleSheet(f'color: {MUTED};')
-        self.quick_actions = QWidget()
-        actions = QGridLayout(self.quick_actions)
-        actions.setContentsMargins(0, 0, 0, 0)
-        self.quick_project = QPushButton('Create Project')
-        self.quick_franchise = QPushButton('Create Franchise')
-        self.quick_research = QPushButton('Research')
-        primary(self.quick_research)
-        self.quick_manage = QPushButton('Manage Franchise')
-        primary(self.quick_manage)
-        self.quick_inbox = QPushButton('Check Communications')
-        self.quick_workers = QPushButton('Worker manager')
-        self.quick_project.clicked.connect(lambda: self._create_from_overview('project'))
-        self.quick_franchise.clicked.connect(lambda: self._create_from_overview('franchise'))
-        self.quick_research.clicked.connect(lambda: self._start_from_overview('research'))
-        self.quick_manage.clicked.connect(lambda: self._start_from_overview('manage'))
-        self.quick_inbox.clicked.connect(lambda: self._start_from_overview('communications'))
-        self.quick_workers.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
-        # Two columns preserve full labels at the minimum window width, including
-        # the wider native Windows font metrics. Long contextual actions span both.
-        for index, button in enumerate((self.quick_project, self.quick_franchise, self.quick_research,
-                                        self.quick_manage)):
-            actions.addWidget(button, index // 2, index % 2)
-        actions.addWidget(self.quick_inbox, 2, 0, 1, 2)
-        actions.addWidget(self.quick_workers, 3, 0, 1, 2)
-        actions.setColumnStretch(0, 1)
-        actions.setColumnStretch(1, 1)
-        details.insertWidget(2, self.quick_actions)
+        self.record_header = QWidget()
+        header = QHBoxLayout(self.record_header)
+        header.setContentsMargins(0, 0, 0, 0)
+        header.addWidget(self.record_heading, 1)
+        self.open_record_folder = QPushButton('Open Folder')
+        self.open_record_folder.clicked.connect(self._open_selected_folder)
+        header.addWidget(self.open_record_folder)
+        details.insertWidget(0, self.record_header)
         self.detail_tabs = QTabWidget()
         self.detail_tabs.setAccessibleName('Selected record workspace')
         self.detail_tabs.setUsesScrollButtons(True)
         self._detail_pages = {}
         layouts = {}
-        for key, title in (('overview', 'Overview'), ('research', 'Research'),
-                           ('chat', 'Chat'), ('communications', 'Messages'),
-                           ('browser', 'Browser'), ('organize', 'Create and settings')):
+        for key, title in (('progress', 'Progress'), ('overview', 'Overview'), ('chat', 'Chat'),
+                           ('create', 'Create'), ('research', 'Research'),
+                           ('communications', 'Messages'), ('browser', 'Browser'), ('organize', 'Record tools')):
             page = QScrollArea()
             page.setWidgetResizable(True)
             content = QWidget()
@@ -1055,10 +1029,37 @@ class WorkspaceWindow(QMainWindow):
         self.franchise_overview.setOpenExternalLinks(False)
         self.franchise_overview.setMinimumHeight(260)
         self.franchise_overview.hide()
+        self.franchise_status = QTextBrowser()
+        self.franchise_status.setOpenExternalLinks(True)
+        self.franchise_status.setAccessibleName('Franchise current status')
+        layouts['progress'].addWidget(self.franchise_status, 1)
         layouts['overview'].addWidget(self.franchise_overview, 1)
+        self.project_progress = QTextBrowser()
+        self.project_progress.setOpenExternalLinks(True)
+        self.project_progress.setAccessibleName('Project progress')
+        layouts['progress'].addWidget(self.project_progress, 1)
+        self.project_summary = QTextBrowser()
+        self.project_summary.setAccessibleName('Project overview')
+        layouts['overview'].addWidget(self.project_summary, 1)
+        self.creation_panel = CreationPanel(
+            self.host.research,
+            lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
+            self._share_creation_context)
+        layouts['create'].addWidget(self.creation_panel, 1)
+        self.project_work_button = QPushButton('Project work and verification…')
+        self.project_work_button.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
+        layouts['chat'].addWidget(self.project_work_button)
+        self.record_tools = QPushButton('Record tools…')
+        tools = QMenu(self.record_tools)
+        for key, label in (('research', 'Existing project research and prompts'), ('organize', 'Record settings'),
+                           ('communications', 'Messages'), ('browser', 'Browser'), ('chat', 'Legacy franchise conversations')):
+            action = tools.addAction(label)
+            action.triggered.connect(lambda checked=False, name=key: self._open_detail_tab(name))
+        self.record_tools.setMenu(tools)
+        header.addWidget(self.record_tools)
         groups = {
-            'overview': (self.project_working, self.deadline_rationale, self.private_project_panel,
-                         self.project_tabs, self.completed_detail, self.preview, self.image_scroll),
+            'progress': (self.project_working, self.deadline_rationale),
+            'overview': (self.private_project_panel, self.project_tabs, self.completed_detail, self.preview, self.image_scroll),
             'research': (self.integrated_research, self.research_tools),
             'chat': (self.conversation_panel,),
             'communications': (self.communications_panel,),
@@ -1093,11 +1094,23 @@ class WorkspaceWindow(QMainWindow):
         details.addWidget(self.detail_tabs, 1)
 
     def _open_detail_tab(self, key):
-        self.detail_tabs.setCurrentWidget(self._detail_pages[key])
+        page = self._detail_pages[key]
+        index = self.detail_tabs.indexOf(page)
+        if index < 0:
+            return
+        if not self.detail_tabs.isTabVisible(index):
+            # Legacy advanced operations remain accessible through Record tools.
+            self._tool_tab = key
+            self.detail_tabs.setTabVisible(index, True)
+        self.detail_tabs.setCurrentWidget(page)
         self._detail_tab_changed()
 
     def _detail_tab_changed(self, *_):
         current = self.detail_tabs.currentWidget()
+        if getattr(self, '_tool_tab', None) and current is not self._detail_pages[self._tool_tab]:
+            previous = self._tool_tab
+            self._tool_tab = None
+            self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[previous]), False)
         if current is self._detail_pages['chat']:
             self.conversation_panel.toggle.setChecked(True)
         elif current is self._detail_pages['communications']:
@@ -1111,90 +1124,70 @@ class WorkspaceWindow(QMainWindow):
         private = private_project_id(selection)
         current = self._current_project(selection)
         active = bool(current and current[3] != 'complete')
-        private_active = any(row['id'] == private and row['state'] != 'complete'
-                             for row in self._private_projects)
-        niche = bool(self._selected_niche(selection)) and self._tree_mode == 'projects'
-        root = selection in {'.', 'business_portfolio', 'business_portfolio/niches'}
-        create = (niche and self._is_subniche(selection)) or bool(account) or active or private_active
-        self.quick_project.setVisible(create)
-        self.quick_franchise.setVisible(create)
-        self.quick_project.setText('Create Project' if niche else 'Create Subproject')
-        self.quick_franchise.setText('Create Franchise' if niche else 'Create Subfranchise')
-        self.quick_research.setVisible((root or niche or bool(account) or
-                                       bool(active and current[3] == 'working_phase_1')) and self._tree_mode == 'projects')
-        self.quick_research.setText('Research My Idea' if account else 'Research')
-        self.quick_manage.setVisible(bool(account))
-        self.quick_inbox.setVisible(bool(account))
-        self.quick_workers.setVisible(active)
+        subniche = self._tree_mode == 'projects' and self._is_subniche(selection)
+        finished = '/completed_projects/' in selection and selection.endswith('.json')
+        files = self._tree_mode == 'files'
+        archive = self._tree_mode == 'history' and selection.endswith('.md')
+        blank = not (account or current or private or subniche or finished or files or archive)
+        self.record_header.setVisible(not blank)
+        self.open_record_folder.setVisible(bool(account or current or private or finished))
+        self.record_tools.setVisible(bool(account or current or private))
         self.franchise_overview.setVisible(bool(account))
-        availability = {'overview': True, 'research': not self.integrated_research.isHidden() or active,
-                        'chat': self.conversation_panel.scope is not None,
-                        'communications': bool(account), 'browser': bool(account),
-                        'organize': create or bool(current)}
+        self.franchise_status.setVisible(bool(account))
+        self.project_summary.setVisible(bool(current))
+        self.project_progress.setVisible(bool(current))
+        self.project_tabs.setVisible(archive)
+        if not files and (current or account or subniche or blank):
+            self.preview.hide()
+        create = subniche or bool(account) or active
+        self.creation_panel.set_scope(selection if create else None)
+        self.project_work_button.setVisible(active)
+        for model in self.host.research.available_models:
+            if self.conversation_panel.model.findText(model) < 0:
+                self.conversation_panel.model.addItem(model)
+        availability = {
+            'progress': bool(account or current),
+            'overview': bool(account or current or private or finished or files or archive),
+            'chat': active or bool(private),
+            'create': create,
+            'research': False, 'communications': False, 'browser': False, 'organize': False,
+        }
+        tool = getattr(self, '_tool_tab', None)
+        if tool and not blank and (account or current or private):
+            availability[tool] = True
+        self.detail_tabs.setVisible(not blank)
+        self.detail_tabs.setTabText(self.detail_tabs.indexOf(self._detail_pages['progress']),
+                                    'Current Status' if account else 'Progress')
         for key, visible in availability.items():
             self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[key]), visible)
         index = self.detail_tabs.currentIndex()
-        if index < 0 or not self.detail_tabs.isTabVisible(index):
-            self._open_detail_tab('overview')
+        if not blank and (index < 0 or not self.detail_tabs.isTabVisible(index)):
+            preferred = 'create' if subniche else 'progress' if account or current else 'overview'
+            self._open_detail_tab(preferred)
 
-    def _start_from_overview(self, action):
-        self._open_detail_tab('communications' if action == 'communications' else 'research')
-        if action == 'research':
-            self._start_integrated_research()
-        elif action == 'manage':
-            self._manage_account()
-        else:
-            self.communications_panel.check.click()
+    def _share_creation_context(self, selection):
+        from .management_evidence import build_evidence
+        account = account_selection_id(selection)
+        if not account:
+            return {}
+        evidence = build_evidence(self.host, account)
+        return self._review_management_evidence(evidence)
 
-    def _create_from_overview(self, kind):
-        """The primary creation action asks for a name and optional idea once."""
-        selection = self.workspace_state['selection']
-        dialog = QDialog(self)
-        dialog.setWindowTitle(self.quick_franchise.text() if kind == 'franchise' else self.quick_project.text())
-        dialog.resize(500, 260)
-        layout = QFormLayout(dialog)
-        name, idea = QLineEdit(), QPlainTextEdit()
-        name.setPlaceholderText('Name')
-        idea.setPlaceholderText('Optional idea, objective or initial instructions')
-        layout.addRow('Name', name)
-        layout.addRow('Initial idea', idea)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText('Create')
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addRow(buttons)
+    def _open_selected_folder(self):
+        from .record_folders import record_folder
         try:
-            if dialog.exec() != QDialog.DialogCode.Accepted or self.workspace_state['selection'] != selection:
-                return
-            self.creation_name.setText(name.text().strip() or ('New franchise' if kind == 'franchise' else 'Empty project'))
-            self.creation_idea.setPlainText(idea.toPlainText())
-            if kind == 'franchise':
-                ident = self._new_income_account()
-                if ident:
-                    self.select(ident.replace('-', ':', 1))
-            elif private_project_id(selection):
-                self._new_private_subproject()
-            else:
-                self._new_project(nested=self._current_project(selection) is not None,
-                                  for_account=bool(account_selection_id(selection)))
-        finally:
-            dialog.deleteLater()
+            folder = record_folder(self.host, self.workspace_state['selection'])
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                raise ValueError('Could not open the selected record folder.')
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.notice.setText(str(error))
+            self.notice.show()
 
     @staticmethod
     def _load_navigation_entries(repo):
         signature = navigation_signature(repo)
         niches = niche_entries(repo)
         return project_entries(repo, niches), history_entries(repo), completed_entries(repo), niches, signature
-
-    def _set_mode(self):
-        try:
-            self.host.coordinator.set_mode(self.mode.currentData())
-            self.notice.hide()
-        except (ValueError, OSError, RuntimeError) as error:
-            self.notice.setText(str(error)[:400])
-            self.notice.show()
-        self.sync()
-
 
 
     def _node(self, parent, name, directory, *, full=False):
@@ -1255,26 +1248,10 @@ class WorkspaceWindow(QMainWindow):
         item.setToolTip(0, item.toolTip(0) + '\nWorking marks this record for your list.')
 
     def _niche_icon(self, path, working):
-        icons = {
-            'paid-work': QStyle.StandardPixmap.SP_ComputerIcon,
-            'audience-and-content': QStyle.StandardPixmap.SP_MediaVolume,
-            'functional-products': QStyle.StandardPixmap.SP_FileDialogDetailedView,
-            'creative-products': QStyle.StandardPixmap.SP_FileDialogContentsView,
-            'investing': QStyle.StandardPixmap.SP_DriveHDIcon,
-            'other-income': QStyle.StandardPixmap.SP_DialogApplyButton,
-        }
-        category = path.removeprefix('business_portfolio/niches/').split('/')[0]
-        icon = self.style().standardIcon(icons.get(category, QStyle.StandardPixmap.SP_DirIcon))
-        if not working:
-            return icon
-        pixmap = icon.pixmap(32, 32)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QColor('white'))
-        painter.setBrush(QColor('#16835d'))
-        painter.drawEllipse(20, 1, 10, 10)
-        painter.end()
-        return QIcon(pixmap)
+        key = (PurePosixPath(path).name, bool(working))
+        if key not in self._niche_icons:
+            self._niche_icons[key] = record_icon(key[0], GOLD if working else MUTED)
+        return self._niche_icons[key]
 
     @staticmethod
     def _project_tree_details(meta, body, stage):
@@ -1342,7 +1319,7 @@ class WorkspaceWindow(QMainWindow):
                         node.setText(0, f'{title} · {count} {"project" if count == 1 else "projects"} · {"Working" if working else "Not Working"}')
                     node.setData(0, NICHE_ID_ROLE, ident)
                     node.setData(0, WORKING_ROLE, working)
-                    node.setIcon(0, self._working_folder_icon if working else self._folder_icon)
+                    node.setIcon(0, self._niche_icon(name, working))
                     node.setFlags(node.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                     node.setCheckState(0, Qt.CheckState.Checked if working else Qt.CheckState.Unchecked)
                     node.setToolTip(0, 'Working marks this niche and its parents. It does not start a worker.')
@@ -1390,7 +1367,7 @@ class WorkspaceWindow(QMainWindow):
                     if niche is None:
                         continue
                     item = QTreeWidgetItem(niche, [f"{account['title']} · {account['status']}"])
-                    item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_DriveNetIcon))
+                    item.setIcon(0, self._franchise_icon)
                     item.setData(0, ROLE, account['id'].replace('-', ':', 1))
                     item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
                     self._add_working_check(item, account['id'])
@@ -1923,11 +1900,6 @@ class WorkspaceWindow(QMainWindow):
                         self.preview.setPlainText(contents)
                     except (OSError, ValueError, RuntimeError) as error:
                         self.preview.setPlainText('Could not read folder: ' + str(error)[:240])
-            mode = self.host.control()['mode']
-            index = self.mode.findData(mode)
-            if index >= 0:
-                with QSignalBlocker(self.mode):
-                    self.mode.setCurrentIndex(index)
             for name, (node, future) in list(self._file_loads.items()):
                 if not future.done():
                     continue
@@ -1986,18 +1958,21 @@ class WorkspaceWindow(QMainWindow):
         self._sync_worker_scope(selection)
         if self.finances_action.isChecked():
             self.finances_panel.set_selection(selection)
+        self.conversation_panel.set_single_project(bool(self._current_project(selection)))
         self.conversation_panel.set_selection(selection)
         self.communications_panel.set_account(account_selection_id(selection))
         self.account_browser_panel.set_account(account_selection_id(selection))
         self.private_project_panel.set_project(private_project_id(selection))
-        label = ('Franchise' if account_selection_id(selection) else 'Private franchise project'
-                 if private_project_id(selection) else str(self.repo / selection))
-        self.path_label.setText(label)
         self._focus_tree(selection)
         self._preview(selection)
         self._refresh_integrated_research()
+        self._tool_tab = None
         self._refresh_detail_workspace()
-        self._open_detail_tab('overview')
+        if not self.detail_tabs.isHidden():
+            preferred = ('create' if self._is_subniche(selection) and self._tree_mode == 'projects'
+                         else 'progress' if account_selection_id(selection) or self._current_project(selection)
+                         else 'overview')
+            self._open_detail_tab(preferred)
         self._working_list_dirty = True
         self._sync_working_projects()
 
@@ -2016,8 +1991,7 @@ class WorkspaceWindow(QMainWindow):
                     row = current[ident]
                     value = row[5]
                     item.setData(0, WORKING_ROLE, value)
-                    item.setIcon(0, self._niche_icon(row[0], value) if self._tree_mode == 'projects'
-                                 else self._working_folder_icon if value else self._folder_icon)
+                    item.setIcon(0, self._niche_icon(row[0], value))
                     if self._tree_mode == 'niches':
                         item.setCheckState(0, Qt.CheckState.Checked if value else Qt.CheckState.Unchecked)
                     status = 'Working' if value else 'Not Working'
@@ -3204,7 +3178,20 @@ class WorkspaceWindow(QMainWindow):
                 overview.append('<p><b>' + html.escape(project.get('title', project.get('id', 'Project'))) +
                                 '</b><br>' + html.escape(str(project.get('description') or project.get('notes', ''))[:900]).replace('\n', '<br>') + '</p>')
             overview.append('<p>Full retained history, private notes, deadlines and settings are available under <b>Create and settings</b>.</p>')
-            self.franchise_overview.setHtml(''.join(overview))
+            overview = overview[:-1]
+            overview.append('<h3>Important links</h3>')
+            links = list(dict.fromkeys(url for project in outcomes for key in ('sale_links', 'marketing_links', 'other_links')
+                                       for url in project.get(key, ()) if isinstance(url, str) and
+                                       url.startswith(('https://', 'http://'))))
+            overview.extend('<p><a href="' + html.escape(url, quote=True) + '">' + html.escape(url) + '</a></p>'
+                            for url in links)
+            if not links:
+                overview.append('<p>No links recorded.</p>')
+            self.franchise_status.setHtml(''.join(overview))
+            self.franchise_overview.setHtml(
+                '<h2>' + html.escape(account['title']) + '</h2><h3>Description & purpose</h3><p>' +
+                html.escape(account['purpose'] or 'Not recorded').replace('\n', '<br>') +
+                '</p><h3>Platforms</h3><p>' + html.escape(', '.join(account['platforms']) or 'Not recorded') + '</p>')
 
     def _open_account_notes(self):
         account = self.account_choice.currentData()
@@ -3778,12 +3765,10 @@ class WorkspaceWindow(QMainWindow):
                                 + '</strong> · ' + html.escape(str(child.get('description', ''))) + '</p>')
                 snapshot = record.get('completed_record')
                 if isinstance(snapshot, str) and snapshot:
-                    rows.append('<h3>Preserved project record</h3><p>Full research, decisions, phase evidence and links saved at completion.</p>')
-                    rows.append('<pre style="white-space: pre-wrap">' + html.escape(snapshot) + '</pre>')
+                    rows.append('<p>Full research and phase evidence retained in the completion files.</p>')
                 history = record.get('completion_history', [])
                 if isinstance(history, list) and history:
-                    rows.append('<h3>Earlier completions</h3><pre style="white-space: pre-wrap">' +
-                                html.escape(json.dumps(history, indent=2, ensure_ascii=False)) + '</pre>')
+                    rows.append(f'<p>Earlier completions retained: {len(history)}</p>')
                 rows.append('<p><small>Saved completion record · remains after the work folder is deleted</small></p>')
                 self.completed_detail.setHtml(''.join(rows))
                 self.completed_detail.show()
@@ -3855,6 +3840,10 @@ class WorkspaceWindow(QMainWindow):
                     for field in ('sale_links', 'marketing_links', 'other_links'):
                         overview.extend(child.get(field, ()))
         self.project_overview.setPlainText('\n'.join(overview))
+        from .record_folders import project_panels
+        static_html, progress_html = project_panels(meta, body, archived)
+        self.project_summary.setHtml(static_html)
+        self.project_progress.setHtml(progress_html)
         work_folder = str(PurePosixPath(selection).parent / 'work') if PurePosixPath(selection).name == 'project.md' else 'Legacy file; migrate to project-folder layout for new work.'
         self.project_files.setPlainText('Project record:\n' + selection +
             '\n\nOwned work folder:\n' + work_folder +
@@ -3990,6 +3979,10 @@ class WorkspaceWindow(QMainWindow):
             widget.removeEventFilter(self)
         self._drop_targets = ()
         self.prompt_menu.clear()
+        self.record_tools.menu().clear()
+        self.creation_panel.settings = None
+        self.creation_panel.share_context = None
+        self.project_work_button.clicked.disconnect()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)

@@ -454,6 +454,12 @@ def atomic_text(path: Path, text: str):
         if name and os.path.exists(name): os.unlink(name)
 
 def build(root: Path, check: bool=False):
+    if not check:
+        try:
+            from .local_niches import initialize_niches
+        except ImportError:
+            from local_niches import initialize_niches
+        initialize_niches(root)
     data=load_portfolio(root)
     template=(root/'tools/browser_template.html').read_text(encoding='utf-8')
     outputs={root/'PROJECT_BROWSER.html':render_browser(data,template),

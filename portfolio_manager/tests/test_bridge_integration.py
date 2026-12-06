@@ -146,15 +146,16 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             cli('claim', {**key_a, 'worker_key': b['worker_key']})
         self.assertNotEqual(one['project_id'], two['project_id'])
-        self.assertEqual(cli('status')['mode'], 'afk')
+        self.assertEqual(cli('status')['mode'], 'human')
         waiting = cli('request_human', {**key_a, 'lease_token': one['lease_token'],
                        'kind': 'login', 'action': 'Fictional account sign-in',
                        'reason': 'Test manual handoff', 'scope': 'Fictional project only'})
         restarted = Coordinator(repo, database)
         self.assertEqual(restarted.snapshot()['requests'][0]['id'], waiting['id'])
-        with self.assertRaises(ValueError):
-            restarted.resolve_request(waiting['id'], 'complete')
-        restarted.set_mode('human')
+        self.assertEqual(restarted.control()['mode'], 'human')
+        with self.assertRaisesRegex(ValueError, 'matching'):
+            restarted.resolve_request(waiting['id'], 'approve')
+        self.assertEqual(restarted.snapshot()['requests'][0]['status'], 'pending')
         restarted.resolve_request(waiting['id'], 'complete')
         resumed = cli('claim', key_a)
         self.assertEqual(resumed['project_id'], one['project_id'])

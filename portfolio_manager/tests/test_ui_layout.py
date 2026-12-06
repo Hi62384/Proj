@@ -52,16 +52,16 @@ class NarrowWorkspaceTests(unittest.TestCase):
                 self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Base), QColor(SURFACE))
                 self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Text), QColor(TEXT))
                 self.assertEqual(window.palette().color(QPalette.ColorRole.Link), QColor(GOLD))
-                self.assertEqual(window.quick_research.property('pmRole'), 'primary')
+                self.assertEqual(window.creation_panel.send.property('pmRole'), 'primary')
                 self.assertEqual(window.conversation_panel.send.property('pmRole'), 'primary')
                 # Exercise the whole franchise workspace plus niche/public/private
                 # project views using the actual themed Qt widgets.
                 franchise = account.replace('-', ':', 1)
                 project = host.project_path_for_id('DEMO-001')
                 views = [(franchise, tab, f'franchise-{tab}') for tab in
-                         ('overview', 'research', 'chat', 'communications', 'browser', 'organize')]
-                views += [('business_portfolio/niches/demo', 'overview', 'niche'),
-                          (project, 'overview', 'public-project'),
+                         ('progress', 'overview', 'create', 'research', 'chat', 'communications', 'browser', 'organize')]
+                views += [(project, tab, 'public-project-' + tab) for tab in ('progress', 'overview', 'chat', 'create')]
+                views += [
                           ('private-project:' + private, 'overview', 'private-project')]
                 for selection, tab, label in views:
                     self.assertTrue(window.select(selection))

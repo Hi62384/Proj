@@ -14,6 +14,7 @@ class ConversationPanel(QWidget):
         super().__init__()
         self.conversations = conversations
         self.selection = self.scope = None
+        self.single_project = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.toggle = QPushButton('Conversations')
@@ -31,9 +32,9 @@ class ConversationPanel(QWidget):
         self.threads.setAccessibleName('Conversations for the selected record')
         self.threads.currentIndexChanged.connect(self.refresh)
         row.addWidget(self.threads, 1)
-        create = QPushButton('New conversation')
-        create.clicked.connect(self._create)
-        row.addWidget(create)
+        self.new_conversation = QPushButton('New conversation')
+        self.new_conversation.clicked.connect(self._create)
+        row.addWidget(self.new_conversation)
         content.addLayout(row)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
@@ -51,6 +52,22 @@ class ConversationPanel(QWidget):
         self.private_notice.hide()
         content.addWidget(self.private_notice)
 
+        self.model_options = QWidget()
+        model_row = QHBoxLayout(self.model_options)
+        model_row.setContentsMargins(0, 0, 0, 0)
+        self.model = QComboBox()
+        self.model.setEditable(True)
+        self.model.addItem('Codex default')
+        self.model.setAccessibleName('Project chat model')
+        self.effort = QComboBox()
+        self.effort.setAccessibleName('Project chat reasoning effort')
+        for label, value in [('Default effort', ''), ('Low', 'low'), ('Medium', 'medium'),
+                             ('High', 'high'), ('Extra high', 'xhigh')]:
+            self.effort.addItem(label, value)
+        model_row.addWidget(self.model, 1)
+        model_row.addWidget(self.effort)
+        content.addWidget(self.model_options)
+        self.model_options.hide()
         actions = QHBoxLayout()
         self.send = QPushButton('Send')
         primary(self.send)
@@ -71,6 +88,12 @@ class ConversationPanel(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         content.addWidget(self.status)
+
+    def set_single_project(self, enabled):
+        self.single_project = enabled
+        self.threads.setVisible(not enabled)
+        self.new_conversation.setVisible(not enabled)
+        self.model_options.setVisible(enabled)
 
     def set_selection(self, selection):
         if selection == self.selection:
@@ -97,6 +120,8 @@ class ConversationPanel(QWidget):
     def _reload(self, preferred=None):
         current = preferred or self.threads.currentData()
         rows = self.conversations.list(self.scope) if self.scope else []
+        if self.single_project and rows:
+            rows = [next((row for row in rows if row.get('purpose') == 'Execution planning'), rows[0])]
         with QSignalBlocker(self.threads):
             self.threads.clear()
             for thread in rows:
@@ -114,7 +139,7 @@ class ConversationPanel(QWidget):
         rows = self.conversations.messages(ident, self.scope) if ident else []
         status = rows[-1]['status'] if rows else ''
         live = status in {'queued', 'running'}
-        self.send.setEnabled(bool(ident) and not live)
+        self.send.setEnabled((bool(ident) or self.single_project) and not live)
         self.resume.setVisible(status in {'interrupted', 'failed'})
         self.rebuild.setVisible(bool(status in {'interrupted', 'failed'} and
                                      self.conversations.can_rebuild(ident, self.scope)))
@@ -152,7 +177,15 @@ class ConversationPanel(QWidget):
 
     def _send(self):
         try:
-            self.conversations.send(self.threads.currentData(), self.scope, self.message.toPlainText())
+            ident = self.threads.currentData()
+            if self.single_project:
+                ident = self.conversations.project_chat(self.selection)
+                self._reload(ident)
+            options = {}
+            if self.single_project:
+                model = self.model.currentText().strip()
+                options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
+            self.conversations.send(ident, self.scope, self.message.toPlainText(), **options)
             self.message.clear()
             self.status.clear()
             self.refresh()

@@ -404,9 +404,15 @@ class RealAccountBrowserTests(unittest.TestCase):
                     self.assertIn(address + endpoint, request['scope'])
                     self.assertEqual(site.uploads, [])
                     self.assertIsNone(coordinator.claim(worker['id']))
-                    with self.assertRaisesRegex(ValueError, 'Human Available'):
-                        coordinator.resolve_request(request['id'], 'approve')
-                    coordinator.set_mode('human')
+                    self.assertEqual(coordinator.control()['mode'], 'human')
+                    self.assertEqual(coordinator.set_mode('afk')['mode'], 'human')
+                    # Availability is not authorization. An upload must remain
+                    # parked until the owner uses the matching approval action.
+                    with self.assertRaisesRegex(ValueError, 'matching'):
+                        coordinator.resolve_request(request['id'], 'complete')
+                    self.assertEqual(coordinator.snapshot()['requests'][0]['status'], 'pending')
+                    self.assertEqual(site.uploads, [])
+                    self.assertIsNone(coordinator.claim(worker['id']))
                     coordinator.resolve_request(request['id'], 'approve')
                     resumed = coordinator.claim(worker['id'])
                     if uncertain:

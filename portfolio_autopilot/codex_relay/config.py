@@ -13,6 +13,13 @@ def data_directory() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "CodexRelay"
 
 
+def validate_model_settings(model, effort):
+    if not isinstance(model, str) or (model and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}', model)):
+        raise ValueError('Enter a valid Codex model ID.')
+    if effort not in ('', 'minimal', 'low', 'medium', 'high', 'xhigh'):
+        raise ValueError('Choose a valid Codex reasoning effort.')
+
+
 @dataclass
 class Config:
     workspace: Path = ROOT
@@ -24,6 +31,8 @@ class Config:
     port: int = 8766
     codex_binary: str = ""
     model: str = ""
+    reasoning_effort: str = ""
+    discover_models: bool = False
     windows_sandbox: str = "auto"
     execution_backend: str = 'windows'
     wsl_distribution: str = 'Ubuntu'
@@ -31,6 +40,7 @@ class Config:
     wsl_binary: str = ''
 
     def validate(self):
+        validate_model_settings(self.model, self.reasoning_effort)
         self.workspace = Path(self.workspace).resolve()
         self.data_dir = Path(self.data_dir).resolve()
         if self.repository != "Hi62384/Proj":

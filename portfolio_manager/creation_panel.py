@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -54,7 +54,9 @@ class CreationPanel(QWidget):
         options.addWidget(self.model, 1)
         options.addWidget(self.effort)
         layout.addLayout(options)
-        actions = QHBoxLayout()
+        actions = QGridLayout()
+        actions.setColumnStretch(0, 1)
+        actions.setColumnStretch(1, 1)
         self.send = QPushButton('Send')
         primary(self.send)
         self.send.clicked.connect(self._send)
@@ -70,8 +72,9 @@ class CreationPanel(QWidget):
         self.resume.clicked.connect(lambda: self._control('resume'))
         self.stop = QPushButton('Stop')
         self.stop.clicked.connect(lambda: self._control('stop'))
-        for button in (self.send, self.approve, self.revise, self.reject, self.resume, self.stop):
-            actions.addWidget(button)
+        for index, button in enumerate((self.send, self.approve, self.revise, self.reject,
+                                        self.resume, self.stop)):
+            actions.addWidget(button, index // 2, index % 2)
         layout.addLayout(actions)
         self.set_scope(None)
 

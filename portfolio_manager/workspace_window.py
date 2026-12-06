@@ -449,12 +449,6 @@ class WorkspaceWindow(QMainWindow):
         self.chat_label.setAccessibleName('Current project or chat')
         self.chat_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(self.chat_label)
-        self.mode = QComboBox()
-        self.mode.setAccessibleName('Global availability')
-        self.mode.addItem('AI Only (AFK)', 'afk')
-        self.mode.addItem('Human Available', 'human')
-        self.mode.activated.connect(self._set_mode)
-        self.mode.hide()
         self.resume_after_stop = QPushButton('Resume after stop')
         self.resume_after_stop.setAccessibleName('Resume after stop')
         self.resume_after_stop.setToolTip('Clear the stopped state without starting background workers.')
@@ -648,9 +642,6 @@ class WorkspaceWindow(QMainWindow):
         self.view_mode.addItem('Files', 'files')
         self.view_mode.activated.connect(self._change_view)
         layout.addWidget(self.view_mode)
-        self.portfolio_overview_button = QPushButton('Portfolio overview')
-        self.portfolio_overview_button.clicked.connect(lambda: self.select('business_portfolio/niches'))
-        self.portfolio_overview_button.hide()
         self.tree_type_filter, self.tree_platform_filter, self.tree_match_all = self._record_filters(
             layout, 'Tree', self._apply_tree_filters)
         self.find = QLineEdit()
@@ -735,10 +726,6 @@ class WorkspaceWindow(QMainWindow):
         self.image_scroll.setWidget(self.image)
         detail = QWidget()
         details = QVBoxLayout(detail)
-        self.path_label = QLabel()
-        self.path_label.setWordWrap(True)
-        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.path_label.hide()
         self.project_working = QCheckBox('Working on this project')
         self.project_working.setToolTip('Mark this project for your working list. This does not start work or authorize actions.')
         self.project_working.toggled.connect(self._set_project_working)
@@ -874,6 +861,8 @@ class WorkspaceWindow(QMainWindow):
         details.addWidget(self.content_history)
         self.research_tools = QWidget()
         research_layout = QFormLayout(self.research_tools)
+        research_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        research_layout.setContentsMargins(0, 0, 0, 0)
         self.research_budget = QLineEdit(self._load_research_budget())
         self.research_budget.setAccessibleName('Budget ceiling in CAD')
         self.research_budget.setPlaceholderText('100')
@@ -902,6 +891,8 @@ class WorkspaceWindow(QMainWindow):
         integrated.setContentsMargins(0, 0, 0, 0)
         self.discovery_settings = QWidget()
         settings_form = QFormLayout(self.discovery_settings)
+        settings_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        settings_form.setContentsMargins(0, 0, 0, 0)
         self.discovery_budget = QLineEdit(self.research_budget.text())
         self.discovery_days = QLineEdit(self.project_days.text())
         self.discovery_budget.textChanged.connect(self.research_budget.setText)
@@ -909,9 +900,7 @@ class WorkspaceWindow(QMainWindow):
         settings_form.addRow('Budget ceiling (CAD)', self.discovery_budget)
         settings_form.addRow('Project day limit', self.discovery_days)
         integrated.addWidget(self.discovery_settings)
-        research_actions = QGridLayout()
-        research_actions.setColumnStretch(0, 1)
-        research_actions.setColumnStretch(1, 1)
+        research_actions = QVBoxLayout()
         self.start_research = QPushButton('Start integrated research')
         primary(self.start_research)
         self.start_research.clicked.connect(self._start_integrated_research)
@@ -923,9 +912,8 @@ class WorkspaceWindow(QMainWindow):
         self.stop_research = QPushButton('Stop research')
         danger(self.stop_research)
         self.stop_research.clicked.connect(lambda: self._research_control('stop'))
-        for index, button in enumerate((self.start_research, self.manage_account_research,
-                                        self.resume_research, self.stop_research)):
-            research_actions.addWidget(button, index // 2, index % 2)
+        for button in (self.start_research, self.manage_account_research, self.resume_research, self.stop_research):
+            research_actions.addWidget(button)
         integrated.addLayout(research_actions)
         self.research_status = QLabel()
         self.research_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -1016,34 +1004,6 @@ class WorkspaceWindow(QMainWindow):
         self.open_record_folder.clicked.connect(self._open_selected_folder)
         header.addWidget(self.open_record_folder)
         details.insertWidget(0, self.record_header)
-        self.path_label.setStyleSheet(f'color: {MUTED};')
-        self.quick_actions = QWidget()
-        actions = QGridLayout(self.quick_actions)
-        actions.setContentsMargins(0, 0, 0, 0)
-        self.quick_project = QPushButton('Create Project')
-        self.quick_franchise = QPushButton('Create Franchise')
-        self.quick_research = QPushButton('Research')
-        primary(self.quick_research)
-        self.quick_manage = QPushButton('Manage Franchise')
-        primary(self.quick_manage)
-        self.quick_inbox = QPushButton('Check Communications')
-        self.quick_workers = QPushButton('Worker manager')
-        self.quick_project.clicked.connect(lambda: self._create_from_overview('project'))
-        self.quick_franchise.clicked.connect(lambda: self._create_from_overview('franchise'))
-        self.quick_research.clicked.connect(lambda: self._start_from_overview('research'))
-        self.quick_manage.clicked.connect(lambda: self._start_from_overview('manage'))
-        self.quick_inbox.clicked.connect(lambda: self._start_from_overview('communications'))
-        self.quick_workers.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
-        # Two columns preserve full labels at the minimum window width, including
-        # the wider native Windows font metrics. Long contextual actions span both.
-        for index, button in enumerate((self.quick_project, self.quick_franchise, self.quick_research,
-                                        self.quick_manage)):
-            actions.addWidget(button, index // 2, index % 2)
-        actions.addWidget(self.quick_inbox, 2, 0, 1, 2)
-        actions.addWidget(self.quick_workers, 3, 0, 1, 2)
-        actions.setColumnStretch(0, 1)
-        actions.setColumnStretch(1, 1)
-        self.quick_actions.hide()
         self.detail_tabs = QTabWidget()
         self.detail_tabs.setAccessibleName('Selected record workspace')
         self.detail_tabs.setUsesScrollButtons(True)
@@ -1172,8 +1132,6 @@ class WorkspaceWindow(QMainWindow):
         self.record_header.setVisible(not blank)
         self.open_record_folder.setVisible(bool(account or current or private or finished))
         self.record_tools.setVisible(bool(account or current or private))
-        self.quick_actions.hide()
-        self.path_label.hide()
         self.franchise_overview.setVisible(bool(account))
         self.franchise_status.setVisible(bool(account))
         self.project_summary.setVisible(bool(current))
@@ -1225,64 +1183,11 @@ class WorkspaceWindow(QMainWindow):
             self.notice.setText(str(error))
             self.notice.show()
 
-    def _start_from_overview(self, action):
-        self._open_detail_tab('communications' if action == 'communications' else 'research')
-        if action == 'research':
-            self._start_integrated_research()
-        elif action == 'manage':
-            self._manage_account()
-        else:
-            self.communications_panel.check.click()
-
-    def _create_from_overview(self, kind):
-        """The primary creation action asks for a name and optional idea once."""
-        selection = self.workspace_state['selection']
-        dialog = QDialog(self)
-        dialog.setWindowTitle(self.quick_franchise.text() if kind == 'franchise' else self.quick_project.text())
-        dialog.resize(500, 260)
-        layout = QFormLayout(dialog)
-        name, idea = QLineEdit(), QPlainTextEdit()
-        name.setPlaceholderText('Name')
-        idea.setPlaceholderText('Optional idea, objective or initial instructions')
-        layout.addRow('Name', name)
-        layout.addRow('Initial idea', idea)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText('Create')
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addRow(buttons)
-        try:
-            if dialog.exec() != QDialog.DialogCode.Accepted or self.workspace_state['selection'] != selection:
-                return
-            self.creation_name.setText(name.text().strip() or ('New franchise' if kind == 'franchise' else 'Empty project'))
-            self.creation_idea.setPlainText(idea.toPlainText())
-            if kind == 'franchise':
-                ident = self._new_income_account()
-                if ident:
-                    self.select(ident.replace('-', ':', 1))
-            elif private_project_id(selection):
-                self._new_private_subproject()
-            else:
-                self._new_project(nested=self._current_project(selection) is not None,
-                                  for_account=bool(account_selection_id(selection)))
-        finally:
-            dialog.deleteLater()
-
     @staticmethod
     def _load_navigation_entries(repo):
         signature = navigation_signature(repo)
         niches = niche_entries(repo)
         return project_entries(repo, niches), history_entries(repo), completed_entries(repo), niches, signature
-
-    def _set_mode(self):
-        try:
-            self.host.coordinator.set_mode(self.mode.currentData())
-            self.notice.hide()
-        except (ValueError, OSError, RuntimeError) as error:
-            self.notice.setText(str(error)[:400])
-            self.notice.show()
-        self.sync()
-
 
 
     def _node(self, parent, name, directory, *, full=False):
@@ -1995,11 +1900,6 @@ class WorkspaceWindow(QMainWindow):
                         self.preview.setPlainText(contents)
                     except (OSError, ValueError, RuntimeError) as error:
                         self.preview.setPlainText('Could not read folder: ' + str(error)[:240])
-            mode = self.host.control()['mode']
-            index = self.mode.findData(mode)
-            if index >= 0:
-                with QSignalBlocker(self.mode):
-                    self.mode.setCurrentIndex(index)
             for name, (node, future) in list(self._file_loads.items()):
                 if not future.done():
                     continue
@@ -2063,9 +1963,6 @@ class WorkspaceWindow(QMainWindow):
         self.communications_panel.set_account(account_selection_id(selection))
         self.account_browser_panel.set_account(account_selection_id(selection))
         self.private_project_panel.set_project(private_project_id(selection))
-        label = ('Franchise' if account_selection_id(selection) else 'Private franchise project'
-                 if private_project_id(selection) else str(self.repo / selection))
-        self.path_label.setText(label)
         self._focus_tree(selection)
         self._preview(selection)
         self._refresh_integrated_research()

@@ -69,7 +69,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIsNone(window.tree.currentItem())
             self.assertTrue(window.detail_tabs.isHidden())
             self.assertTrue(window.record_header.isHidden())
-            self.assertTrue(window.mode.isHidden())
+            self.assertFalse(hasattr(window, 'mode'))
             window._test_close()
 
     def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
@@ -85,7 +85,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window.resize(width, height)
                 self.app.processEvents()
                 self.assertLessEqual(window.minimumSizeHint().height(), height)
-                self.assertTrue(window.quick_actions.isHidden())
+                self.assertFalse(hasattr(window, 'quick_actions'))
                 for button in (window.open_record_folder, window.record_tools):
                     self.assertTrue(button.isVisible())
                     self.assertGreaterEqual(button.height(), 26)
@@ -99,7 +99,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['create'])
             self.assertTrue(window.select(project))
             self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['progress'])
-            self.assertTrue(window.quick_actions.isHidden())
+            self.assertFalse(hasattr(window, 'quick_actions'))
             self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
                               if window.detail_tabs.isTabVisible(i)], ['Progress', 'Overview', 'Chat', 'Create'])
             self.assertEqual(window.creation_panel.message.toPlainText(), '')
@@ -2764,10 +2764,10 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertEqual(search_paths(repo, '.env'), [])
                 self.assertFalse(hasattr(first, 'panel'))
                 self.assertFalse(hasattr(first, 'stop_worker'))
-                first.mode.setCurrentIndex(first.mode.findData('human'))
-                first._set_mode()
+                self.assertFalse(hasattr(first, 'mode'))
+                first.host.coordinator.set_mode('afk')  # Old clients cannot change the new policy.
                 second.sync()
-                self.assertEqual(second.mode.currentData(), 'human')
+                self.assertEqual(second.host.control()['mode'], 'human')
                 self.assertEqual(host.control()['mode'], 'human')
                 first.close()
                 self.assertIn(second.workspace_id, dashboard.workspace_windows)

@@ -295,13 +295,6 @@ class ManagerPanel(QWidget):
         title.setObjectName("managerTitle")
         row.addWidget(title)
         row.addStretch(1)
-        self.mode = QComboBox()
-        self.mode.setAccessibleName("Global operating mode")
-        self.mode.addItem("AI Only (AFK)", "afk")
-        self.mode.addItem("Human Available", "human")
-        self.mode.activated.connect(self._set_mode)
-        self.mode.setEnabled(False)
-        self.mode.hide()
         self.stop_all = _button("Stop All", self._stop_all)
         row.addWidget(self.stop_all)
         self.resume = _button("Resume scheduling", self._resume_workers)
@@ -505,10 +498,6 @@ class ManagerPanel(QWidget):
                                            if row["record_path"] == self.context_record), None)
         self._workers = {row["id"]: row for row in state.get("workers", [])}
         self._requests = {row["id"]: row for row in state.get("requests", [])}
-        mode = self.mode.findData(state.get("mode"))
-        if mode >= 0:
-            self.mode.setCurrentIndex(mode)
-        self.mode.setEnabled(mode >= 0)
         stopped = state.get("stopped") or state.get("emergency")
         self.stop_all.setEnabled(not stopped)
         self.resume.setVisible(bool(stopped))
@@ -539,9 +528,6 @@ class ManagerPanel(QWidget):
         self._update_worker_table()
         self._update_request_table()
         self._render_project()
-
-    def _set_mode(self):
-        self._act(self.coordinator.set_mode, self.mode.currentData(), success="Operating mode updated.")
 
     def _act(self, operation, *args, success="", **kwargs):
         try:
@@ -1249,7 +1235,7 @@ class ManagerPanel(QWidget):
             self.request_tip.setText(f"{len(rows)} pending human requests." if rows else "No pending human requests.")
             self.activity.setTabText(1, f"Requests ({len(rows)})" if rows else "Requests")
         else:
-            self.request_tip.setText("AI Only queues requests for later. Choose Human Available to review them.")
+            self.request_tip.setText("Owner requests are unavailable from this controller. Restart Portfolio Manager.")
             self.activity.setTabText(1, "Requests")
         self._request_selection()
 

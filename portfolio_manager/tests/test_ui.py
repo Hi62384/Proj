@@ -25,7 +25,7 @@ class CoordinatorFixture:
     def __init__(self, repo):
         self.repo = repo
         self.db_path = repo / "private-state" / "coordinator.sqlite3"
-        self.mode = "afk"
+        self.mode = "human"
         self.calls = []
         self.stopped = False
         self.emergency = False
@@ -171,7 +171,7 @@ class ManagerPanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _scope_path(self.repo, self.repo.parent)
 
-    def test_afk_manual_request_and_emergency_are_distinct_owner_controls(self):
+    def test_manual_request_and_emergency_are_distinct_owner_controls(self):
         self.assertTrue(self.panel.approve.isHidden())
         self.assertTrue(self.panel.manual_done.isHidden())
         self.assertTrue(self.panel.deny.isHidden())
@@ -182,11 +182,10 @@ class ManagerPanelTests(unittest.TestCase):
         self.assertFalse(self.panel.deny.isHidden())
         self.assertFalse(self.panel.later.isHidden())
         self.assertTrue(self.panel.approve.isHidden())
-        self.assertFalse(self.panel.manual_done.isEnabled())
+        self.assertFalse(hasattr(self.panel, 'mode'))
         self.assertIn("Fictional read-only account", self.panel.request_details.toPlainText())
-        self.panel.mode.setCurrentIndex(self.panel.mode.findData("human"))
-        self.panel.mode.activated.emit(self.panel.mode.currentIndex())
         self.wait_for(self.panel.manual_done.isEnabled)
+        self.assertNotIn(("resolve", "request-1", "complete"), self.coordinator.calls)
         self.panel.manual_done.click()
         self.assertIn(("resolve", "request-1", "complete"), self.coordinator.calls)
         self.panel.stop_all.click()

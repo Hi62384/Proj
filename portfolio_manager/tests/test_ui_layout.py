@@ -52,7 +52,7 @@ class NarrowWorkspaceTests(unittest.TestCase):
                 self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Base), QColor(SURFACE))
                 self.assertEqual(window.tree.palette().color(QPalette.ColorRole.Text), QColor(TEXT))
                 self.assertEqual(window.palette().color(QPalette.ColorRole.Link), QColor(GOLD))
-                self.assertEqual(window.quick_research.property('pmRole'), 'primary')
+                self.assertEqual(window.creation_panel.send.property('pmRole'), 'primary')
                 self.assertEqual(window.conversation_panel.send.property('pmRole'), 'primary')
                 # Exercise the whole franchise workspace plus niche/public/private
                 # project views using the actual themed Qt widgets.

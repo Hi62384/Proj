@@ -61,6 +61,8 @@ class CreationPanel(QWidget):
         self.approve = QPushButton('Approve & create')
         primary(self.approve)
         self.approve.clicked.connect(lambda: self._decide(True))
+        self.revise = QPushButton('Revise')
+        self.revise.clicked.connect(self._revise)
         self.reject = QPushButton('Reject proposal')
         danger(self.reject)
         self.reject.clicked.connect(lambda: self._decide(False))
@@ -68,7 +70,7 @@ class CreationPanel(QWidget):
         self.resume.clicked.connect(lambda: self._control('resume'))
         self.stop = QPushButton('Stop')
         self.stop.clicked.connect(lambda: self._control('stop'))
-        for button in (self.send, self.approve, self.reject, self.resume, self.stop):
+        for button in (self.send, self.approve, self.revise, self.reject, self.resume, self.stop):
             actions.addWidget(button)
         layout.addLayout(actions)
         self.set_scope(None)
@@ -101,6 +103,7 @@ class CreationPanel(QWidget):
         self.next_decision.setEnabled(self.send.isEnabled())
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
+        self.revise.setVisible(bool(self.pending))
         self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
         self.stop.setVisible(active)
         chunks = []
@@ -146,6 +149,15 @@ class CreationPanel(QWidget):
             self.refresh()
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error))
+
+    def _revise(self):
+        instructions = self.message.toPlainText().strip()
+        if not instructions:
+            self.status.setText('Describe the changes you want before revising.')
+            return
+        self._decide(False)
+        if self.pending is None:
+            self._submit('Revise the previous proposal: ' + instructions)
 
     def _decide(self, approve):
         if not self.pending or not self.selection:

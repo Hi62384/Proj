@@ -46,6 +46,8 @@ class ManagerHost:
         from .private_drafts import PrivateDrafts
 
         self.repo = Path(repo).resolve()
+        from business_portfolio.tools.local_niches import initialize_niches
+        initialize_niches(self.repo / 'business_portfolio')
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
         # Always make owner requests reviewable in the desktop application.
         # The legacy coordinator API remains available to older integrations.

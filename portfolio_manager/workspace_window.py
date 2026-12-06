@@ -1082,6 +1082,9 @@ class WorkspaceWindow(QMainWindow):
             lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
             self._share_creation_context)
         layouts['create'].addWidget(self.creation_panel, 1)
+        self.project_work_button = QPushButton('Project work and verification…')
+        self.project_work_button.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
+        layouts['chat'].addWidget(self.project_work_button)
         self.record_tools = QPushButton('Record tools…')
         tools = QMenu(self.record_tools)
         for key, label in (('research', 'Existing project research and prompts'), ('organize', 'Record settings'),
@@ -1160,7 +1163,8 @@ class WorkspaceWindow(QMainWindow):
         subniche = self._tree_mode == 'projects' and self._is_subniche(selection)
         finished = '/completed_projects/' in selection and selection.endswith('.json')
         files = self._tree_mode == 'files'
-        blank = not (account or current or private or subniche or finished or files)
+        archive = self._tree_mode == 'history' and selection.endswith('.md')
+        blank = not (account or current or private or subniche or finished or files or archive)
         self.record_header.setVisible(not blank)
         self.open_record_folder.setVisible(bool(account or current or private or finished))
         self.record_tools.setVisible(bool(account or current or private))
@@ -1170,17 +1174,18 @@ class WorkspaceWindow(QMainWindow):
         self.franchise_status.setVisible(bool(account))
         self.project_summary.setVisible(bool(current))
         self.project_progress.setVisible(bool(current))
-        self.project_tabs.setVisible(False)
+        self.project_tabs.setVisible(archive)
         if not files and (current or account or subniche or blank):
             self.preview.hide()
         create = subniche or bool(account) or active
         self.creation_panel.set_scope(selection if create else None)
+        self.project_work_button.setVisible(active)
         for model in self.host.research.available_models:
             if self.conversation_panel.model.findText(model) < 0:
                 self.conversation_panel.model.addItem(model)
         availability = {
             'progress': bool(account or current),
-            'overview': bool(account or current or private or finished or files),
+            'overview': bool(account or current or private or finished or files or archive),
             'chat': active or bool(private),
             'create': create,
             'research': False, 'communications': False, 'browser': False, 'organize': False,

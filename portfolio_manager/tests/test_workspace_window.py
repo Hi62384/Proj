@@ -69,6 +69,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIsNone(window.tree.currentItem())
             self.assertTrue(window.detail_tabs.isHidden())
             self.assertTrue(window.record_header.isHidden())
+            self.assertTrue(window.mode.isHidden())
             window._test_close()
 
     def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
@@ -91,6 +92,9 @@ class WorkspaceWindowTests(unittest.TestCase):
                     self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
                 self.assertIn('Original science videos', window.franchise_overview.toPlainText())
             window._open_detail_tab('create')
+            self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
+                              if window.detail_tabs.isTabVisible(i)], ['Current Status', 'Overview', 'Create'])
+            window.creation_panel.message.setPlainText('Research a channel idea')
             window.sync()
             self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['create'])
             self.assertTrue(window.select(project))
@@ -98,6 +102,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(window.quick_actions.isHidden())
             self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
                               if window.detail_tabs.isTabVisible(i)], ['Progress', 'Overview', 'Chat', 'Create'])
+            self.assertEqual(window.creation_panel.message.toPlainText(), '')
+            self.assertTrue(window.select(account.replace('-', ':', 1)))
+            self.assertEqual(window.creation_panel.message.toPlainText(), 'Research a channel idea')
             window._test_close()
 
     def test_research_my_idea_receives_reviewed_franchise_context(self):
@@ -2693,7 +2700,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertTrue(json.loads(childfile.read_text())['working'])
                 self.assertTrue(json.loads(parent.read_text())['working'])
                 self.assertEqual(find_item(first,'N-demo').checkState(0),Qt.CheckState.Checked)
-                self.assertEqual(find_item(first,'N-child').icon(0).cacheKey(),first._working_folder_icon.cacheKey())
+                self.assertEqual(find_item(first,'N-child').icon(0).cacheKey(),
+                                 first._niche_icon('business_portfolio/niches/demo/child', True).cacheKey())
                 deadline=perf_counter()+4
                 while (find_item(second,'N-child') is None or find_item(second,'N-child').checkState(0)!=Qt.CheckState.Checked) and perf_counter()<deadline:
                     second.sync();self.app.processEvents()

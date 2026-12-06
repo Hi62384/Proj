@@ -34,6 +34,7 @@ class ResearchJobTests(unittest.TestCase):
         ident = jobs.start_creation(selection, instructions='Research a child')
         self.assertEqual(self.terminal(jobs, selection)['status'], 'awaiting approval')
         self.assertEqual(stages, ['1a', '1b'])
+        self.assertIn('Project: Verified child', jobs.creation_history(selection)[0]['reply'])
         self.assertFalse(any(row['title'] == 'Verified child' for row in
                              load_portfolio(self.repo / 'business_portfolio')['records']))
         with self.assertRaises(ValueError):

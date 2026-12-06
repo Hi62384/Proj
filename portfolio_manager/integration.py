@@ -49,9 +49,7 @@ class ManagerHost:
         from business_portfolio.tools.local_niches import initialize_niches
         initialize_niches(self.repo / 'business_portfolio')
         self.coordinator = Coordinator(self.repo, Path(directory) / 'portfolio-manager' / 'coordinator.sqlite3')
-        # Always make owner requests reviewable in the desktop application.
-        # The legacy coordinator API remains available to older integrations.
-        self.coordinator.set_mode('human')
+        # Coordinator migrates legacy availability and always uses human mode.
         self.coordinator.recover_controller()
         self.resources = ResourceLimits(self.coordinator)
         self.graphical = GraphicalWorkers(self.coordinator, self.resources)

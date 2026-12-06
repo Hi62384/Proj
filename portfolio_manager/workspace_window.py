@@ -404,6 +404,7 @@ class WorkspaceWindow(QMainWindow):
         painter.drawEllipse(20, 1, 10, 10)
         painter.end()
         self._working_folder_icon = QIcon(marked)
+        self._niche_icons = {}
         self._file_icon = record_icon('project')
         self._franchise_icon = record_icon('franchise')
         self._phase_icons = {}
@@ -1339,7 +1340,10 @@ class WorkspaceWindow(QMainWindow):
         item.setToolTip(0, item.toolTip(0) + '\nWorking marks this record for your list.')
 
     def _niche_icon(self, path, working):
-        return record_icon(PurePosixPath(path).name, GOLD if working else MUTED)
+        key = (PurePosixPath(path).name, bool(working))
+        if key not in self._niche_icons:
+            self._niche_icons[key] = record_icon(key[0], GOLD if working else MUTED)
+        return self._niche_icons[key]
 
     @staticmethod
     def _project_tree_details(meta, body, stage):
@@ -2087,8 +2091,7 @@ class WorkspaceWindow(QMainWindow):
                     row = current[ident]
                     value = row[5]
                     item.setData(0, WORKING_ROLE, value)
-                    item.setIcon(0, self._niche_icon(row[0], value) if self._tree_mode == 'projects'
-                                 else self._working_folder_icon if value else self._folder_icon)
+                    item.setIcon(0, self._niche_icon(row[0], value))
                     if self._tree_mode == 'niches':
                         item.setCheckState(0, Qt.CheckState.Checked if value else Qt.CheckState.Unchecked)
                     status = 'Working' if value else 'Not Working'
@@ -4076,6 +4079,10 @@ class WorkspaceWindow(QMainWindow):
             widget.removeEventFilter(self)
         self._drop_targets = ()
         self.prompt_menu.clear()
+        self.record_tools.menu().clear()
+        self.creation_panel.settings = None
+        self.creation_panel.share_context = None
+        self.project_work_button.clicked.disconnect()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)

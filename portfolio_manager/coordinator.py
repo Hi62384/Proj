@@ -150,7 +150,7 @@ class Coordinator:
             db.execute('PRAGMA journal_mode=WAL')
             db.executescript(_SCHEMA)
             db.execute('INSERT OR IGNORE INTO settings(id,mode,stopped,emergency,max_workers) VALUES (1,?,0,0,?)',
-                       ('afk', max_workers))
+                       ('human', max_workers))
         with self._database(write=True) as db:
             if not db.execute('SELECT 1 FROM project_worker_start_migration WHERE id=1').fetchone():
                 db.execute('''INSERT OR IGNORE INTO project_worker_starts(project_id,first_claimed_at)
@@ -159,6 +159,11 @@ class Coordinator:
                               WHERE history.kind='claimed' AND workers.kind='background' AND history.project_id IS NOT NULL
                               GROUP BY history.project_id''')
                 db.execute('INSERT INTO project_worker_start_migration VALUES (1)')
+            # Migrate a legacy AFK setting without carrying old approvals forward.
+            if self._control(db)['mode'] != 'human':
+                db.execute("UPDATE settings SET mode='human',mode_epoch=mode_epoch+1 WHERE id=1")
+                db.execute("UPDATE requests SET status='revoked' WHERE status='approved'")
+                self._log(db, 'mode_changed', 'human')
 
     @contextmanager
     def _database(self, *, write=False):
@@ -281,7 +286,9 @@ class Coordinator:
 
     def set_mode(self, mode):
         if mode not in {'afk', 'human'}:
-            raise CoordinatorError('Choose AI Only or Human Available')
+            raise CoordinatorError('Invalid availability value')
+        # Keep the old API shape; availability is always human.
+        mode = 'human'
         with self._database(write=True) as db:
             previous = self._control(db)['mode']
             if mode != previous:

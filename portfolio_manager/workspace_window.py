@@ -909,7 +909,9 @@ class WorkspaceWindow(QMainWindow):
         settings_form.addRow('Budget ceiling (CAD)', self.discovery_budget)
         settings_form.addRow('Project day limit', self.discovery_days)
         integrated.addWidget(self.discovery_settings)
-        research_actions = QHBoxLayout()
+        research_actions = QGridLayout()
+        research_actions.setColumnStretch(0, 1)
+        research_actions.setColumnStretch(1, 1)
         self.start_research = QPushButton('Start integrated research')
         primary(self.start_research)
         self.start_research.clicked.connect(self._start_integrated_research)
@@ -921,8 +923,9 @@ class WorkspaceWindow(QMainWindow):
         self.stop_research = QPushButton('Stop research')
         danger(self.stop_research)
         self.stop_research.clicked.connect(lambda: self._research_control('stop'))
-        for button in (self.start_research, self.manage_account_research, self.resume_research, self.stop_research):
-            research_actions.addWidget(button)
+        for index, button in enumerate((self.start_research, self.manage_account_research,
+                                        self.resume_research, self.stop_research)):
+            research_actions.addWidget(button, index // 2, index % 2)
         integrated.addLayout(research_actions)
         self.research_status = QLabel()
         self.research_status.setTextFormat(Qt.TextFormat.PlainText)

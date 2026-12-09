@@ -206,6 +206,28 @@ class IntegratedCodexWorkflowTests(unittest.TestCase):
                 self.assertNotIn('original_project', prompt)
                 self.assertNotIn('body', prompt['context'])
 
+    def test_explicit_file_and_image_inputs_reach_real_protocol(self):
+        from portfolio_manager.chat_attachments import image_attachment
+        from PIL import Image
+        from io import BytesIO
+        peer = self.peer(lambda context: ('Reviewed attachments', None))
+        service = self.host.conversations
+        project = self.project['path']
+        scope = service.scope(project)
+        chat = service.create(project, 'Research')
+        png = BytesIO()
+        Image.new('RGB', (4, 3), 'red').save(png, format='PNG')
+        image = image_attachment('fixture.png', png.getvalue())
+        service.send(chat, scope, 'Review these', attachments=[
+            dict(name='notes.txt', kind='text', data='Fixture file contents'), image])
+        result = self.await_terminal(lambda: service.messages(chat, scope)[-1])
+        self.assertEqual(result['attachment_names'], ['notes.txt', 'fixture.png'])
+        request, = [params for method, params in peer.calls if method == 'turn/start']
+        self.assertEqual(request['input'][1], {'type': 'image', 'url': 'data:' + image['mime'] + ';base64,' + image['data']})
+        context = peer.prompts[0][2]
+        self.assertEqual(context['attachments'][0]['text'], 'Fixture file contents')
+        self.assertNotIn(image['data'], request['input'][0]['text'])
+
     @staticmethod
     def plan(title, source):
         return dict(title=title, body=VERIFIED_BODY + '\n' + source, deadline_days=5,

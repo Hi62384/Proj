@@ -5,6 +5,8 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMe
 
 from .conversations import PURPOSES
 from .theme import primary, danger
+from .attachment_composer import AttachmentComposer
+from .chat_attachments import attachment_label
 
 
 class ConversationPanel(QWidget):
@@ -15,6 +17,8 @@ class ConversationPanel(QWidget):
         self.conversations = conversations
         self.selection = self.scope = None
         self.single_project = False
+        self.drafts = {}
+        self._draft_key = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.toggle = QPushButton('Conversations')
@@ -30,7 +34,7 @@ class ConversationPanel(QWidget):
         row = QHBoxLayout()
         self.threads = QComboBox()
         self.threads.setAccessibleName('Conversations for the selected record')
-        self.threads.currentIndexChanged.connect(self.refresh)
+        self.threads.currentIndexChanged.connect(self._thread_changed)
         row.addWidget(self.threads, 1)
         self.new_conversation = QPushButton('New conversation')
         self.new_conversation.clicked.connect(self._create)
@@ -41,11 +45,12 @@ class ConversationPanel(QWidget):
         self.transcript.setAccessibleName('Conversation transcript')
         self.transcript.setMaximumHeight(210)
         content.addWidget(self.transcript)
-        self.message = QPlainTextEdit()
+        self.composer = AttachmentComposer()
+        self.message = self.composer.editor
         self.message.setPlaceholderText('Enter a public research or planning question')
         self.message.setAccessibleName('Conversation message')
         self.message.setMaximumHeight(85)
-        content.addWidget(self.message)
+        content.addWidget(self.composer)
         self.private_notice = QLabel('Messages here are sent to hosted Codex. Share only information you are authorized '
                                      'to disclose. Private project notes, files, and messages are not included automatically.')
         self.private_notice.setWordWrap(True)
@@ -107,7 +112,6 @@ class ConversationPanel(QWidget):
                                         'Enter a public research or planning question')
         if scope != self.scope:
             self.scope = scope
-            self.message.clear()
             self.transcript.clear()
             self.status.clear()
             self._reload()
@@ -130,6 +134,17 @@ class ConversationPanel(QWidget):
                 index = self.threads.findData(current)
                 if index >= 0:
                     self.threads.setCurrentIndex(index)
+        self._thread_changed()
+
+    def _thread_changed(self, *_):
+        key = (self.scope, 'project' if self.single_project else self.threads.currentData()) if self.scope else None
+        if key != self._draft_key:
+            if self._draft_key:
+                self.drafts[self._draft_key] = (self.message.toPlainText(), self.composer.entries())
+            self._draft_key = key
+            message, entries = self.drafts.get(key, ('', []))
+            self.message.setPlainText(message)
+            self.composer.set_entries(entries)
         self.refresh()
 
     def refresh(self):
@@ -146,7 +161,7 @@ class ConversationPanel(QWidget):
         self.stop.setVisible(live)
         chunks = []
         for row in rows:
-            chunks.append('You\n' + row['message'])
+            chunks.append('You\n' + row['message'] + attachment_label(row.get('attachment_names', [])))
             if row['status'] == 'running' and row.get('activity'):
                 chunks.append('Activity: ' + row['activity'])
             if row['reply']:
@@ -185,8 +200,13 @@ class ConversationPanel(QWidget):
             if self.single_project:
                 model = self.model.currentText().strip()
                 options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
-            self.conversations.send(ident, self.scope, self.message.toPlainText(), **options)
-            self.message.clear()
+            attachments = self.composer.entries()
+            message = self.message.toPlainText()
+            if attachments:
+                options['attachments'] = attachments
+                message = message if message.strip() else 'Review the attached materials.'
+            self.conversations.send(ident, self.scope, message, **options)
+            self.composer.clear()
             self.status.clear()
             self.refresh()
         except (OSError, ValueError) as error:

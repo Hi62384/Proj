@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPla
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
+from .attachment_composer import AttachmentComposer
+from .chat_attachments import attachment_label
 from .workspace import account_selection_id
 
 
@@ -36,11 +38,12 @@ class CreationPanel(QWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
-        self.message = QPlainTextEdit()
+        self.composer = AttachmentComposer()
+        self.message = self.composer.editor
         self.message.setPlaceholderText('Describe an idea or ask what project or franchise is worth creating.')
         self.message.setAccessibleName('Creation instructions')
         self.message.setMaximumHeight(110)
-        layout.addWidget(self.message)
+        layout.addWidget(self.composer)
         options = QHBoxLayout()
         self.model = QComboBox()
         self.model.setEditable(True)
@@ -81,11 +84,13 @@ class CreationPanel(QWidget):
     def set_scope(self, selection):
         if selection != self.selection:
             if self.selection:
-                self.drafts[self.selection] = self.message.toPlainText()
+                self.drafts[self.selection] = (self.message.toPlainText(), self.composer.entries())
             self.selection = selection
             self.pending = None
             self._last_text = None
-            self.message.setPlainText(self.drafts.get(selection, ''))
+            message, entries = self.drafts.get(selection, ('', []))
+            self.message.setPlainText(message)
+            self.composer.set_entries(entries)
             self.status.clear()
             self.transcript.clear()
         self.next_decision.setVisible(bool(account_selection_id(selection)))
@@ -111,7 +116,7 @@ class CreationPanel(QWidget):
         self.stop.setVisible(active)
         chunks = []
         for turn in history:
-            chunks.extend(('You\n' + turn['message'], 'Codex\n' + (turn['reply'] or 'Working…'),
+            chunks.extend(('You\n' + turn['message'] + attachment_label(turn.get('attachment_names', [])), 'Codex\n' + (turn['reply'] or 'Working…'),
                            turn['status'].capitalize() + ' · ' + turn['detail']))
         if active and latest.get('progress'):
             chunks.append('Codex activity\n' + latest['progress'])
@@ -128,10 +133,13 @@ class CreationPanel(QWidget):
                      'decision for sustainable growth. Propose child projects or franchises only when justified.')
 
     def _send(self):
-        self._submit(self.message.toPlainText())
+        self._submit(self.message.toPlainText(), use_attachments=True)
 
-    def _submit(self, instructions):
+    def _submit(self, instructions, *, use_attachments=False):
         selection = self.selection
+        attachments = self.composer.entries() if use_attachments else []
+        if attachments and not instructions.strip():
+            instructions = 'Review the attached materials and evaluate what to create.'
         if not selection or not instructions.strip():
             self.status.setText('Enter your instructions first.')
             return
@@ -146,8 +154,11 @@ class CreationPanel(QWidget):
                 settings['reviewed_evidence'] = reviewed
             if self.selection != selection:
                 return
+            if attachments:
+                settings['attachments'] = attachments
             self.research.start_creation(selection, instructions=instructions, **settings)
-            self.message.clear()
+            if use_attachments:
+                self.composer.clear()
             self.status.clear()
             self.refresh()
         except (OSError, ValueError, sqlite3.Error) as error:
@@ -155,12 +166,12 @@ class CreationPanel(QWidget):
 
     def _revise(self):
         instructions = self.message.toPlainText().strip()
-        if not instructions:
+        if not instructions and not self.composer.entries():
             self.status.setText('Describe the changes you want before revising.')
             return
         self._decide(False)
         if self.pending is None:
-            self._submit('Revise the previous proposal: ' + instructions)
+            self._submit('Revise the previous proposal: ' + instructions, use_attachments=True)
 
     def _decide(self, approve):
         if not self.pending or not self.selection:

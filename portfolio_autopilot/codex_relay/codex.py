@@ -413,6 +413,18 @@ class Codex:
                 "input": [{"type": "text", "text": prompt}], "approvalPolicy": "never",
                 "permissions": PROFILE,
                 "outputSchema": OUTPUT_SCHEMA}
+            images = getattr(workspace, 'image_inputs', ())
+            if images:
+                if not (self.research or self.no_workspace_tools) or len(images) > 6:
+                    raise ValueError('Image inputs require an explicit read-only chat.')
+                for image in images:
+                    if (not isinstance(image, dict) or image.get('type') != 'image' or
+                            not isinstance(image.get('url'), str) or
+                            not image['url'].startswith(('data:image/png;base64,', 'data:image/jpeg;base64,'))):
+                        raise ValueError('Invalid chat image input.')
+                if sum(len(image['url']) for image in images) > 8_001_000:
+                    raise ValueError('Chat image inputs are too large.')
+                turn_params["input"].extend(images)
             if self.config.model:
                 turn_params["model"] = self.config.model
             if self.config.reasoning_effort:

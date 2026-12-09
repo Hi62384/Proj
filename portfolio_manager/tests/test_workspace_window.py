@@ -197,20 +197,16 @@ class WorkspaceWindowTests(unittest.TestCase):
                                artifact_directory=f'.local/completed/{ident}/work')
                 (base / (ident + '.json')).write_text(json.dumps(receipt), encoding='utf-8')
             window = self._open_window(repo, root / 'state')
-            window.work_type_filter.setCurrentIndex(window.work_type_filter.findData('finished'))
+            window.visibility_filters['finite'].setChecked(False)
+            window.visibility_filters['account'].setChecked(False)
             self.assertTrue(window.select('business_portfolio/niches/demo'))
-            self.assertEqual({row[1] for row in window._working_rows(set())}, {'DEMO-090', 'DEMO-091'})
+            self.assertEqual(window._working_rows(set()), [])
             self.assertTrue(window.select(parent))
-            self.assertEqual([row[1] for row in window._working_rows(set())], ['DEMO-091'])
+            self.assertEqual(window._working_rows(set()), [])
+            receipt_item = window.tree.currentItem()
+            self.assertFalse(receipt_item.isHidden())  # parent of a matching completion
             self.assertTrue(window.select('business_portfolio/niches/other'))
-            self.assertEqual([row[1] for row in window._working_rows(set())], ['OTHER-090'])
-            window.work_platform_filter.setText('GitHub')
             self.assertEqual(window._working_rows(set()), [])
-            window.work_platform_filter.setText('YouTube')
-            window.work_priority.setCurrentText('P2')
-            self.assertEqual(window._working_rows(set()), [])
-            window.work_priority.setCurrentText('P1')
-            self.assertEqual(len(window._working_rows(set())), 1)
             selection = 'business_portfolio/completed_projects/DEMO-090.json'
             self.assertTrue(window.select(selection))
             self.assertIn('Finished fixture', window.completed_detail.toPlainText())
@@ -1342,7 +1338,6 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertNotIn('Sensitive owner task', item[5])
             host.private_drafts._update(job, status='failed', detail='Fixture failure')
             window._sync_account_tree()
-            window.work_status.setCurrentText('Blocked')
             item = next(row for row in window._working_rows(set()) if row[1] == ident)
             self.assertIn('Private draft: Failed', item[5])
             window._working_list_dirty = True
@@ -1590,11 +1585,11 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(child_item.parent().parent().data(0, ROLE), selection)
             self.assertEqual(child_item.child(0).data(0, ROLE), subsidiary_selection)
             scoped = window._working_rows({child['id']})
-            self.assertIn(subsidiary_selection, {row[2] for row in scoped})
+            self.assertNotIn(subsidiary_selection, {row[2] for row in scoped})
             self.assertIn('Overdue', child_item.text(0))
-            window.tree_type_filter.setCurrentIndex(window.tree_type_filter.findData('finite'))
-            window.tree_platform_filter.setText('Godot, GitHub')
-            window.tree_match_all.setChecked(True)
+            window.visibility_filters['account'].setChecked(False)
+            window.visibility_filters['finished'].setChecked(False)
+            self.assertTrue(child_item.child(0).isHidden())
             self.assertFalse(child_item.isHidden())
             self.assertFalse(child_item.parent().isHidden())
             self.assertFalse(child_item.parent().parent().isHidden())
@@ -1604,10 +1599,17 @@ class WorkspaceWindowTests(unittest.TestCase):
                       for i in range(window.working_projects_list.count())}
             self.assertIn(child['path'], listed)
             self.assertNotIn(unrelated, listed)
-            window.work_platform_filter.setText('itch.io')
-            window.work_platform_filter.editingFinished.emit()
-            self.assertEqual(window.working_projects_list.count(), 0)
+            window.visibility_filters['finite'].setChecked(False)
+            self.assertTrue(child_item.isHidden())
+            self.assertIn(child['path'], {window.working_projects_list.item(i).data(ROLE)
+                                         for i in range(window.working_projects_list.count())})
+            window.working_projects_list.itemClicked.emit(next(
+                window.working_projects_list.item(i) for i in range(window.working_projects_list.count())
+                if window.working_projects_list.item(i).data(ROLE) == child['path']))
             self.assertFalse(child_item.isHidden())
+            self.assertTrue(window.visibility_filters['finite'].isChecked())
+            self.assertEqual(window.tree.currentItem().data(0, ROLE), child['path'])
+            self.assertTrue(window.select(selection))
             window._test_close()
             reopened = self._open_window(repo, root / 'state')
             self.assertEqual(reopened.workspace_state['selection'], selection)
@@ -1696,7 +1698,6 @@ class WorkspaceWindowTests(unittest.TestCase):
                 'status': 'waiting', 'worker_id': 'worker-1',
                 'current_task': {'title': 'Prepare draft'}, 'checkpoint': 'Awaiting review',
                 'first_worker_claimed_at': 946684800.0}}
-            window.work_status.setCurrentText('Waiting')
             rows = window._working_rows(set())
             self.assertEqual(len(rows), 1)
             self.assertIn('Waiting', rows[0][5])
@@ -1704,8 +1705,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIn('Worker: worker-1', rows[0][5])
             self.assertIn('Checkpoint: Awaiting review', rows[0][5])
             self.assertIn('First worker claim 2000-01-01 (UTC)', rows[0][5])
-            window.work_status.setCurrentText('Queued')
-            self.assertEqual(window._working_rows(set()), [])
+
             window._test_close()
 
     def test_working_projects_prioritize_active_work_deadlines_and_active_accounts(self):
@@ -1728,15 +1728,9 @@ class WorkspaceWindowTests(unittest.TestCase):
             projects['DEMO-092'].update(title='No deadline', due_date=None)
             self.assertTrue(window.select('business_portfolio/niches'))
             rows = window._working_rows({'DEMO-090', 'DEMO-091', 'DEMO-092'})
-            self.assertEqual([row[1] for row in rows], ['DEMO-091', 'DEMO-090', 'DEMO-092', account])
+            self.assertEqual([row[1] for row in rows], ['DEMO-091', 'DEMO-090', 'DEMO-092'])
             self.assertIn('Overdue', rows[0][5])
-            self.assertIn('Active franchise', rows[-1][5])
-            window.work_status.setCurrentText('Active')
-            self.assertEqual([row[1] for row in window._working_rows({'DEMO-090'})], [account])
-            window.work_status.setCurrentText('Paused')
-            self.assertEqual([row[1] for row in window._working_rows(set())], [paused])
-            window.work_status.setCurrentText('Discontinued')
-            self.assertEqual([row[1] for row in window._working_rows(set())], [discontinued])
+            self.assertFalse({account, paused, discontinued} & {row[1] for row in rows})
             window._test_close()
 
     def test_working_projects_wrap_at_list_width_after_resize(self):
@@ -1762,16 +1756,15 @@ class WorkspaceWindowTests(unittest.TestCase):
                 row = listing.itemWidget(item)
                 label = row.findChild(QLabel, 'working_project_name')
                 bar = row.findChild(QProgressBar)
-                estimate = row.findChild(QLabel, 'working_project_estimate')
-                self.assertTrue(label.wordWrap())
-                self.assertTrue(estimate.wordWrap())
+                summary = row.findChild(QLabel, 'working_project_summary')
+                self.assertFalse(label.wordWrap())
+                self.assertIn('Phase ', summary.text())
+                self.assertIsNone(row.findChild(QLabel, 'working_project_estimate'))
                 self.assertNotIn('estimate', bar.format().casefold())
                 self.assertLessEqual(row.width(), listing.viewport().width())
                 self.assertLessEqual(bar.geometry().right(), row.width())
-                self.assertLessEqual(estimate.geometry().right(), row.width())
                 self.assertEqual(listing.horizontalScrollBar().maximum(), 0)
-                self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) +
-                                        bar.height() + estimate.heightForWidth(estimate.width()))
+                self.assertLessEqual(item.sizeHint().height(), 60)
             window._test_close()
 
     def test_account_child_completion_refreshes_parent_progress(self):
@@ -1846,12 +1839,10 @@ class WorkspaceWindowTests(unittest.TestCase):
             label, tooltip, _ = window._project_tree_details(meta, '', 'working_phase_2')
             self.assertIn('No deadline', label)
             self.assertIn('No deadline set', tooltip)
-            window.work_due.setCurrentIndex(window.work_due.findText('No deadline'))
             rows = window._working_rows(set())
             self.assertEqual([row[1] for row in rows], ['DEMO-096'])
             self.assertIn('No deadline', rows[0][5])
-            window.work_due.setCurrentIndex(window.work_due.findText('Upcoming'))
-            self.assertEqual(window._working_rows(set()), [])
+
             window._test_close()
 
     def test_nested_progress_counts_each_project_once(self):
@@ -2408,11 +2399,10 @@ class WorkspaceWindowTests(unittest.TestCase):
             project = _record(repo, 'DEMO-083').relative_to(repo).as_posix()
             window = self._open_window(repo, root / 'state')
             self.assertTrue(window.select(project))
-            window.view_mode.setCurrentIndex(window.view_mode.findData('completed'))
-            window._change_view()
+            window._change_view('completed')
             dashboard = SimpleNamespace(workspace_windows={window.workspace_id: window})
             Dashboard.show_workspace(dashboard, window.workspace_state)
-            self.assertEqual(window.view_mode.currentData(), 'projects')
+            self.assertEqual(window._tree_mode, 'projects')
             self.assertEqual(window.tree.currentItem().data(0, ROLE), project)
             self.assertEqual(window.workspace_state['selection'], project)
             item = window.tree.currentItem()
@@ -2813,8 +2803,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                     sale_urls=['https://example.org/shop'],marketing_urls=['https://example.org/post'])
                 self.assertEqual(len(read_completions(repo)),1)
                 window.sync()
-                window.view_mode.setCurrentIndex(window.view_mode.findData('completed'))
-                window._change_view()
+                window._change_view('completed')
                 window._entry_future.result(timeout=10)
                 window.sync()
                 self.assertTrue(window.select(Path(receipt['snapshot']).relative_to(repo).as_posix()))
@@ -2847,9 +2836,8 @@ class WorkspaceWindowTests(unittest.TestCase):
                 window._preview(selection)
                 self.assertFalse(window.phase_controls.isHidden())
                 self.assertEqual(window.phase_selector.currentData(), 'working_phase_2')
-                self.assertEqual([window.view_mode.itemText(i)
-                                  for i in range(window.view_mode.count())],
-                                 ['Projects', 'Finished Projects', 'Files'])
+                self.assertEqual([control.text() for control in window.visibility_filters.values()],
+                                 ['Show franchises', 'Show projects', 'Show finished projects'])
                 window.phase_selector.setCurrentIndex(window.phase_selector.findData('working_phase_3'))
                 from PySide6.QtWidgets import QMessageBox
                 with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
@@ -2903,10 +2891,9 @@ class WorkspaceWindowTests(unittest.TestCase):
                                          on_close=lambda _: None)
                 self.assertNotIn('architecture.html', [name for name, _ in project_entries(repo)])
                 # Browse ordinary files through a separate view.
-                self.assertEqual([window.view_mode.itemText(i) for i in range(window.view_mode.count())],
-                                 ['Projects', 'Finished Projects', 'Files'])
-                window.view_mode.setCurrentIndex(window.view_mode.findData('files'))
-                window._change_view()
+                self.assertEqual([control.text() for control in window.visibility_filters.values()],
+                                 ['Show franchises', 'Show projects', 'Show finished projects'])
+                window._change_view('files')
                 deadline = perf_counter() + 3
                 while window._file_loads and perf_counter() < deadline:
                     window.sync()

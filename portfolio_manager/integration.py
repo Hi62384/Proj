@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import secrets
 import threading
-from .workspace import ChatWorkspaces, account_selection_id, context_path
+from .workspace import ChatWorkspaces, account_completion_selection, account_selection_id, context_path
 from business_portfolio.tools.build_browser import project_record_path, project_niche_folder
 
 
@@ -113,7 +113,7 @@ class ManagerHost:
     def context_info(self, workspace):
         from .private_projects import private_project_id
 
-        if private_project_id(workspace['selection']):
+        if private_project_id(workspace['selection']) or account_completion_selection(workspace['selection']):
             return {'kind': 'private_project', 'notice': 'Review this work in the local Portfolio Manager window.'}
         account_id = account_selection_id(workspace['selection'])
         if account_id:

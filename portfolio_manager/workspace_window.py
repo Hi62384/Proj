@@ -24,7 +24,7 @@ from .applications import EMPLOYMENT_NICHE
 from .contracts import CONTRACT_NICHES
 from .content_history import CONTENT_PATH
 from .private_projects import STATES as PRIVATE_PROJECT_STATES, private_project_id
-from .workspace import account_selection_id, context_path
+from .workspace import account_selection_id, account_completion_selection, context_path
 from business_portfolio.tools.project_ownership import account_owner
 from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
 from business_portfolio.tools.income_models import income_model, display_phase, PRODUCT
@@ -369,6 +369,8 @@ class WorkspaceWindow(QMainWindow):
         self._project_entries = []
         self._account_rows = []
         self._private_projects = []
+        self._account_completions = []
+        self._account_completion_revision = None
         self._private_draft_states = {}
         self._account_overview_revision = None
         self._next_account_check = 0.0
@@ -394,7 +396,7 @@ class WorkspaceWindow(QMainWindow):
         self._tree_mode = 'projects'
         self._navigation_settings = QSettings(str(self.host.coordinator.db_path.parent / 'navigation.ini'),
                                               QSettings.Format.IniFormat)
-        self._expanded_records = set()
+        self._expanded_records = set(self._navigation_settings.value('expanded/' + self.workspace_id, [], type=list))
         self._file_loads = {}
         self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
         marked = self._folder_icon.pixmap(32, 32)
@@ -681,6 +683,8 @@ class WorkspaceWindow(QMainWindow):
         self.tree.setIndentation(14)
         self.tree.itemSelectionChanged.connect(self._select_file)
         self.tree.itemExpanded.connect(self._expand)
+        self.tree.itemExpanded.connect(self._remember_expansion)
+        self.tree.itemCollapsed.connect(self._remember_expansion)
         self.tree.itemChanged.connect(self._niche_working_changed)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_context_menu)
@@ -1144,7 +1148,7 @@ class WorkspaceWindow(QMainWindow):
         current = self._current_project(selection)
         active = bool(current and current[3] != 'complete')
         subniche = self._tree_mode == 'projects' and self._is_subniche(selection)
-        finished = '/completed_projects/' in selection and selection.endswith('.json')
+        finished = bool(account_completion_selection(selection) or ('/completed_projects/' in selection and selection.endswith('.json')))
         files = self._tree_mode == 'files'
         archive = self._tree_mode == 'history' and selection.endswith('.md')
         blank = not (account or current or private or subniche or finished or files or archive)
@@ -1379,10 +1383,20 @@ class WorkspaceWindow(QMainWindow):
                 label += ' · Blocked'
         return label, tooltip, ('finished' if stage == 'complete' else 'finite', _project_platforms(meta))
 
+    def _remember_expansion(self, item):
+        if self._tree_mode != 'projects' or self._search_view:
+            return
+        selection = item.data(0, ROLE)
+        if isinstance(selection, str):
+            if item.isExpanded():
+                self._expanded_records.add(selection)
+            else:
+                self._expanded_records.discard(selection)
+
     def _root_node(self):
         if self._tree_mode == 'projects' and not self._search_view:
             pending = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
-            if pending:
+            if pending and self._entries_ready:
                 self._expanded_records = set()
                 for item in pending:
                     if item.isExpanded():
@@ -1580,6 +1594,21 @@ class WorkspaceWindow(QMainWindow):
                     item = self._node(parent or finished_root, name, False)
                     finished_items[receipt.get('id')] = item
                     finished_records[receipt.get('id')] = receipt
+                for receipt in self._account_completions:
+                    ident = receipt['id']
+                    owner = receipt['account_id']
+                    if ident in records or ident in finished_items or owner not in account_items:
+                        continue
+                    selection = 'account-completed:' + owner.removeprefix('account-') + ':' + ident
+                    if not account_completion_selection(selection):
+                        continue
+                    item = QTreeWidgetItem(account_items[owner], [str(receipt.get('title') or ident), '100%', receipt.get('due_date') or 'Not set'])
+                    item.setIcon(0, self._phase_icons['complete'])
+                    item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
+                    item.setData(0, ROLE, selection)
+                    item.setData(0, RECORD_FILTER_ROLE, ('finished', _project_platforms({k: v for k, v in receipt.items() if v is not None})))
+                    finished_items[ident] = item
+                    finished_records[ident] = receipt
                 for ident, item in finished_items.items():
                     receipt = finished_records[ident]
                     parent_id = receipt.get('parent_id') or receipt.get('parent_project')
@@ -1860,7 +1889,7 @@ class WorkspaceWindow(QMainWindow):
     def reveal_selected_project(self):
         """When opening a project workspace, show its actual tree selection."""
         selection = self.workspace_state.get('selection') if self.workspace_state else None
-        if not (account_selection_id(selection) or private_project_id(selection) or self._current_project(selection) or
+        if not (account_selection_id(selection) or private_project_id(selection) or account_completion_selection(selection) or self._current_project(selection) or
                 (selection and selection.startswith('business_portfolio/completed_projects/'))):
             return
         if self.worker_manager_action.isChecked():
@@ -3220,7 +3249,12 @@ class WorkspaceWindow(QMainWindow):
         if draft_states != self._private_draft_states:
             self._private_draft_states = draft_states
             self._working_list_dirty = True
-        records_changed = rows != self._account_rows or private != self._private_projects
+        completion_revision = self.host.income_accounts.completion_revision()
+        completed_changed = completion_revision != self._account_completion_revision
+        if completed_changed:
+            self._account_completions = self.host.income_accounts.completion_records()
+            self._account_completion_revision = completion_revision
+        records_changed = rows != self._account_rows or private != self._private_projects or completed_changed
         if records_changed:
             self._account_rows = rows
             self._private_projects = private
@@ -3845,7 +3879,7 @@ class WorkspaceWindow(QMainWindow):
             self.record_heading.setText(heading)
 
     def _refresh_preview_if_changed(self, selection):
-        if account_selection_id(selection) or private_project_id(selection):
+        if account_selection_id(selection) or private_project_id(selection) or account_completion_selection(selection):
             return
         try:
             path = context_path(self.repo, selection)
@@ -3859,6 +3893,56 @@ class WorkspaceWindow(QMainWindow):
             signature = None
         if signature != self._preview_signature:
             self._preview(selection)
+
+    def _show_completion(self, record, ident):
+        self._set_workspace_label(record.get('title'))
+        title = html.escape(str(record.get('title', ident)))
+        description = html.escape(str(record.get('description', 'No description provided.')))
+        rows = [f'<h2>{title}</h2><p>{description}</p>']
+        metadata = [
+            ('Finished', str(record.get('completed_at', ''))[:10]),
+            ('Original deadline', record.get('due_date')),
+            ('Deadline timezone', record.get('deadline_timezone')),
+            ('Priority', record.get('priority')),
+            ('Platforms', ', '.join(dict.fromkeys(_project_platforms(record)))),
+            ('Retained artifacts', record.get('artifact_directory')),
+            ('Recoverable project', record.get('recovery_project')),
+        ]
+        rows.append('<p>' + '<br>'.join('<strong>' + html.escape(label) + ':</strong> ' +
+                    html.escape(str(value)) for label, value in metadata if value) + '</p>')
+        for heading, field in (('Where to buy or download', 'sale_links'),
+                               ('Where it is marketed', 'marketing_links'),
+                               ('Other useful links', 'other_links')):
+            links = record.get(field, [])
+            if not isinstance(links, list):
+                continue
+            safe = [str(link) for link in links if isinstance(link, str)
+                    and link.startswith(('https://', 'http://'))]
+            if not safe and record.get('income_model', PRODUCT) != PRODUCT:
+                continue  # No invented sale or marketing link for private income.
+            rows.append(f'<h3>{heading}</h3>')
+            if safe:
+                rows.extend(f'<p><a href="{html.escape(link, quote=True)}">{html.escape(link)}</a></p>'
+                            for link in safe)
+            else:
+                rows.append('<p>Not recorded.</p>')
+        if record.get('outcome_evidence'):
+            proof = record['outcome_evidence']
+            rows.append('<h3>Initial scope verification</h3><p>' + html.escape(str(record.get('completion_scope', ''))) + '</p>')
+            rows.append('<p>Sanitized evidence reference: ' + html.escape(str(proof.get('path', ''))) + '</p>')
+        for child in record.get('completed_children', ()):
+            rows.append('<p><strong>' + html.escape(str(child.get('title', child.get('id', ''))))
+                        + '</strong> · ' + html.escape(str(child.get('description', ''))) + '</p>')
+        snapshot = record.get('completed_record')
+        if isinstance(snapshot, str) and snapshot:
+            rows.append('<p>Full research and phase evidence retained in the completion files.</p>')
+        history = record.get('completion_history', [])
+        if isinstance(history, list) and history:
+            rows.append(f'<p>Earlier completions retained: {len(history)}</p>')
+        rows.append('<p><small>Saved completion record · remains after the work folder is deleted</small></p>')
+        self.completed_detail.setHtml(''.join(rows))
+        self.completed_detail.show()
+        self.preview.hide()
 
     def _preview(self, selection):
         self._set_workspace_label()
@@ -3885,6 +3969,15 @@ class WorkspaceWindow(QMainWindow):
             self.preview.hide()
             self._preview_signature = None
             return
+        completion = account_completion_selection(selection)
+        if completion:
+            self._preview_signature = None
+            record = self.host.income_accounts.completion_record(*completion)
+            if record:
+                self._show_completion(record, completion[1])
+            else:
+                self.preview.setPlainText('The retained completion is unavailable.')
+            return
         try:
             path = context_path(self.repo, selection)
             stat = path.stat()
@@ -3898,54 +3991,7 @@ class WorkspaceWindow(QMainWindow):
                 record = json.loads(path.read_text(encoding='utf-8'))
                 if record.get('project_phase') != 'complete' or record.get('id') != path.stem:
                     raise ValueError('Invalid completion receipt.')
-                self._set_workspace_label(record.get('title'))
-                title = html.escape(str(record.get('title', path.stem)))
-                description = html.escape(str(record.get('description', 'No description provided.')))
-                rows = [f'<h2>{title}</h2><p>{description}</p>']
-                metadata = [
-                    ('Finished', str(record.get('completed_at', ''))[:10]),
-                    ('Original deadline', record.get('due_date')),
-                    ('Deadline timezone', record.get('deadline_timezone')),
-                    ('Priority', record.get('priority')),
-                    ('Platforms', ', '.join(dict.fromkeys(_project_platforms(record)))),
-                    ('Retained artifacts', record.get('artifact_directory')),
-                    ('Recoverable project', record.get('recovery_project')),
-                ]
-                rows.append('<p>' + '<br>'.join('<strong>' + html.escape(label) + ':</strong> ' +
-                            html.escape(str(value)) for label, value in metadata if value) + '</p>')
-                for heading, field in (('Where to buy or download', 'sale_links'),
-                                       ('Where it is marketed', 'marketing_links'),
-                                       ('Other useful links', 'other_links')):
-                    links = record.get(field, [])
-                    if not isinstance(links, list):
-                        continue
-                    safe = [str(link) for link in links if isinstance(link, str)
-                            and link.startswith(('https://', 'http://'))]
-                    if not safe and record.get('income_model', PRODUCT) != PRODUCT:
-                        continue  # No invented sale or marketing link for private income.
-                    rows.append(f'<h3>{heading}</h3>')
-                    if safe:
-                        rows.extend(f'<p><a href="{html.escape(link, quote=True)}">{html.escape(link)}</a></p>'
-                                    for link in safe)
-                    else:
-                        rows.append('<p>Not recorded.</p>')
-                if record.get('outcome_evidence'):
-                    proof = record['outcome_evidence']
-                    rows.append('<h3>Initial scope verification</h3><p>' + html.escape(str(record.get('completion_scope', ''))) + '</p>')
-                    rows.append('<p>Sanitized evidence reference: ' + html.escape(str(proof.get('path', ''))) + '</p>')
-                for child in record.get('completed_children', ()):
-                    rows.append('<p><strong>' + html.escape(str(child.get('title', child.get('id', ''))))
-                                + '</strong> · ' + html.escape(str(child.get('description', ''))) + '</p>')
-                snapshot = record.get('completed_record')
-                if isinstance(snapshot, str) and snapshot:
-                    rows.append('<p>Full research and phase evidence retained in the completion files.</p>')
-                history = record.get('completion_history', [])
-                if isinstance(history, list) and history:
-                    rows.append(f'<p>Earlier completions retained: {len(history)}</p>')
-                rows.append('<p><small>Saved completion record · remains after the work folder is deleted</small></p>')
-                self.completed_detail.setHtml(''.join(rows))
-                self.completed_detail.show()
-                self.preview.hide()
+                self._show_completion(record, path.stem)
                 return
             suffix = path.suffix.lower()
             size = path.stat().st_size
@@ -4142,6 +4188,8 @@ class WorkspaceWindow(QMainWindow):
                 event.ignore()
                 return
         self._closing = True
+        self._navigation_settings.setValue('expanded/' + self.workspace_id, sorted(self._expanded_records))
+        self._navigation_settings.sync()
         self._sync.stop()
         if self.worker_manager_panel is not None:
             self.worker_manager_panel.shutdown()

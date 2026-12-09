@@ -72,6 +72,33 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertFalse(hasattr(window, 'mode'))
             window._test_close()
 
+    def test_finished_franchise_project_preserves_only_required_ancestors(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-090')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Parent franchise')
+            sibling = window.host.income_accounts.create('N-demo', 'Unrelated franchise')
+            window.host.income_accounts.record_event(account, 'completed:DEMO-099', 'project_completed', {
+                'id': 'DEMO-099', 'title': 'Retained deliverable', 'project_phase': 'complete',
+                'description': 'Finished example', 'completed_at': '2026-12-01', 'niche_id': 'N-demo'})
+            window._sync_account_tree()
+            window.tree_visibility['finite'].setChecked(False)
+            window.tree_visibility['account'].setChecked(False)
+            window.tree_visibility['finished'].setChecked(True)
+            def find(title):
+                return window.tree.findItems(title, Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)[0]
+            self.assertFalse(find('Parent franchise').isHidden())
+            self.assertTrue(find('Unrelated franchise').isHidden())
+            self.assertTrue(find('Fictional DEMO-090').isHidden())
+            finished = find('Retained deliverable')
+            self.assertFalse(finished.isHidden())
+            self.assertTrue(window.select(finished.data(0, ROLE)))
+            self.assertIn('Finished example', window.completed_detail.toPlainText())
+            self.assertFalse(window.completed_detail.isHidden())
+            self.assertNotIn('Delete project…', dict(window._context_actions('business_portfolio/niches/demo')))
+            window._test_close()
+
     def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

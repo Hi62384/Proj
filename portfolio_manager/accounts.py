@@ -223,6 +223,35 @@ class Accounts:
                       THEN json_extract(h.payload, '$.revision') ELSE NULL END=p.revision
                 ORDER BY h.created_at DESC, h.event_id''', (ident,))]
 
+    def completion_revision(self):
+        with self.coordinator._database() as db:
+            row = db.execute("SELECT COUNT(*) AS count, MAX(rowid) AS latest FROM income_account_history WHERE kind='project_completed'").fetchone()
+            return row['count'], row['latest']
+
+    def completion_records(self):
+        """Tree metadata only; do not expose full retained work to the UI poll."""
+        with self.coordinator._database() as db:
+            rows = db.execute("""SELECT account_id, payload FROM income_account_history
+                WHERE kind='project_completed' AND json_valid(payload) ORDER BY created_at DESC,event_id""")
+            result, seen = [], set()
+            for row in rows:
+                record = json.loads(row['payload'])
+                ident = record.get('id')
+                if ident in seen or not isinstance(ident, str):
+                    continue
+                seen.add(ident)
+                result.append(dict({key: record.get(key) for key in ('id', 'title', 'parent_id', 'parent_project',
+                    'niche_id', 'niche_path', 'platforms_supported', 'platforms_proposed', 'platform_tags', 'due_date', 'completed_at')},
+                    account_id=row['account_id']))
+            return result
+
+    def completion_record(self, account, project):
+        with self.coordinator._database() as db:
+            row = db.execute("""SELECT payload FROM income_account_history WHERE account_id=?
+                AND kind='project_completed' AND json_valid(payload) AND json_extract(payload, '$.id')=?
+                ORDER BY created_at DESC,event_id LIMIT 1""", (account, project)).fetchone()
+            return json.loads(row['payload']) if row else None
+
     def all_completed_projects(self):
         """Load retained completions for active accounts in one database read."""
         with self.coordinator._database() as db:

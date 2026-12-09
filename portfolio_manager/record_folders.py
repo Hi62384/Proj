@@ -6,7 +6,7 @@ import re
 
 from business_portfolio.tools.income_models import display_phase
 from .project_lifecycle import project_phase
-from .workspace import account_selection_id, context_path
+from .workspace import account_selection_id, account_completion_selection, context_path
 
 
 def record_folder(host, selection):
@@ -14,6 +14,16 @@ def record_folder(host, selection):
     from .runner import _ensure_private_dir
     account = account_selection_id(selection)
     private = private_project_id(selection)
+    completed = account_completion_selection(selection)
+    if completed:
+        from .runner import _ordinary_directory
+        owner, ident = completed
+        if not host.income_accounts.completion_record(owner, ident):
+            raise ValueError('The retained completion is unavailable.')
+        root = host.repo / 'business_portfolio' / '.local' / 'account_completions' / ident / 'original'
+        if all(_ordinary_directory(p) for p in (root, root.parent, root.parent.parent, root.parent.parent.parent)):
+            return root
+        raise ValueError('No retained work folder is available for this completed project.')
     if account:
         if not host.income_accounts.get(account):
             raise ValueError('The franchise is unavailable.')

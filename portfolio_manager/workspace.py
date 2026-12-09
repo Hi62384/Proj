@@ -277,9 +277,10 @@ class ChatWorkspaces:
         repo = self.coordinator.repo
         account_id = account_selection_id(selection)
         private_id = private_project_id(selection)
-        if private_id and client is not None:
+        completion = account_completion_selection(selection)
+        if (private_id or completion) and client is not None:
             raise ValueError('Select private account work in the local Portfolio Manager window.')
-        relative = selection if account_id or private_id else context_path(repo, selection).relative_to(repo).as_posix()
+        relative = selection if account_id or private_id or completion else context_path(repo, selection).relative_to(repo).as_posix()
         with self.coordinator._database(write=True) as db:
             row = db.execute('SELECT * FROM chat_workspaces WHERE id=?', (ident,)).fetchone()
             if not row or (client is not None and client != row['client']):
@@ -290,6 +291,12 @@ class ChatWorkspaces:
                 table = db.execute("SELECT 1 FROM sqlite_master WHERE name='income_accounts'").fetchone()
                 if not table or not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account_id,)).fetchone():
                     raise ValueError('The ongoing account is unavailable.')
+            if completion:
+                owner, project = completion
+                if not db.execute("""SELECT 1 FROM income_account_history WHERE account_id=?
+                    AND kind='project_completed' AND json_valid(payload)
+                    AND json_extract(payload, '$.id')=?""", (owner, project)).fetchone():
+                    raise ValueError('The retained account project is unavailable.')
             if private_id:
                 table = db.execute("SELECT 1 FROM sqlite_master WHERE name='private_account_projects'").fetchone()
                 if not table or not db.execute('SELECT 1 FROM private_account_projects WHERE id=?',
@@ -310,3 +317,11 @@ class ChatWorkspaces:
 def account_selection_id(selection):
     if isinstance(selection, str) and re.fullmatch(r'account:[0-9a-f]{32}', selection):
         return selection.replace(':', '-', 1)
+
+
+def account_completion_selection(selection):
+    if isinstance(selection, str):
+        match = re.fullmatch(r'account-completed:([0-9a-f]{32}):([A-Z][A-Z0-9_-]*-[0-9]{3,})', selection)
+        if match:
+            return 'account-' + match[1], match[2]
+    return None

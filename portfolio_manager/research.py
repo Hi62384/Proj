@@ -211,12 +211,14 @@ class ResearchJobs:
         return self._start(selection, request, run_id=run_id)
 
     def start_creation(self, selection, *, instructions, budget='100', days=21, reviewed_evidence=None,
-                       model_choice='', effort='', intent='auto'):
+                       model_choice='', effort='', intent='auto', attachments=()):
         """Research child records without granting permission to materialize them."""
         from portfolio_autopilot.codex_relay.config import validate_model_settings
         validate_model_settings(model_choice, effort)
         if intent not in {'auto', 'chat', 'project', 'franchise', 'decision'}:
             raise ValueError('Choose a supported creation intent.')
+        if not instructions.strip() and attachments:
+            instructions = 'Please inspect the attached files.'
         self._validate_request(instructions, budget, days)
         from .accounts import Accounts
         account_id = account_selection_id(selection)
@@ -266,7 +268,12 @@ class ResearchJobs:
             for row in history[-10:]
             if not SENSITIVE_TEXT.search(row['message'] + row['reply'])
         ]
-        return self._start(selection, request)
+        ident = uuid4().hex
+        from .chat_artifacts import capture_inputs
+        if attachments:
+            request['attachments'] = capture_inputs(self.coordinator, selection, ident, attachments)
+        request['chat_artifacts'] = True
+        return self._start(selection, request, run_id=ident)
 
     def creation_history(self, selection):
         with self.coordinator._database() as db:
@@ -305,8 +312,13 @@ class ResearchJobs:
             history.append(dict(id=row['id'], message=request['instructions'], reply=report,
                                 status=row['status'], detail=row['detail'], stage=row['stage'],
                                 intent=request.get('intent', 'auto'), model_choice=request.get('model_choice', ''),
-                                effort=request.get('effort', '')))
+                                effort=request.get('effort', ''),
+                                files=self._chat_files(selection, row['id']) if request.get('chat_artifacts') else []))
         return history
+
+    def _chat_files(self, selection, ident):
+        from .chat_artifacts import ChatArtifacts
+        return ChatArtifacts(self.coordinator, selection, ident).files()
 
     def decide_creation(self, selection, ident, approve):
         """Approve or reject exactly the verified proposal shown to the owner."""
@@ -417,13 +429,17 @@ class ResearchJobs:
     def private_draft_turn(self, ident, stage, prompt, stop, emit, save_thread):
         return self._runtime_turn(prompt, stop, emit, save_thread, private_draft=True)
 
-    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort=''):
+    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort='',
+                           selection=None, turn_id=None, attachments=(), project_work=False):
         if not isinstance(conversation, str) or not re.fullmatch('[0-9a-f]{32}', conversation):
             raise ValueError('Invalid conversation runtime identity.')
         owner = self.coordinator.db_path.parent.resolve().as_uri()
         key = uuid5(NAMESPACE_URL, owner + '/' + conversation).hex
+        from .chat_artifacts import ChatArtifacts
+        artifacts = ChatArtifacts(self.coordinator, selection, turn_id, attachments) if selection and turn_id else None
         return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id,
-                                  model_choice=model_choice, effort=effort)
+                                  model_choice=model_choice, effort=effort, discover_models=artifacts is not None,
+                                  artifacts=artifacts, project_work=project_work)
 
     @staticmethod
     @contextmanager
@@ -442,7 +458,7 @@ class ResearchJobs:
             yield
 
     def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None, private_draft=False,
-                      model_choice='', effort='', discover_models=False):
+                      model_choice='', effort='', discover_models=False, artifacts=None, project_work=False):
         private = self.coordinator.db_path.parent
         if private.resolve().is_relative_to(self.repo):
             raise ValueError('Integrated research requires private controller storage outside the repository.')
@@ -456,14 +472,26 @@ class ResearchJobs:
                     file.write('Private draft only. Do not perform public research.\n' if private_draft else
                                'Public research only. Return results through the conversation.\n')
             staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
-            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not private_draft,
+            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not private_draft and not project_work,
                                                                         no_workspace_tools=private_draft))
             with runner.session(staged, stop, conversation=conversation) as config:
                 config.model = model_choice or config.model
                 config.reasoning_effort = effort or config.reasoning_effort
                 config.discover_models = discover_models
-                return runner._turn(config, prompt, SimpleNamespace(paths=()), stop, emit, save_thread,
-                                    thread_id=thread_id)
+                restricted = SimpleNamespace(paths=())
+                if artifacts:
+                    from .chat_artifacts import OUTPUT_TOOL
+                    restricted = SimpleNamespace(paths=(), input_items=artifacts.input_items(),
+                        extra_tools={'portfolio_chat_output': OUTPUT_TOOL},
+                        call_extra=lambda name, args: artifacts.output(args))
+                if project_work:
+                    from .chat_work import ProjectChatWork
+                    work = ProjectChatWork(self.coordinator, artifacts.selection, stop, workspace,
+                                           distribution=config.wsl_distribution if config.execution_backend == 'wsl' else None)
+                    restricted.call = work.call
+                    restricted.tool = work.tool
+                    restricted.project_chat = True
+                return runner._turn(config, prompt, restricted, stop, emit, save_thread, thread_id=thread_id)
 
     def _prompt(self, request, draft=None):
         if request.get('intent') == 'chat':
@@ -654,9 +682,12 @@ class ResearchJobs:
                          'Researching public sources' if stage == '1a' else 'Checking the draft in a separate conversation')
             save = lambda thread: self._update(ident, **{thread_field: thread})
             if request.get('approval_required') and self.turn == self._official_turn:
+                from .chat_artifacts import ChatArtifacts
+                artifacts = ChatArtifacts(self.coordinator, selection, ident, request.get('attachments', ()))
                 answer = self._runtime_turn(self._prompt(request, draft), stop, emit, save,
                                             model_choice=request.get('model_choice', ''),
-                                            effort=request.get('effort', ''), discover_models=True)
+                                            effort=request.get('effort', ''), discover_models=True,
+                                            artifacts=artifacts)
             else:
                 answer = self.turn(ident, stage, self._prompt(request, draft), stop, emit, save)
         if stop.is_set():

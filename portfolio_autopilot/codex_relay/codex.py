@@ -367,6 +367,8 @@ class Codex:
             configuration = overrides()
             policy = POLICY
             extra_tools = getattr(workspace, 'extra_tools', {})
+            if self.research or self.no_workspace_tools:
+                extra_tools = {name: tool for name, tool in extra_tools.items() if name == 'portfolio_chat_output' and not self.no_workspace_tools}
             if extra_tools and not self.research:
                 policy += ("\nThe host may expose a task-specific proposal tool. Use it within its schema only "
                            "to prepare an exact owner review. A proposal grants no external permissions.\n")
@@ -396,6 +398,13 @@ class Codex:
                           'No web search, file tools, shell commands, external communications, '
                           'account actions, purchases, or permission changes are available. '
                           'Return the draft through the supplied response schema.')
+            if 'portfolio_chat_output' in extra_tools:
+                policy += ('\nYou may use only the additional portfolio_chat_output tool to create local UTF-8 reply attachments. '
+                           'This does not authorize an official project record, external action, or execution.')
+            if getattr(workspace, 'project_chat', False):
+                policy += ('\nThe owner has authorized scoped work inside the selected project work folder. '
+                           'Use relay_workspace to create new relative work files, inspect them, edit them with hashes, '
+                           'and request the isolated test operation. Never write to another project or change permissions.')
             params = {"cwd": getattr(self.rpc, 'workspace', str(self.config.workspace)), "permissions": PROFILE,
                       "approvalPolicy": "never", "config": configuration, "developerInstructions": policy}
             if self.config.model:
@@ -404,10 +413,10 @@ class Codex:
                 params.update(threadId=task["thread_id"], excludeTurns=True)
                 result = self.rpc.request("thread/resume", params)
             elif not self.research and not self.no_workspace_tools:
-                params["dynamicTools"] = [TOOL, *extra_tools.values()]
+                params["dynamicTools"] = [getattr(workspace, 'tool', TOOL), *extra_tools.values()]
                 result = self.rpc.request("thread/start", params)
             else:
-                params["dynamicTools"] = []
+                params["dynamicTools"] = list(extra_tools.values())
                 result = self.rpc.request("thread/start", params)
             self.thread_id = result["thread"]["id"]
             if task.get('thread_id') and self.thread_id != task['thread_id']:
@@ -420,7 +429,7 @@ class Codex:
             if cancelled.is_set():
                 raise InterruptedError("Stopped before turn start")
             turn_params = {"threadId": self.thread_id,
-                "input": [{"type": "text", "text": prompt}], "approvalPolicy": "never",
+                "input": [{"type": "text", "text": prompt}, *getattr(workspace, 'input_items', [])], "approvalPolicy": "never",
                 "permissions": PROFILE,
                 "outputSchema": OUTPUT_SCHEMA}
             if self.config.model:
@@ -457,8 +466,9 @@ class Codex:
                 current_turn = event_turn is None or event_turn == self.turn_id
                 if "id" in event and method:
                     tool_name = p.get('tool')
-                    if (not self.research and not self.no_workspace_tools and method == "item/tool/call" and
-                            (tool_name == 'relay_workspace' or isinstance(tool_name, str) and tool_name in extra_tools)
+                    if (not self.no_workspace_tools and method == "item/tool/call" and
+                            ((not self.research and tool_name == 'relay_workspace') or
+                             isinstance(tool_name, str) and tool_name in extra_tools)
                             and p.get("threadId") == self.thread_id and current_turn):
                         try:
                             args = p["arguments"]

@@ -64,7 +64,9 @@ class ManagerHost:
                                      account_browsers=self.account_browsers, graphical=self.graphical)
         self.research = ResearchJobs(self.coordinator, resources=self.resources, finances=self.finances)
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources,
-                                           native_turn=self.research._conversation_turn, finances=self.finances)
+                                           native_turn=self.research._conversation_turn, finances=self.finances,
+                                           artifact_turn=self.research._conversation_turn,
+                                           catalog_callback=self.research._store_catalog)
         self.communications = Communications(self.coordinator)
         self.private_projects = PrivateProjects(self.coordinator)
         self.private_drafts = PrivateDrafts(self.private_projects, self.research.private_draft_turn,

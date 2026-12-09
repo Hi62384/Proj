@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPla
 
 from .theme import primary, danger
 from .chat_models import ChatModels
+from .chat_input import AttachmentEdit, ChatAttachments
 from .workspace import account_selection_id
 
 
@@ -37,11 +38,13 @@ class CreationPanel(QWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
-        self.message = QPlainTextEdit()
+        self.message = AttachmentEdit()
         self.message.setPlaceholderText('Describe an idea or ask what project or franchise is worth creating.')
         self.message.setAccessibleName('Creation instructions')
         self.message.setMaximumHeight(110)
         layout.addWidget(self.message)
+        self.attachments = ChatAttachments(self.message)
+        layout.addWidget(self.attachments)
         self.intent = QComboBox()
         self.intent.setAccessibleName('Creation intent')
         for label, value in [('Chat', 'chat'), ('Create Project', 'project'), ('Create Franchise', 'franchise')]:
@@ -88,6 +91,7 @@ class CreationPanel(QWidget):
             self.status.clear()
             self.transcript.clear()
         self.models.set_scope('create/' + selection if selection else None)
+        self.attachments.set_scope(selection)
         self.next_decision.setVisible(bool(account_selection_id(selection)))
         self.refresh()
 
@@ -107,6 +111,7 @@ class CreationPanel(QWidget):
         self.revise.setVisible(bool(self.pending))
         self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
         self.stop.setVisible(active)
+        self.attachments.set_saved([entry for turn in history for entry in turn.get('files', [])])
         chunks = []
         for turn in history:
             chunks.extend(('You\n' + turn['message'], 'Codex\n' + (turn['reply'] or 'Working…'),
@@ -137,13 +142,15 @@ class CreationPanel(QWidget):
 
     def _submit(self, instructions, *, intent=None):
         selection = self.selection
-        if not selection or not instructions.strip():
+        if not selection or (not instructions.strip() and not self.attachments.pending):
             self.status.setText('Enter your instructions first.')
             return
         try:
             settings = self.settings()
             settings.update(self.models.values())
             settings['intent'] = intent or self.intent.currentData()
+            if self.attachments.pending:
+                settings['attachments'] = list(self.attachments.pending)
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:
@@ -152,6 +159,7 @@ class CreationPanel(QWidget):
             if self.selection != selection:
                 return
             self.research.start_creation(selection, instructions=instructions, **settings)
+            self.attachments.clear()
             self.message.clear()
             self.status.clear()
             self.refresh()

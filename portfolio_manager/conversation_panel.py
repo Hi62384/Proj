@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMe
 from .conversations import PURPOSES
 from .theme import primary, danger
 from .chat_models import ChatModels
+from .chat_input import AttachmentEdit, ChatAttachments
 
 
 class ConversationPanel(QWidget):
@@ -42,11 +43,13 @@ class ConversationPanel(QWidget):
         self.transcript.setAccessibleName('Conversation transcript')
         self.transcript.setMaximumHeight(210)
         content.addWidget(self.transcript)
-        self.message = QPlainTextEdit()
-        self.message.setPlaceholderText('Enter a public research or planning question')
+        self.message = AttachmentEdit()
+        self.message.setPlaceholderText('Ask Codex or request work on this project')
         self.message.setAccessibleName('Conversation message')
         self.message.setMaximumHeight(85)
         content.addWidget(self.message)
+        self.attachments = ChatAttachments(self.message)
+        content.addWidget(self.attachments)
         self.private_notice = QLabel('Messages here are sent to hosted Codex. Share only information you are authorized '
                                      'to disclose. Private project notes, files, and messages are not included automatically.')
         self.private_notice.setWordWrap(True)
@@ -90,6 +93,7 @@ class ConversationPanel(QWidget):
         scope = self.conversations.scope(selection)
         self.selection = selection
         self.model_options.set_scope('chat/' + scope if scope else None)
+        self.attachments.set_scope(scope)
         self.setVisible(scope is not None)
         self.private_notice.setVisible(bool(scope and scope.startswith('private-project:')))
         self.message.setPlaceholderText('Enter an authorized, shareable question or excerpt' if scope and
@@ -135,6 +139,10 @@ class ConversationPanel(QWidget):
         self.rebuild.setVisible(bool(status in {'interrupted', 'failed'} and
                                      self.conversations.can_rebuild(ident, self.scope)))
         self.stop.setVisible(live)
+        if hasattr(self.conversations, 'artifact_turn') and callable(getattr(self.conversations, 'attachment_files', None)):
+            files = self.conversations.attachment_files(self.selection, rows)
+            if isinstance(files, list):
+                self.attachments.set_saved(files)
         chunks = []
         for row in rows:
             chunks.append('You\n' + row['message'])
@@ -175,7 +183,10 @@ class ConversationPanel(QWidget):
             options = {}
             if self.single_project:
                 options = self.model_options.values()
+            if self.attachments.pending:
+                options['attachments'] = list(self.attachments.pending)
             self.conversations.send(ident, self.scope, self.message.toPlainText(), **options)
+            self.attachments.clear()
             self.message.clear()
             self.status.clear()
             self.refresh()

@@ -17,6 +17,23 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class ResearchJobTests(unittest.TestCase):
+    def test_normal_creation_chat_is_one_turn_and_keeps_history(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            return {'kind': 'result', 'summary': 'Ordinary conversation answer'}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        original = self.path.read_bytes()
+        jobs.start_creation(selection, instructions='Explain an idea', intent='chat')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        jobs.start_creation(selection, instructions='Follow up', intent='chat')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        self.assertEqual(stages, ['chat', 'chat'])
+        self.assertEqual(len(jobs.creation_history(selection)), 2)
+        self.assertEqual(jobs.creation_history(selection)[0]['reply'], 'Ordinary conversation answer')
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_creation_waits_for_approval_and_preserves_parent_and_history(self):
         selection = self.project['path']
         stages = []

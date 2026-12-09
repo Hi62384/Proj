@@ -958,7 +958,7 @@ class WorkspaceWindow(QMainWindow):
         self.integrated_research.hide()
         details.addWidget(self.integrated_research)
         from .conversation_panel import ConversationPanel
-        self.conversation_panel = ConversationPanel(self.host.conversations)
+        self.conversation_panel = ConversationPanel(self.host.conversations, self.host.research)
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel
@@ -1156,9 +1156,6 @@ class WorkspaceWindow(QMainWindow):
             self.preview.hide()
         create = subniche or bool(account) or active
         self.creation_panel.set_scope(selection if create else None)
-        for model in self.host.research.available_models:
-            if self.conversation_panel.model.findText(model) < 0:
-                self.conversation_panel.model.addItem(model)
         availability = {
             'progress': bool(account or current),
             'overview': bool(account or current or private or finished or files or archive),

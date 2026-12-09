@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPla
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
+from .chat_models import ChatModels
 from .workspace import account_selection_id
 
 
@@ -41,19 +42,17 @@ class CreationPanel(QWidget):
         self.message.setAccessibleName('Creation instructions')
         self.message.setMaximumHeight(110)
         layout.addWidget(self.message)
-        options = QHBoxLayout()
-        self.model = QComboBox()
-        self.model.setEditable(True)
-        self.model.addItem('Codex default', '')
-        self.model.setAccessibleName('Creation model')
-        self.effort = QComboBox()
-        self.effort.setAccessibleName('Creation reasoning effort')
-        for label, value in [('Default effort', ''), ('Low', 'low'), ('Medium', 'medium'),
-                             ('High', 'high'), ('Extra high', 'xhigh')]:
-            self.effort.addItem(label, value)
-        options.addWidget(self.model, 1)
-        options.addWidget(self.effort)
-        layout.addLayout(options)
+        self.intent = QComboBox()
+        self.intent.setAccessibleName('Creation intent')
+        for label, value in [('Chat', 'chat'), ('Create Project', 'project'), ('Create Franchise', 'franchise')]:
+            self.intent.addItem(label, value)
+        self.intent.currentIndexChanged.connect(self._intent_changed)
+        self.intent.setMaximumWidth(190)
+        layout.addWidget(self.intent)
+        self.models = ChatModels(research)
+        self.model, self.effort = self.models.model, self.models.effort
+        layout.addWidget(self.models)
+        self._intent_changed()
         actions = QGridLayout()
         actions.setColumnStretch(0, 1)
         actions.setColumnStretch(1, 1)
@@ -88,13 +87,12 @@ class CreationPanel(QWidget):
             self.message.setPlainText(self.drafts.get(selection, ''))
             self.status.clear()
             self.transcript.clear()
+        self.models.set_scope('create/' + selection if selection else None)
         self.next_decision.setVisible(bool(account_selection_id(selection)))
         self.refresh()
 
     def refresh(self):
-        for model in getattr(self.research, 'available_models', []):
-            if self.model.findData(model) < 0:
-                self.model.addItem(model, model)
+        self.models.sync()
         history = self.research.creation_history(self.selection) if self.selection else []
         latest = self.research.latest(self.selection) if history else None
         if latest and latest['id'] != history[-1]['id']:
@@ -123,22 +121,29 @@ class CreationPanel(QWidget):
             scroll.setValue(scroll.maximum() if at_end else old)
             self._last_text = text
 
+    def _intent_changed(self, *_):
+        self.message.setPlaceholderText({
+            'chat': 'Ask Codex a question or discuss an idea.',
+            'project': 'Describe the project to research, verify and propose.',
+            'franchise': 'Describe the ongoing franchise to research, verify and propose.'
+        }[self.intent.currentData()])
+
     def _next(self):
         self._submit('Analyze this franchise, review its work and alternatives, and recommend the best next '
-                     'decision for sustainable growth. Propose child projects or franchises only when justified.')
+                     'decision for sustainable growth. Propose child projects or franchises only when justified.', intent='decision')
 
     def _send(self):
         self._submit(self.message.toPlainText())
 
-    def _submit(self, instructions):
+    def _submit(self, instructions, *, intent=None):
         selection = self.selection
         if not selection or not instructions.strip():
             self.status.setText('Enter your instructions first.')
             return
         try:
             settings = self.settings()
-            model = self.model.currentText().strip()
-            settings.update(model_choice="" if model == "Codex default" else model, effort=self.effort.currentData())
+            settings.update(self.models.values())
+            settings['intent'] = intent or self.intent.currentData()
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:
@@ -158,9 +163,11 @@ class CreationPanel(QWidget):
         if not instructions:
             self.status.setText('Describe the changes you want before revising.')
             return
+        history = self.research.creation_history(self.selection)
+        intent = history[-1].get('intent', 'auto') if history else 'auto'
         self._decide(False)
         if self.pending is None:
-            self._submit('Revise the previous proposal: ' + instructions)
+            self._submit('Revise the previous proposal: ' + instructions, intent=intent)
 
     def _decide(self, approve):
         if not self.pending or not self.selection:

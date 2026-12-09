@@ -5,12 +5,13 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMe
 
 from .conversations import PURPOSES
 from .theme import primary, danger
+from .chat_models import ChatModels
 
 
 class ConversationPanel(QWidget):
     conversation_opened = Signal()
 
-    def __init__(self, conversations):
+    def __init__(self, conversations, model_provider=None):
         super().__init__()
         self.conversations = conversations
         self.selection = self.scope = None
@@ -52,20 +53,8 @@ class ConversationPanel(QWidget):
         self.private_notice.hide()
         content.addWidget(self.private_notice)
 
-        self.model_options = QWidget()
-        model_row = QHBoxLayout(self.model_options)
-        model_row.setContentsMargins(0, 0, 0, 0)
-        self.model = QComboBox()
-        self.model.setEditable(True)
-        self.model.addItem('Codex default')
-        self.model.setAccessibleName('Project chat model')
-        self.effort = QComboBox()
-        self.effort.setAccessibleName('Project chat reasoning effort')
-        for label, value in [('Default effort', ''), ('Low', 'low'), ('Medium', 'medium'),
-                             ('High', 'high'), ('Extra high', 'xhigh')]:
-            self.effort.addItem(label, value)
-        model_row.addWidget(self.model, 1)
-        model_row.addWidget(self.effort)
+        self.model_options = ChatModels(model_provider)
+        self.model, self.effort = self.model_options.model, self.model_options.effort
         content.addWidget(self.model_options)
         self.model_options.hide()
         actions = QHBoxLayout()
@@ -100,6 +89,7 @@ class ConversationPanel(QWidget):
             return
         scope = self.conversations.scope(selection)
         self.selection = selection
+        self.model_options.set_scope('chat/' + scope if scope else None)
         self.setVisible(scope is not None)
         self.private_notice.setVisible(bool(scope and scope.startswith('private-project:')))
         self.message.setPlaceholderText('Enter an authorized, shareable question or excerpt' if scope and
@@ -133,6 +123,7 @@ class ConversationPanel(QWidget):
         self.refresh()
 
     def refresh(self):
+        self.model_options.sync()
         if not self.toggle.isChecked() or not self.scope:
             return
         ident = self.threads.currentData()
@@ -183,8 +174,7 @@ class ConversationPanel(QWidget):
                 self._reload(ident)
             options = {}
             if self.single_project:
-                model = self.model.currentText().strip()
-                options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
+                options = self.model_options.values()
             self.conversations.send(ident, self.scope, self.message.toPlainText(), **options)
             self.message.clear()
             self.status.clear()

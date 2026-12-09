@@ -150,6 +150,10 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
             raise ValueError('Franchise research can only add work in the franchise’s own niche.')
         ref = item.get('ref')
         parent = item.get('parent')
+        intent = request.get('intent')
+        candidate_kind = 'project' if item['kind'] == 'project' else 'franchise'
+        if parent is None and intent in {'project', 'franchise'} and candidate_kind != intent:
+            raise ValueError('The verified proposal does not match the requested creation kind.')
         if ('ref' in item and (not isinstance(ref, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', ref)
                                or ref in references)):
             raise ValueError('Each candidate reference must be unique.')

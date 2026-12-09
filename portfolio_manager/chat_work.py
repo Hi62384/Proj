@@ -10,6 +10,7 @@ from copy import deepcopy
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -45,9 +46,12 @@ class ProjectChatWork:
         meta, _ = parse_project(current.read_text(encoding='utf-8'))
         if current != self.record or meta['id'] != self.ident or meta.get('privacy') != 'public' or project_phase(meta) == 'complete':
             raise ValueError('The active project scope changed.')
-        if current.name != 'project.md':
-            raise ValueError('Move this legacy project into its own project.md folder before editing work files.')
-        root = current.parent / 'work'
+        if current.name == 'project.md':
+            root = current.parent / 'work'
+        else:
+            if not re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', self.ident):
+                raise ValueError('Invalid legacy project identity.')
+            root = _ensure_private_dir(current.parent / '.work-legacy' / self.ident, current.parent)
         if not _ordinary_directory(root):
             raise ValueError('The project work folder is unavailable or linked.')
         return root
@@ -59,6 +63,15 @@ class ProjectChatWork:
         if path.suffix.lower() not in _TEXT_TYPES or path.name.casefold() in {'agents.md', 'project.md', 'niche.json'}:
             raise ValueError('This work file type or name is protected.')
         return path
+
+    @staticmethod
+    def _read(path):
+        if path.stat().st_size > 500_000:
+            raise ValueError('Work file exceeds the supported size.')
+        with path.open('rb') as stream:
+            raw = stream.read(500_001)
+        _text(raw)
+        return raw
 
     def _files(self, root):
         result, size = [], 0
@@ -72,7 +85,7 @@ class ProjectChatWork:
                     length = path.stat().st_size
                     if length > 500_000:
                         continue
-                    _text(path.read_bytes())
+                    _text(self._read(path))
                 except (OSError, ValueError):
                     continue
                 size += length
@@ -94,7 +107,7 @@ class ProjectChatWork:
                 original = self._name(root, name)
                 target = safe_path(folder, name)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(original.read_bytes())
+                target.write_bytes(self._read(original))
             scope = SimpleNamespace(folder='source', test_paths=tuple('source/' + name for name in tests))
             count = BubblewrapVerifier(self.distribution, capture_failure=True).run(
                 SimpleNamespace(root=snapshot, scope=scope), self.stop)
@@ -112,17 +125,20 @@ class ProjectChatWork:
             return {'paths': self._files(root), 'policy': 'Selected project work only; canonical project record is read-only.'}
         if op == 'test':
             return self._tests(root)
+        if op == 'read' and name == 'AGENTS.md':
+            raw = b'Work only inside the selected project. Use relay_workspace for bounded work files and isolated tests. Do not alter the canonical record or perform external actions.'
+            return {'exists': True, 'content': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}
         if op == 'read' and name == 'PROJECT.md':
-            raw = self.record.read_bytes()
+            raw = self._read(self.record)
             return {'exists': True, 'content': _text(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
         path = self._name(root, name)
         if op == 'read':
             if not path.exists():
                 return {'exists': False, 'content': '', 'sha256': 'new'}
-            raw = path.read_bytes()
+            raw = self._read(path)
             return {'exists': True, 'content': _text(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
         if op == 'check':
-            raw = _text(path.read_bytes())
+            raw = _text(self._read(path))
             if path.suffix == '.py':
                 ast.parse(raw)
             elif path.suffix == '.json':
@@ -140,7 +156,7 @@ class ProjectChatWork:
             with self.coordinator._database() as db:
                 if db.execute('SELECT 1 FROM leases WHERE project_id=?', (self.ident,)).fetchone():
                     raise ValueError('An existing worker owns this project; stop it before editing through chat.')
-            previous = path.read_bytes() if path.exists() else None
+            previous = self._read(path) if path.exists() else None
             expected = hashlib.sha256(previous).hexdigest() if previous is not None else 'new'
             if expected != args['sha256']:
                 raise ValueError('The work file changed; read the current hash.')

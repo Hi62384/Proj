@@ -1,6 +1,6 @@
 """Shared compact model/effort picker; selections are persisted per conversation."""
 from PySide6.QtCore import QSettings, QSignalBlocker
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QSizePolicy, QWidget
 
 
 class ModelCombo(QComboBox):
@@ -23,12 +23,15 @@ class ChatModels(QWidget):
             str(provider.coordinator.db_path.parent / 'chat-preferences.ini'), QSettings.Format.IniFormat)
         self._catalog = None
         self._loading = False
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        row = QHBoxLayout()
+        layout.addLayout(row)
         self.model = ModelCombo(provider)
         self.model.setEditable(True)
         self.model.setAccessibleName('Codex model')
-        self.model.setMinimumContentsLength(14)
+        self.model.setMinimumContentsLength(10)
         self.model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.model.setMaximumWidth(250)
         self.effort = QComboBox()
@@ -36,9 +39,11 @@ class ChatModels(QWidget):
         self.effort.setMaximumWidth(160)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.model)
         row.addWidget(self.effort)
-        row.addWidget(self.status, 1)
+        row.addStretch(1)
+        layout.addWidget(self.status)
         self.sync()
         self.model.currentIndexChanged.connect(self._changed_model)
         self.model.lineEdit().editingFinished.connect(self._changed_model)
@@ -97,6 +102,7 @@ class ChatModels(QWidget):
         if self.provider:
             status = self.provider.catalog_status
             self.status.setText('' if status == 'Connected model catalog' else status)
+            self.status.setVisible(status != 'Connected model catalog')
             self.status.setToolTip(status)
         if catalog == self._catalog:
             return

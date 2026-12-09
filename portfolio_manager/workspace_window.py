@@ -646,8 +646,9 @@ class WorkspaceWindow(QMainWindow):
         self.view_mode.hide()  # Retained for external workspace clients.
         visibility = QHBoxLayout()
         self.tree_visibility = {}
-        for label, kind in (('Franchises', 'account'), ('Projects', 'finite'), ('Finished projects', 'finished')):
+        for label, kind in (('Franchises', 'account'), ('Projects', 'finite'), ('Finished', 'finished')):
             check = QCheckBox(label)
+            check.setAccessibleName('Show ' + ('finished projects' if kind == 'finished' else label.lower()))
             check.setChecked(self._navigation_settings.value('show/' + kind, True, type=bool))
             self.tree_visibility[kind] = check
             visibility.addWidget(check)
@@ -1011,8 +1012,9 @@ class WorkspaceWindow(QMainWindow):
         self._arrange_workspace_details(detail, details)
         splitter.addWidget(detail)
         splitter.setChildrenCollapsible(False)
-        splitter.setSizes([560, 840])
-        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([310, 970])
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
         self._root_node()
         return splitter
 

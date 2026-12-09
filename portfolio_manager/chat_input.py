@@ -27,6 +27,8 @@ class AttachmentEdit(QPlainTextEdit):
             if isinstance(image, QPixmap):
                 image = image.toImage()
             if isinstance(image, QImage) and not image.isNull():
+                if image.width() > 2048 or image.height() > 2048:
+                    image = image.scaled(2048, 2048, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 data = QByteArray()
                 buffer = QBuffer(data)
                 buffer.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -42,7 +44,7 @@ class ChatAttachments(QWidget):
         self.pending = []
         self.scope = None
         self.drafts = {}
-        self.saved = []
+        self.saved = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
@@ -61,11 +63,14 @@ class ChatAttachments(QWidget):
         self.notice.setWordWrap(True)
         row.addWidget(self.attach)
         row.addWidget(self.remove)
-        row.addWidget(self.notice, 1)
+        row.addStretch(1)
         layout.addLayout(row)
+        layout.addWidget(self.notice)
         saved_row = QHBoxLayout()
         self.files = QComboBox()
         self.files.setAccessibleName('Saved chat attachments')
+        self.files.setMinimumContentsLength(10)
+        self.files.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.download = QPushButton('Save attachment…')
         self.download.clicked.connect(self._save_file)
         saved_row.addWidget(self.files, 1)
@@ -160,7 +165,7 @@ class ChatAttachments(QWidget):
         try:
             from business_portfolio.tools.build_browser import linked_input
             path = Path(item['path'])
-            if not path.is_file() or linked_input(path):
+            if not path.is_file() or any(linked_input(p) for p in (path, *path.parents)):
                 raise ValueError('The saved attachment is unavailable.')
             shutil.copyfile(path, target)
             self.notice.setText('Attachment saved.')

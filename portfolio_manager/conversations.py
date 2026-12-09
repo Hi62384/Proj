@@ -117,6 +117,7 @@ class Conversations:
                               ORDER BY CASE WHEN purpose='Execution planning' THEN 0 ELSE 1 END, rowid DESC LIMIT 1""",
                              (scope,)).fetchone()
             if row:
+                db.execute('UPDATE scope_conversations SET selection=? WHERE id=?', (selection, row['id']))
                 return row['id']
             ident = uuid4().hex
             db.execute('INSERT INTO scope_conversations VALUES (?,?,?,?,?,?)',
@@ -148,7 +149,7 @@ class Conversations:
         if attachments and not self.artifact_turn:
             raise ValueError('This conversation runtime does not support attachments.')
         ident = uuid4().hex
-        with self.coordinator._database(write=True) as db:
+        with self.coordinator._database() as db:
             row = db.execute('SELECT scope,selection FROM scope_conversations WHERE id=?', (conversation,)).fetchone()
             if not row or row['scope'] != scope:
                 raise ValueError('Conversation does not belong to this workspace.')
@@ -156,8 +157,17 @@ class Conversations:
                                (conversation,)).fetchone()
             if prior and prior['status'] in {'running', 'queued'}:
                 raise ValueError('A reply is already in progress.')
-            from .chat_artifacts import capture_inputs
-            entries = capture_inputs(self.coordinator, row['selection'], ident, attachments) if attachments else []
+        selection = row['selection']
+        from .chat_artifacts import capture_inputs
+        entries = capture_inputs(self.coordinator, selection, ident, attachments) if attachments else []
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT scope,selection FROM scope_conversations WHERE id=?', (conversation,)).fetchone()
+            if not row or row['scope'] != scope or row['selection'] != selection:
+                raise ValueError('Conversation changed before sending the message.')
+            prior = db.execute('SELECT status FROM scope_turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1',
+                               (conversation,)).fetchone()
+            if prior and prior['status'] in {'running', 'queued'}:
+                raise ValueError('A reply is already in progress.')
             db.execute("""INSERT INTO scope_turns(id,conversation_id,message,status,detail,updated_at,model_choice,effort,attachments)
                           VALUES (?,?,?,'queued',?,?,?,?,?)""",
                        (ident, conversation, message.strip() or 'Please inspect the attached files.',

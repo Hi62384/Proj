@@ -217,7 +217,7 @@ class ResearchJobs:
         validate_model_settings(model_choice, effort)
         if intent not in {'auto', 'chat', 'project', 'franchise', 'decision'}:
             raise ValueError('Choose a supported creation intent.')
-        if not instructions.strip() and attachments:
+        if isinstance(instructions, str) and not instructions.strip() and attachments:
             instructions = 'Please inspect the attached files.'
         self._validate_request(instructions, budget, days)
         from .accounts import Accounts
@@ -469,7 +469,8 @@ class ResearchJobs:
             instructions = workspace / 'AGENTS.md'
             if not instructions.exists():
                 with instructions.open('x', encoding='utf-8') as file:
-                    file.write('Private draft only. Do not perform public research.\n' if private_draft else
+                    file.write('Scoped project work through the host relay only.\n' if project_work else
+                               'Private draft only. Do not perform public research.\n' if private_draft else
                                'Public research only. Return results through the conversation.\n')
             staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
             runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not private_draft and not project_work,

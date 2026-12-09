@@ -1089,7 +1089,12 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(host.private_projects.get(ident)['state'], 'complete')
             window._sync_account_tree()
             matches = window.tree.findItems('Report', Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)
-            self.assertFalse(any(item.data(0, ROLE) == 'private-project:' + ident for item in matches))
+            finished_item = next(item for item in matches if item.data(0, ROLE) == 'private-project:' + ident)
+            self.assertFalse(finished_item.isHidden())
+            window.tree_visibility['finished'].setChecked(False)
+            self.assertTrue(finished_item.isHidden())
+            window.tree_visibility['finished'].setChecked(True)
+            self.assertFalse(finished_item.isHidden())
             self.assertTrue(window.select(account.replace('-', ':', 1)))
             self.assertIn('Completed private project: Report', window.account_history.toPlainText())
             with patch('portfolio_manager.workspace_window.QInputDialog.getItem', return_value=('1. Report', True)):

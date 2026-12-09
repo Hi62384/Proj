@@ -51,19 +51,30 @@ def _checked_dir(path, base, create):
 
 def record_chat_root(coordinator, selection, *, create=False):
     """Use the current record folder; legacy loose records get a unique sidecar."""
-    from .accounts import Accounts
     from .private_projects import PrivateProjects, private_project_id
     private = coordinator.db_path.parent
     account = account_selection_id(selection)
     private_id = private_project_id(selection)
     if account:
-        if not Accounts(coordinator).get(account):
+        with coordinator._database() as db:
+            row = db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account,)).fetchone()
+        if not row:
             raise ValueError('The franchise is unavailable.')
         return _checked_dir(private / 'franchises' / account / '.chat', private, create)
     if private_id:
-        service = PrivateProjects(coordinator)
-        root = service.work_folder(private_id) if create else service._reconcile_files(private_id)
-        return _checked_dir(root / '.chat', root, create)
+        if create:
+            root = PrivateProjects(coordinator).work_folder(private_id)
+            return _checked_dir(root / '.chat', root, True)
+        with coordinator._database() as db:
+            row = db.execute('SELECT state FROM private_account_projects WHERE id=?', (private_id,)).fetchone()
+        if not row:
+            return None
+        for key in (('private-project-recovery', 'private-project-work') if row['state'] == 'complete' else
+                    ('private-project-work', 'private-project-recovery')):
+            root = _checked_dir(private / key / private_id / '.chat', private, False)
+            if root is not None:
+                return root
+        return None
     path = context_path(coordinator.repo, selection)
     if path.is_dir():
         if not path.is_relative_to(coordinator.niches) or not (path / 'NICHE.json').is_file():
@@ -126,7 +137,10 @@ def capture_inputs(coordinator, selection, turn_id, attachments):
             name = _filename(attachment.get('name'), SUPPORTED)
             raw = attachment.get('data')
             if raw is None:
-                source = Path(attachment['path']).absolute()
+                source_path = attachment.get('path')
+                if not isinstance(source_path, (str, Path)):
+                    raise ValueError('Missing attachment path.')
+                source = Path(source_path).absolute()
                 # The owner selected this exact input. Never follow linked parents.
                 if any(linked_input(p) for p in (source, *source.parents)):
                     raise ValueError('Linked attachment paths are not supported.')
@@ -236,7 +250,7 @@ class ChatArtifacts:
         if not self.entries:
             return []
         folder = turn_folder(self.coordinator, self.selection, self.turn_id)
-        if folder is None:
+        if folder is None or not _ordinary_directory(folder / 'inputs'):
             raise ValueError('Saved attachment folder is unavailable.')
         items, count = [], 0
         for entry in self.entries:
@@ -269,7 +283,7 @@ class ChatArtifacts:
         path = safe_path(outputs, name)
         raw = content.encode('utf-8')
         if path.exists():
-            if path.read_bytes() == raw:
+            if _bounded_read(path) == raw:
                 return {'attachment': name, 'size': len(raw)}
             raise ValueError('This reply attachment exists; use a new filename.')
         if sum(1 for _ in outputs.iterdir()) >= MAX_FILES:

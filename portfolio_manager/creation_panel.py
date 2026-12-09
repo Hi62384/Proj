@@ -98,17 +98,15 @@ class CreationPanel(QWidget):
     def refresh(self):
         self.models.sync()
         history = self.research.creation_history(self.selection) if self.selection else []
-        latest = self.research.latest(self.selection) if history else None
-        if latest and latest['id'] != history[-1]['id']:
-            latest = None
+        latest, self.pending = self.research.creation_state(self.selection) if history else (None, None)
         active = bool(latest and latest['status'] in {'queued', 'running'})
-        self.pending = (latest['id'] if latest and latest['status'] == 'awaiting approval' else None)
         applying = bool(latest and latest['stage'] == 'apply' and latest['status'] in {'interrupted', 'failed'})
-        self.send.setEnabled(bool(self.selection) and not active and not self.pending and not applying)
-        self.next_decision.setEnabled(self.send.isEnabled())
-        self.approve.setVisible(bool(self.pending))
-        self.reject.setVisible(bool(self.pending))
-        self.revise.setVisible(bool(self.pending))
+        available = bool(self.selection) and not active and not applying
+        self.send.setEnabled(available and (not self.pending or self.intent.currentData() == 'chat'))
+        self.next_decision.setEnabled(available and not self.pending)
+        for button in (self.approve, self.reject, self.revise):
+            button.setVisible(bool(self.pending))
+            button.setEnabled(not active and not applying)
         self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
         self.stop.setVisible(active)
         self.attachments.set_saved([entry for turn in history for entry in turn.get('files', [])])
@@ -132,6 +130,8 @@ class CreationPanel(QWidget):
             'project': 'Describe the project to research, verify and propose.',
             'franchise': 'Describe the ongoing franchise to research, verify and propose.'
         }[self.intent.currentData()])
+        if hasattr(self, 'send'):
+            self.refresh()
 
     def _next(self):
         self._submit('Analyze this franchise, review its work and alternatives, and recommend the best next '
@@ -151,7 +151,7 @@ class CreationPanel(QWidget):
             settings['intent'] = intent or self.intent.currentData()
             if self.attachments.pending:
                 settings['attachments'] = list(self.attachments.pending)
-            if account_selection_id(selection):
+            if account_selection_id(selection) and settings['intent'] != 'chat':
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:
                     return
@@ -172,7 +172,8 @@ class CreationPanel(QWidget):
             self.status.setText('Describe the changes you want before revising.')
             return
         history = self.research.creation_history(self.selection)
-        intent = history[-1].get('intent', 'auto') if history else 'auto'
+        proposal = next((turn for turn in history if turn['id'] == self.pending), {})
+        intent = proposal.get('intent', 'auto')
         self._decide(False)
         if self.pending is None:
             self._submit('Revise the previous proposal: ' + instructions, intent=intent)
@@ -191,7 +192,7 @@ class CreationPanel(QWidget):
         if not self.selection:
             return
         try:
-            getattr(self.research, action)(self.selection)
+            getattr(self.research, action)(self.selection, creation=True)
             self.status.clear()
             self.refresh()
         except (OSError, ValueError, sqlite3.Error) as error:

@@ -153,20 +153,20 @@ class ProjectChatWork:
         with _single_writer(self.coordinator.portfolio):
             root = self._current()
             path = self._name(root, name)
-            with self.coordinator._database() as db:
+            with self.coordinator._database(write=True) as db:
                 if db.execute('SELECT 1 FROM leases WHERE project_id=?', (self.ident,)).fetchone():
                     raise ValueError('An existing worker owns this project; stop it before editing through chat.')
-            previous = self._read(path) if path.exists() else None
-            expected = hashlib.sha256(previous).hexdigest() if previous is not None else 'new'
-            if expected != args['sha256']:
-                raise ValueError('The work file changed; read the current hash.')
-            if previous is not None:
-                backup = _ensure_private_dir(self.staging / 'backups', self.staging)
-                destination = backup / (hashlib.sha256(name.encode()).hexdigest() + '-' + expected)
-                if not destination.exists():
-                    with destination.open('xb') as stream:
-                        stream.write(previous)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self._name(root, name)
-            _atomic_bytes(path, raw)
-            return {'written': name, 'sha256': hashlib.sha256(raw).hexdigest()}
+                previous = self._read(path) if path.exists() else None
+                expected = hashlib.sha256(previous).hexdigest() if previous is not None else 'new'
+                if expected != args['sha256']:
+                    raise ValueError('The work file changed; read the current hash.')
+                if previous is not None:
+                    backup = _ensure_private_dir(self.staging / 'backups', self.staging)
+                    destination = backup / (hashlib.sha256(name.encode()).hexdigest() + '-' + expected)
+                    if not destination.exists():
+                        with destination.open('xb') as stream:
+                            stream.write(previous)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self._name(root, name)
+                _atomic_bytes(path, raw)
+                return {'written': name, 'sha256': hashlib.sha256(raw).hexdigest()}

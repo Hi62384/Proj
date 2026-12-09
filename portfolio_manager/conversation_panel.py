@@ -98,7 +98,7 @@ class ConversationPanel(QWidget):
         self.private_notice.setVisible(bool(scope and scope.startswith('private-project:')))
         self.message.setPlaceholderText('Enter an authorized, shareable question or excerpt' if scope and
                                         scope.startswith('private-project:') else
-                                        'Enter a public research or planning question')
+                                        'Ask Codex a question or request work on this project')
         if scope != self.scope:
             self.scope = scope
             self.message.clear()

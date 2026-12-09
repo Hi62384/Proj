@@ -142,6 +142,22 @@ class ResearchJobs:
                 pass
         return result
 
+    def creation_state(self, selection):
+        """Return the current live run and pending proposal independently of message order."""
+        with self.coordinator._database() as db:
+            rows = db.execute("SELECT * FROM portfolio_research WHERE scope=? ORDER BY rowid DESC",
+                              (selection,)).fetchall()
+        creation = [row for row in rows if json.loads(row['request']).get('approval_required')]
+        active = next((row for row in creation if row['status'] in {'queued', 'running'}), None)
+        recovery = next((row for row in creation if row['stage'] == 'apply'
+                         and row['status'] in {'failed', 'interrupted'}), None)
+        pending = next((row for row in creation if row['status'] == 'awaiting approval'), None)
+        selected = active or recovery or (creation[0] if creation else None)
+        with self.lock:
+            job = (dict(selected, progress=self.progress.get(selected['id'], ''),
+                        activity=self.activity.get(selected['id'], '')) if selected else None)
+        return job, pending['id'] if pending else None
+
     def latest_completed_report(self, selection):
         """Return the latest completed report even if a newer run is unfinished."""
         with self.coordinator._database() as db:
@@ -332,6 +348,9 @@ class ResearchJobs:
             request = json.loads(row['request'])
             if not request.get('approval_required'):
                 raise ValueError('This research run is not a creation proposal.')
+            if db.execute("SELECT 1 FROM portfolio_research WHERE scope=? AND status IN ('queued','running')",
+                          (selection,)).fetchone():
+                raise ValueError('Finish the current reply before deciding on the proposal.')
             if approve:
                 request['owner_approved'] = True
                 db.execute("""UPDATE portfolio_research SET status='queued',stage='apply',
@@ -362,10 +381,12 @@ class ResearchJobs:
                     return ident
                 raise ValueError('Research run identity has already been used.')
             active = db.execute("""SELECT 1 FROM portfolio_research
-                                   WHERE scope=? AND (status IN ('queued','running','awaiting approval')
+                                   WHERE scope=? AND (status IN ('queued','running')
                                    OR (stage='apply' AND status IN ('interrupted','failed')))""", (selection,)).fetchone()
-            if active:
-                raise ValueError('Research is already running for this workspace.')
+            pending = db.execute("SELECT 1 FROM portfolio_research WHERE scope=? AND status='awaiting approval'",
+                                 (selection,)).fetchone()
+            if active or (pending and request.get('intent') != 'chat'):
+                raise ValueError('Finish the active run or decide on the pending proposal first.')
             db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,detail,updated_at)
                           VALUES (?,?,?,'queued','1a',?,?)""",
                        (ident, selection, json.dumps(request), 'Waiting for research capacity.', _now()))
@@ -377,18 +398,20 @@ class ResearchJobs:
             row = db.execute('SELECT status,detail,report FROM portfolio_research WHERE id=?', (ident,)).fetchone()
         return dict(row) if row else None
 
-    def resume(self, selection):
+    def resume(self, selection, *, creation=False):
         if _stopped(self.coordinator):
             raise ValueError('Resume Portfolio Manager before starting research.')
-        latest = self.latest(selection)
+        latest = self.creation_state(selection)[0] if creation else self.latest(selection)
         if not latest or latest['status'] not in {'interrupted', 'failed'}:
             raise ValueError('There is no interrupted research run to resume.')
         ident = latest['id']
         with self.coordinator._database(write=True) as db:
             running = db.execute("""SELECT 1 FROM portfolio_research
                                     WHERE scope=? AND status IN ('queued','running')""", (selection,)).fetchone()
-            if running:
-                raise ValueError('Research is already queued.')
+            pending = db.execute("SELECT 1 FROM portfolio_research WHERE scope=? AND status='awaiting approval' AND id!=?",
+                                 (selection, ident)).fetchone()
+            if running or (pending and json.loads(latest['request']).get('intent') != 'chat'):
+                raise ValueError('Finish the active run or decide on the pending proposal first.')
             claimed = db.execute("""UPDATE portfolio_research SET status='queued',updated_at=?
                                    WHERE id=? AND status IN ('interrupted','failed')""", (_now(), ident))
             if claimed.rowcount != 1:
@@ -404,8 +427,8 @@ class ResearchJobs:
             self.active[ident] = stop
             self.executor.submit(self._run, ident, stop)
 
-    def stop(self, selection):
-        row = self.latest(selection)
+    def stop(self, selection, *, creation=False):
+        row = self.creation_state(selection)[0] if creation else self.latest(selection)
         if row:
             with self.lock:
                 if row['id'] in self.active:

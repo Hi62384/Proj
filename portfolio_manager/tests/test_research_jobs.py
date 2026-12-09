@@ -34,6 +34,42 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(jobs.creation_history(selection)[0]['reply'], 'Ordinary conversation answer')
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_questions_do_not_discard_or_approve_verified_proposals(self):
+        selection = self.project['path']
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            if stage == 'chat':
+                self.assertIn('Verified follow-up', prompt)
+                return {'kind': 'result', 'summary': 'The proposed child has a small test scope.'}
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            plan = dict(title='Verified child', body=VERIFIED_BODY + '\n' + url,
+                        deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                        checks=verified_fields()['research_verification'])
+            return {'kind': 'result', 'summary': json.dumps(dict(verdict='GO',
+                    report='Verified follow-up ' + url,
+                    candidates=[dict(kind='project', niche='demo', project=plan)]))}
+        jobs = self.jobs(turn)
+        ident = jobs.start_creation(selection, instructions='Research a child', intent='project')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'awaiting approval')
+        jobs.start_creation(selection, instructions='Explain the scope first', intent='chat')
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        self.assertEqual(jobs.creation_state(selection)[1], ident)
+        self.assertEqual(stages, ['1a', '1b', 'chat'])
+        self.assertFalse(any(row['title'] == 'Verified child' for row in
+                             load_portfolio(self.repo / 'business_portfolio')['records']))
+        with self.assertRaises(ValueError):
+            jobs.start_creation(selection, instructions='Another idea', intent='project')
+        jobs.decide_creation(selection, ident, True)
+        deadline = time.monotonic() + 8
+        while jobs.run_status(ident)['status'] in {'queued', 'running'} and time.monotonic() < deadline:
+            time.sleep(.03)
+        self.assertEqual(jobs.run_status(ident)['status'], 'complete')
+        self.assertIsNone(jobs.creation_state(selection)[1])
+        self.assertEqual(sum(row['title'] == 'Verified child' for row in
+                             load_portfolio(self.repo / 'business_portfolio')['records']), 1)
+
     def test_creation_waits_for_approval_and_preserves_parent_and_history(self):
         selection = self.project['path']
         stages = []

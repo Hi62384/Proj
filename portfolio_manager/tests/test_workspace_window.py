@@ -72,6 +72,25 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertFalse(hasattr(window, 'mode'))
             window._test_close()
 
+    def test_remove_empty_franchise_is_recoverable_and_keeps_dependent_records(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-090')
+            window = self._open_window(repo, root / 'state')
+            accounts = window.host.income_accounts
+            parent = accounts.create('N-demo', 'Parent franchise')
+            child = accounts.create('N-demo', 'Child franchise', parent_id=parent)
+            with self.assertRaisesRegex(ValueError, 'dependent'):
+                accounts.remove(parent, expected='Parent franchise')
+            accounts.remove(child, expected='Child franchise')
+            self.assertIsNone(accounts.get(child))
+            self.assertNotIn(child, {row['id'] for row in accounts.list()})
+            self.assertEqual(accounts.removed()[0]['id'], child)
+            accounts.restore_removed(child)
+            self.assertEqual(accounts.get(child)['parent_id'], parent)
+            self.assertIn('Delete franchise…', dict(window._context_actions(parent.replace('-', ':', 1))))
+            window._test_close()
+
     def test_finished_franchise_project_preserves_only_required_ancestors(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'

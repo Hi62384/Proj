@@ -470,6 +470,7 @@ class WorkspaceWindow(QMainWindow):
         self.finances_action.setCheckable(True)
         self.finances_action.toggled.connect(self._show_finances)
         menu.addAction('Resource limits…', self._edit_resources)
+        menu.addAction('Restore removed records…', self._restore_removed_records)
         self._worker_stop_all = on_stop_all
         self._worker_emergency = on_emergency
         if on_access is not None:
@@ -1207,10 +1208,75 @@ class WorkspaceWindow(QMainWindow):
             actions += [('Rename…', self._rename_selected), ('Move…', self._move_franchise),
                         ('Franchise properties…', self._open_properties),
                         ('Messages…', self._open_messages), ('Browser…', self._open_browser),
-                        ('Previous conversations…', self._open_legacy_chat)]
+                        ('Previous conversations…', self._open_legacy_chat), ('Delete franchise…', self._remove_franchise)]
         elif private:
             actions.append(('Properties…', self._open_properties))
+            if any(row['id'] == private and row['state'] == 'complete' for row in self._private_projects):
+                actions.append(('Remove completed record…', self._remove_completion))
+        elif account_completion_selection(selection) or (selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json')):
+            actions.append(('Remove completed record…', self._remove_completion))
         return actions
+
+    def _remove_franchise(self):
+        selection = self.workspace_state['selection']
+        ident = account_selection_id(selection)
+        account = self.host.income_accounts.get(ident) if ident else None
+        if not account:
+            return
+        answer = QMessageBox.question(self, 'Delete franchise', 'Remove this empty franchise? Its history and files remain recoverable. Move dependent projects first. Schedules will be disabled.')
+        if answer != QMessageBox.StandardButton.Yes or self.workspace_state['selection'] != selection:
+            return
+        try:
+            self.host.income_accounts.remove(ident, expected=account['title'])
+            self.select('business_portfolio/niches')
+            self._sync_account_tree()
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
+
+    def _removed_completions(self):
+        return set(self._navigation_settings.value('removed_completions', [], type=list))
+
+    def _remove_completion(self):
+        selection = self.workspace_state['selection']
+        private = private_project_id(selection)
+        valid = bool(account_completion_selection(selection) or (selection.startswith('business_portfolio/completed_projects/') and selection.endswith('.json'))
+                     or (private and any(row['id'] == private and row['state'] == 'complete' for row in self._private_projects)))
+        if not valid:
+            return
+        if QMessageBox.question(self, 'Remove completed record', 'Hide this completed record from the tree? Its verified receipt and retained files will not be deleted.') != QMessageBox.StandardButton.Yes:
+            return
+        if self.workspace_state['selection'] != selection:
+            return
+        removed = self._removed_completions() | {selection}
+        self._navigation_settings.setValue('removed_completions', sorted(removed))
+        self._navigation_settings.sync()
+        self.select('business_portfolio/niches')
+        self._apply_tree_filters()
+
+    def _restore_removed_records(self):
+        removed = self.host.income_accounts.removed()
+        completions = sorted(self._removed_completions())
+        choices = {row['title'] + ' · ' + row['id']: ('account', row['id']) for row in removed}
+        choices.update({'Completed · ' + path: ('finished', path) for path in completions})
+        if not choices:
+            QMessageBox.information(self, 'Restore records', 'No removed records.')
+            return
+        label, accepted = QInputDialog.getItem(self, 'Restore records', 'Record to restore', list(choices), editable=False)
+        if not accepted:
+            return
+        kind, ident = choices[label]
+        try:
+            if kind == 'account':
+                self.host.income_accounts.restore_removed(ident)
+                self._sync_account_tree()
+            else:
+                self._navigation_settings.setValue('removed_completions', sorted(self._removed_completions() - {ident}))
+                self._navigation_settings.sync()
+                self._apply_tree_filters()
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            self.notice.setText(str(error)[:400])
+            self.notice.show()
 
     def _tree_context_menu(self, position):
         item = self.tree.itemAt(position)
@@ -1673,13 +1739,15 @@ class WorkspaceWindow(QMainWindow):
                                      if control.isChecked()})
         tags = self.tree_platform_filter.text()
         match_all = self.tree_match_all.isChecked()
+        removed = self._removed_completions()
         with QSignalBlocker(self.tree):
             items = [self.tree.topLevelItem(index) for index in range(self.tree.topLevelItemCount())]
             for item in items:
                 items.extend(item.child(index) for index in range(item.childCount()))
             for item in reversed(items):
                 record = item.data(0, RECORD_FILTER_ROLE)
-                matches = bool(record and record[0] in kinds and _matches_platforms(record[1], tags, match_all))
+                matches = bool(record and record[0] in kinds and _matches_platforms(record[1], tags, match_all)
+                               and not (record[0] == 'finished' and item.data(0, ROLE) in removed))
                 matched_child = any(not item.child(index).isHidden() for index in range(item.childCount()))
                 niche = item.data(0, NICHE_ID_ROLE) is not None
                 # Search results may contain bare folder items rather than NICHE roles.

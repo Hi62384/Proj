@@ -291,6 +291,8 @@ class ChatWorkspaces:
                 table = db.execute("SELECT 1 FROM sqlite_master WHERE name='income_accounts'").fetchone()
                 if not table or not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account_id,)).fetchone():
                     raise ValueError('The ongoing account is unavailable.')
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='removed_franchises'").fetchone() and db.execute('SELECT 1 FROM removed_franchises WHERE account_id=?', (account_id,)).fetchone():
+                    raise ValueError('Restore the removed franchise before selecting it.')
             if completion:
                 owner, project = completion
                 if not db.execute("""SELECT 1 FROM income_account_history WHERE account_id=?

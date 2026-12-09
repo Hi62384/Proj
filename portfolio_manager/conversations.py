@@ -178,7 +178,7 @@ class Conversations:
         from .chat_artifacts import ChatArtifacts
         if not self.artifact_turn:
             return []
-        return [entry for row in rows for entry in ChatArtifacts(self.coordinator, selection, row['id']).files()]
+        return [entry for row in rows if row.get('id') for entry in ChatArtifacts(self.coordinator, selection, row['id']).files()]
 
     def resume(self, conversation, scope):
         if _stopped(self.coordinator):

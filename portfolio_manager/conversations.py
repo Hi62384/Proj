@@ -24,11 +24,13 @@ def _now():
 
 
 class Conversations:
-    def __init__(self, coordinator, turn, *, resources=None, native_turn=None, finances=None):
+    def __init__(self, coordinator, turn, *, resources=None, native_turn=None, finances=None, artifact_turn=None, catalog_callback=None):
         self.coordinator = coordinator
         self.repo = coordinator.repo
         self.turn = turn
         self.native_turn = native_turn
+        self.artifact_turn = artifact_turn
+        self.catalog_callback = catalog_callback
         self.resources = resources
         self.finances = finances
         self.lock = threading.Lock()
@@ -51,6 +53,9 @@ class Conversations:
             for column in ('model_choice', 'effort'):
                 if column not in columns:
                     db.execute(f"ALTER TABLE scope_turns ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if 'attachments' not in columns:
+                db.execute("ALTER TABLE scope_turns ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
+            db.execute('CREATE TABLE IF NOT EXISTS scope_chat_profiles (conversation_id TEXT PRIMARY KEY, profile TEXT NOT NULL)')
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS scope_turns_one_active
                           ON scope_turns(conversation_id) WHERE status IN ('queued','running')""")
             db.execute("""CREATE TABLE IF NOT EXISTS scope_runtime_threads (
@@ -112,6 +117,7 @@ class Conversations:
                               ORDER BY CASE WHEN purpose='Execution planning' THEN 0 ELSE 1 END, rowid DESC LIMIT 1""",
                              (scope,)).fetchone()
             if row:
+                db.execute('UPDATE scope_conversations SET selection=? WHERE id=?', (selection, row['id']))
                 return row['id']
             ident = uuid4().hex
             db.execute('INSERT INTO scope_conversations VALUES (?,?,?,?,?,?)',
@@ -131,27 +137,48 @@ class Conversations:
         with self.lock:
             return [dict(row, progress=self.progress.get(row['id'], ''), activity=self.activity.get(row['id'], '')) for row in rows]
 
-    def send(self, conversation, scope, message, *, model_choice="", effort=""):
+    def send(self, conversation, scope, message, *, model_choice="", effort="", attachments=()):
         from portfolio_autopilot.codex_relay.config import validate_model_settings
         validate_model_settings(model_choice, effort)
         if _stopped(self.coordinator):
             raise ValueError('Resume Portfolio Manager before sending a message.')
-        if not isinstance(message, str) or not message.strip() or len(message) > 12_000:
+        if not isinstance(message, str) or (not message.strip() and not attachments) or len(message) > 12_000:
             raise ValueError('Enter a message of up to 12,000 characters.')
         if SENSITIVE_TEXT.search(message):
             raise ValueError('Remove credentials or protected download links before sending.')
+        if attachments and not self.artifact_turn:
+            raise ValueError('This conversation runtime does not support attachments.')
         ident = uuid4().hex
-        with self.coordinator._database(write=True) as db:
-            row = db.execute('SELECT scope FROM scope_conversations WHERE id=?', (conversation,)).fetchone()
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT scope,selection FROM scope_conversations WHERE id=?', (conversation,)).fetchone()
             if not row or row['scope'] != scope:
                 raise ValueError('Conversation does not belong to this workspace.')
             prior = db.execute('SELECT status FROM scope_turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1',
                                (conversation,)).fetchone()
             if prior and prior['status'] in {'running', 'queued'}:
                 raise ValueError('A reply is already in progress.')
-            db.execute("""INSERT INTO scope_turns(id,conversation_id,message,status,detail,updated_at,model_choice,effort)
-                          VALUES (?,?,?,'queued',?,?,?,?)""", (ident, conversation, message.strip(), 'Queued', _now(), model_choice, effort))
+        selection = row['selection']
+        from .chat_artifacts import capture_inputs
+        entries = capture_inputs(self.coordinator, selection, ident, attachments) if attachments else []
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT scope,selection FROM scope_conversations WHERE id=?', (conversation,)).fetchone()
+            if not row or row['scope'] != scope or row['selection'] != selection:
+                raise ValueError('Conversation changed before sending the message.')
+            prior = db.execute('SELECT status FROM scope_turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1',
+                               (conversation,)).fetchone()
+            if prior and prior['status'] in {'running', 'queued'}:
+                raise ValueError('A reply is already in progress.')
+            db.execute("""INSERT INTO scope_turns(id,conversation_id,message,status,detail,updated_at,model_choice,effort,attachments)
+                          VALUES (?,?,?,'queued',?,?,?,?,?)""",
+                       (ident, conversation, message.strip() or 'Please inspect the attached files.',
+                        'Queued', _now(), model_choice, effort, json.dumps(entries)))
         self._enqueue(ident)
+
+    def attachment_files(self, selection, rows):
+        from .chat_artifacts import ChatArtifacts
+        if not self.artifact_turn:
+            return []
+        return [entry for row in rows if row.get('id') for entry in ChatArtifacts(self.coordinator, selection, row['id']).files()]
 
     def resume(self, conversation, scope):
         if _stopped(self.coordinator):
@@ -254,10 +281,21 @@ class Conversations:
         try:
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Conversation stopped before it started.')
-            with self.coordinator._database() as db:
+            with self.coordinator._database(write=bool(self.artifact_turn)) as db:
                 turn = db.execute('SELECT * FROM scope_turns WHERE id=?', (ident,)).fetchone()
                 conversation = db.execute('SELECT * FROM scope_conversations WHERE id=?',
                                           (turn['conversation_id'],)).fetchone()
+                project_work = bool(self.artifact_turn and conversation['scope'].startswith('project:'))
+                if self.artifact_turn:
+                    # Existing research-only threads lack the new dynamic tools.
+                    # Preserve their local messages and start one compatible thread.
+                    profile = 'work-v1' if project_work else 'attachments-v1'
+                    prior_profile = db.execute('SELECT profile FROM scope_chat_profiles WHERE conversation_id=?',
+                                               (conversation['id'],)).fetchone()
+                    if not prior_profile or prior_profile['profile'] != profile:
+                        db.execute('DELETE FROM scope_runtime_threads WHERE conversation_id=?', (conversation['id'],))
+                        db.execute('INSERT OR REPLACE INTO scope_chat_profiles VALUES (?,?)',
+                                   (conversation['id'], profile))
                 saved = db.execute('SELECT thread_id FROM scope_runtime_threads WHERE conversation_id=?',
                                    (conversation['id'],)).fetchone() if self.native_turn else None
                 thread_id = saved['thread_id'] if saved else None
@@ -273,12 +311,19 @@ class Conversations:
                       'No execution or permissions changes. Return the response in the summary field.\n\n' +
                       json.dumps(dict(purpose=conversation['purpose'], context=context, history=transcript,
                                       message=turn['message']), ensure_ascii=False))
+            if project_work:
+                prompt = prompt.replace('Offer research or planning help only. No execution or permissions changes.',
+                    'Carry out requested local work through relay_workspace, confined to this project. '
+                    'You may create and edit work files, check syntax, and use the isolated test operation. '
+                    'Do not change phase, permissions or take external actions.')
             project_id = context.get('id') if conversation['scope'].startswith('project:') else None
             record_usage = (self.finances.usage_recorder(conversation['selection'], project_id=project_id)
                             if self.finances else None)
 
             def emit(event, value):
-                if event == 'CODEX_PROGRESS':
+                if event == 'CODEX_MODELS' and self.catalog_callback:
+                    self.catalog_callback(value)
+                elif event == 'CODEX_PROGRESS':
                     with self.lock:
                         self.progress[ident] = value[-20_000:]
                 elif event == 'CODEX_ACTIVITY' and value in {'Searching public sources', 'Public search finished'}:
@@ -319,7 +364,10 @@ class Conversations:
                 self._update(ident, status='running', detail='Waiting for Codex')
                 if self.native_turn:
                     options = {key: turn[key] for key in ('model_choice', 'effort') if turn[key]}
-                    result = self.native_turn(conversation['id'], thread_id, prompt, stop, emit, save_thread, **options)
+                    if self.artifact_turn:
+                        options.update(selection=conversation['selection'], turn_id=ident,
+                                       attachments=json.loads(turn['attachments']), project_work=project_work)
+                    result = (self.artifact_turn or self.native_turn)(conversation['id'], thread_id, prompt, stop, emit, save_thread, **options)
                 else:
                     result = self.turn(ident, 'conversation', prompt, stop, emit, save_thread)
             if stop.is_set() or _stopped(self.coordinator):

@@ -333,6 +333,10 @@ Completed: empty planning record created. Remaining: all research and execution.
                 'title': title, 'project_phase': meta['project_phase']}
 
 
+def set_project_title(repo, selection, title, *, expected_sha256):
+    return _update_project_fields(repo, selection, expected_sha256, {'title': _title(title)})
+
+
 def set_project_deadline(repo, selection, due_date, *, expected_sha256):
     """Save a calendar deadline while preserving all other fields and project work."""
     if not isinstance(due_date, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', due_date):

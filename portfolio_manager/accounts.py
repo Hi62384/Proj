@@ -53,6 +53,62 @@ class Accounts:
                 created_at TEXT NOT NULL, PRIMARY KEY (account_id, event_id)
             )""")
 
+            db.execute('''CREATE TABLE IF NOT EXISTS removed_franchises (
+                account_id TEXT PRIMARY KEY REFERENCES income_accounts(id), previous_status TEXT NOT NULL,
+                removed_at TEXT NOT NULL)''')
+
+    def remove(self, ident, *, expected):
+        """Recoverable local removal of an empty franchise; retain files and history."""
+        from .project_management import _single_writer
+        from business_portfolio.tools.project_ownership import account_owner
+        portfolio = self.coordinator.portfolio
+        with _single_writer(portfolio), self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT * FROM income_accounts WHERE id=?', (ident,)).fetchone()
+            if not row or row['title'] != expected or db.execute('SELECT 1 FROM removed_franchises WHERE account_id=?', (ident,)).fetchone():
+                raise ValueError('The franchise changed. Refresh before removing it.')
+            projects, _ = self.coordinator._catalog()
+            if (any(account_owner(project, projects) == ident or project.get('parent_id') == ident for project in projects.values())
+                or db.execute('SELECT 1 FROM income_accounts WHERE parent_id=?', (ident,)).fetchone()
+                or db.execute("SELECT 1 FROM income_account_history WHERE account_id=? AND kind='project_completed'", (ident,)).fetchone()):
+                raise ValueError('Move or retain all dependent project records and subfranchises before removing this franchise.')
+            tables = {r['name'] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'private_account_projects' in tables and db.execute('SELECT 1 FROM private_account_projects WHERE account_id=?', (ident,)).fetchone():
+                raise ValueError('This franchise has retained private work. It cannot be removed.')
+            if 'account_schedule_runs' in tables and db.execute("SELECT 1 FROM account_schedule_runs WHERE account_id=? AND status IN ('starting','running')", (ident,)).fetchone():
+                raise ValueError('Finish running scheduled work before removing this franchise.')
+            if 'portfolio_research' in tables and db.execute("SELECT 1 FROM portfolio_research WHERE scope=? AND status IN ('queued','running','awaiting approval')", (ident.replace('-', ':', 1),)).fetchone():
+                raise ValueError('Finish or stop franchise research before removing this franchise.')
+            if 'scope_turns' in tables and db.execute("SELECT 1 FROM scope_turns t JOIN scope_conversations c ON c.id=t.conversation_id WHERE c.scope=? AND t.status IN ('queued','running')", ('account:' + ident,)).fetchone():
+                raise ValueError('Stop the active franchise conversation first.')
+            db.execute('INSERT INTO removed_franchises VALUES (?,?,?)', (ident, row['status'], _now()))
+            db.execute("UPDATE income_accounts SET status='discontinued' WHERE id=?", (ident,))
+            if 'account_schedules' in tables:
+                db.execute('UPDATE account_schedules SET enabled=0,next_due=NULL WHERE account_id=?', (ident,))
+            if 'working_projects' in tables:
+                db.execute('DELETE FROM working_projects WHERE project_id=?', (ident,))
+
+    def removed(self):
+        with self.coordinator._database() as db:
+            return [dict(row) for row in db.execute('''SELECT a.id,a.title,r.removed_at FROM removed_franchises r
+                JOIN income_accounts a ON a.id=r.account_id ORDER BY r.removed_at DESC''')]
+
+    def restore_removed(self, ident):
+        from .project_management import _single_writer
+        with _single_writer(self.coordinator.portfolio), self.coordinator._database(write=True) as db:
+            row = db.execute('''SELECT a.niche_id,a.parent_id,r.previous_status FROM income_accounts a
+                JOIN removed_franchises r ON r.account_id=a.id WHERE a.id=?''', (ident,)).fetchone()
+            if not row:
+                raise ValueError('The removed franchise is unavailable.')
+            projects, niches = self.coordinator._catalog()
+            if not any(niche['id'] == row['niche_id'] for niche in niches):
+                raise ValueError('Restore the original niche before restoring the franchise.')
+            parent = row['parent_id']
+            if parent and parent not in projects and not db.execute('''SELECT 1 FROM income_accounts a
+                WHERE a.id=? AND NOT EXISTS(SELECT 1 FROM removed_franchises r WHERE r.account_id=a.id)''', (parent,)).fetchone():
+                raise ValueError('Restore the parent franchise or project first.')
+            db.execute('UPDATE income_accounts SET status=? WHERE id=?', (row['previous_status'], ident))
+            db.execute('DELETE FROM removed_franchises WHERE account_id=?', (ident,))
+
     def create(self, niche_id, title, purpose='', platforms=(), *, reuse_existing=False, parent_id=None):
         if not isinstance(niche_id, str) or not niche_id.strip():
             raise ValueError('Select an active niche for this account.')
@@ -73,6 +129,8 @@ class Accounts:
             if not any(niche['id'] == niche_id for niche in niches):
                 raise ValueError('Select an active niche for this franchise.')
             if parent_id is not None:
+                if db.execute('SELECT 1 FROM removed_franchises WHERE account_id=?', (parent_id,)).fetchone():
+                    raise ValueError('Restore the parent franchise before creating records.')
                 from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
                 from business_portfolio.tools.project_workflow import phase_of
                 if parent_id in projects and phase_of(projects[parent_id]) == 'complete':
@@ -87,7 +145,7 @@ class Accounts:
                 FranchiseHierarchy([*projects.values(), *private_hierarchy_records(db)], franchises)
             if reuse_existing:
                 matches = [row['id'] for row in db.execute(
-                    'SELECT id, title FROM income_accounts WHERE niche_id=? AND parent_id IS ?', (niche_id, parent_id))
+                    'SELECT id, title FROM income_accounts WHERE niche_id=? AND parent_id IS ? AND id NOT IN (SELECT account_id FROM removed_franchises)', (niche_id, parent_id))
                     if row['title'].casefold() == title.casefold()]
                 if len(matches) > 1:
                     raise ValueError('More than one existing account matches this discovery.')
@@ -105,17 +163,17 @@ class Accounts:
 
     def list(self, niche_id=None):
         with self.coordinator._database() as db:
-            query = 'SELECT * FROM income_accounts'
+            query = 'SELECT * FROM income_accounts WHERE id NOT IN (SELECT account_id FROM removed_franchises)'
             args = ()
             if niche_id is not None:
-                query += ' WHERE niche_id=?'
+                query += ' AND niche_id=?'
                 args = (niche_id,)
             return [dict(row, platforms=json.loads(row['platforms'])) for row in db.execute(
                 query + ' ORDER BY title COLLATE NOCASE, id', args)]
 
     def get(self, ident):
         with self.coordinator._database() as db:
-            row = db.execute('SELECT * FROM income_accounts WHERE id=?', (ident,)).fetchone()
+            row = db.execute('SELECT * FROM income_accounts WHERE id=? AND id NOT IN (SELECT account_id FROM removed_franchises)', (ident,)).fetchone()
             return dict(row, platforms=json.loads(row['platforms'])) if row else None
 
     def move(self, ident, parent_id, *, expected_parent):
@@ -127,7 +185,9 @@ class Accounts:
         portfolio = self.coordinator.repo / 'business_portfolio'
         with _single_writer(portfolio), self.coordinator._database(write=True) as db:
             franchises = {row['id']: dict(row) for row in db.execute(
-                'SELECT id, niche_id, parent_id FROM income_accounts')}
+                'SELECT id, niche_id, parent_id FROM income_accounts WHERE id NOT IN (SELECT account_id FROM removed_franchises)')}
+            if db.execute('SELECT 1 FROM removed_franchises WHERE account_id=?', (parent_id,)).fetchone():
+                raise ValueError('Restore the parent franchise first.')
             record = franchises.get(ident)
             if record is None or record['parent_id'] != expected_parent:
                 raise ValueError('The franchise parent changed. Reload before moving it.')
@@ -144,6 +204,15 @@ class Accounts:
             db.execute('INSERT INTO income_account_history VALUES (?, ?, ?, ?, ?)',
                        (ident, 'move:' + uuid4().hex, 'franchise_relocated', payload, _now()))
         return True
+
+    def rename(self, ident, title, *, expected):
+        from .project_management import _title
+        title = _title(title)
+        with self.coordinator._database(write=True) as db:
+            changed = db.execute('UPDATE income_accounts SET title=? WHERE id=? AND title=?',
+                                 (title, ident, expected))
+            if changed.rowcount != 1:
+                raise ValueError('The franchise changed. Reload before renaming.')
 
     def update_platforms(self, ident, tags, *, expected):
         new = normalize_platform_tags(tags)
@@ -213,6 +282,35 @@ class Accounts:
                   AND p.state='complete' AND CASE WHEN json_valid(h.payload)
                       THEN json_extract(h.payload, '$.revision') ELSE NULL END=p.revision
                 ORDER BY h.created_at DESC, h.event_id''', (ident,))]
+
+    def completion_revision(self):
+        with self.coordinator._database() as db:
+            row = db.execute("SELECT COUNT(*) AS count, MAX(rowid) AS latest FROM income_account_history WHERE kind='project_completed'").fetchone()
+            return row['count'], row['latest']
+
+    def completion_records(self):
+        """Tree metadata only; do not expose full retained work to the UI poll."""
+        with self.coordinator._database() as db:
+            rows = db.execute("""SELECT account_id, payload FROM income_account_history
+                WHERE kind='project_completed' AND json_valid(payload) ORDER BY created_at DESC,event_id""")
+            result, seen = [], set()
+            for row in rows:
+                record = json.loads(row['payload'])
+                ident = record.get('id')
+                if ident in seen or not isinstance(ident, str):
+                    continue
+                seen.add(ident)
+                result.append(dict({key: record.get(key) for key in ('id', 'title', 'parent_id', 'parent_project',
+                    'niche_id', 'niche_path', 'platforms_supported', 'platforms_proposed', 'platform_tags', 'due_date', 'completed_at')},
+                    account_id=row['account_id']))
+            return result
+
+    def completion_record(self, account, project):
+        with self.coordinator._database() as db:
+            row = db.execute("""SELECT payload FROM income_account_history WHERE account_id=?
+                AND kind='project_completed' AND json_valid(payload) AND json_extract(payload, '$.id')=?
+                ORDER BY created_at DESC,event_id LIMIT 1""", (account, project)).fetchone()
+            return json.loads(row['payload']) if row else None
 
     def all_completed_projects(self):
         """Load retained completions for active accounts in one database read."""

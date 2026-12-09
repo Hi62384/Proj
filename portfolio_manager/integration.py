@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import secrets
 import threading
-from .workspace import ChatWorkspaces, account_selection_id, context_path
+from .workspace import ChatWorkspaces, account_completion_selection, account_selection_id, context_path
 from business_portfolio.tools.build_browser import project_record_path, project_niche_folder
 
 
@@ -64,7 +64,9 @@ class ManagerHost:
                                      account_browsers=self.account_browsers, graphical=self.graphical)
         self.research = ResearchJobs(self.coordinator, resources=self.resources, finances=self.finances)
         self.conversations = Conversations(self.coordinator, self.research._official_turn, resources=self.resources,
-                                           native_turn=self.research._conversation_turn, finances=self.finances)
+                                           native_turn=self.research._conversation_turn, finances=self.finances,
+                                           artifact_turn=self.research._conversation_turn,
+                                           catalog_callback=self.research._store_catalog)
         self.communications = Communications(self.coordinator)
         self.private_projects = PrivateProjects(self.coordinator)
         self.private_drafts = PrivateDrafts(self.private_projects, self.research.private_draft_turn,
@@ -111,7 +113,7 @@ class ManagerHost:
     def context_info(self, workspace):
         from .private_projects import private_project_id
 
-        if private_project_id(workspace['selection']):
+        if private_project_id(workspace['selection']) or account_completion_selection(workspace['selection']):
             return {'kind': 'private_project', 'notice': 'Review this work in the local Portfolio Manager window.'}
         account_id = account_selection_id(workspace['selection'])
         if account_id:

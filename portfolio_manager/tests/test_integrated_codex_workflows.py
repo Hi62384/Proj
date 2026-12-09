@@ -7,6 +7,7 @@ research gates, conversation persistence and local materialization all run.
 """
 from contextlib import contextmanager
 import json
+import io
 from pathlib import Path
 import queue
 from tempfile import TemporaryDirectory
@@ -35,6 +36,7 @@ class ProtocolPeer:
         self.threads = set()
         self.calls = []
         self.prompts = []
+        self.tool_results = []
         self.next_thread = 0
         self.next_turn = 0
 
@@ -53,9 +55,15 @@ class ProtocolPeer:
                         return {'data': [{'id': 'relay-locked', 'allowed': True}]}
                     if method == 'command/exec':
                         return {'exitCode': 0, 'stdout': 'CODEX_RELAY_SANDBOX_OK\n', 'stderr': ''}
+                    if method == 'model/list':
+                        return {'data': [{'model': 'fixture-model', 'displayName': 'Fixture Model',
+                                          'supportedReasoningEfforts': [{'reasoningEffort': 'high'}],
+                                          'isDefault': True}], 'nextCursor': None}
                     if method == 'thread/start':
-                        assert params['dynamicTools'] == []
-                        assert params['config']['web_search'] == 'live'
+                        names = {tool['name'] for tool in params['dynamicTools']}
+                        assert names in (set(), {'portfolio_chat_output'}, {'relay_workspace', 'portfolio_chat_output'})
+                        if 'relay_workspace' not in names:
+                            assert params['config']['web_search'] == 'live'
                         assert params['permissions'] == 'relay-locked'
                         peer.next_thread += 1
                         self.thread = f'fixture-thread-{peer.next_thread}'
@@ -78,6 +86,15 @@ class ProtocolPeer:
                         peer.prompts.append((self.thread, turn, prompt))
                         summary, source = peer.answer(prompt)
                         identity = {'threadId': self.thread, 'turnId': turn}
+                        if prompt.get('message') == 'Please inspect the attached files.':
+                            assert any(item['type'] == 'image' and item['url'].startswith('data:image/') for item in params['input'])
+                            assert any(item['type'] == 'text' and 'Attachment sample text' in item['text'] for item in params['input'][1:])
+                            self.events.put({'id': 741, 'method': 'item/tool/call', 'params': {
+                                **identity, 'tool': 'portfolio_chat_output',
+                                'arguments': {'name': 'notes.md', 'content': 'Returned notes'}}})
+                            self.events.put({'id': 742, 'method': 'item/tool/call', 'params': {
+                                **identity, 'tool': 'relay_workspace', 'arguments': {
+                                    'operation': 'write', 'path': 'sample.py', 'content': 'print(42)\n', 'sha256': 'new'}}})
                         # Same-thread delayed events from a different turn must not
                         # contribute evidence or replace the current reply.
                         stale = {'threadId': self.thread, 'turnId': 'old-turn'}
@@ -101,7 +118,9 @@ class ProtocolPeer:
                     raise AssertionError('Unexpected protocol request: ' + method)
 
             def send(self, value):
-                raise AssertionError('Unexpected request from fixture peer')
+                assert value['id'] in (741, 742), value
+                with peer.lock:
+                    peer.tool_results.append(value)
 
             def close(self):
                 pass
@@ -205,6 +224,32 @@ class IntegratedCodexWorkflowTests(unittest.TestCase):
             else:
                 self.assertNotIn('original_project', prompt)
                 self.assertNotIn('body', prompt['context'])
+
+    def test_attachment_only_turn_sends_actual_images_and_text_and_saves_reply(self):
+        from PIL import Image
+        from portfolio_manager.chat_artifacts import ChatArtifacts
+        peer = self.peer(lambda context: ('Read the attachments', None))
+        service = self.host.conversations
+        selection = self.project['path']
+        scope = service.scope(selection)
+        chat = service.project_chat(selection)
+        image = io.BytesIO()
+        Image.new('RGB', (16, 16), (20, 40, 60)).save(image, format='PNG')
+        service.send(chat, scope, '', model_choice='fixture-model', effort='high', attachments=[
+            {'name': 'sample.txt', 'data': b'Attachment sample text'},
+            {'name': 'image.png', 'data': image.getvalue()}])
+        row = self.await_terminal(lambda: service.messages(chat, scope)[-1])
+        self.assertEqual(row['reply'], 'Read the attachments')
+        call = next(params for method, params in peer.calls if method == 'turn/start')
+        self.assertEqual(call['model'], 'fixture-model')
+        self.assertEqual(call['effort'], 'high')
+        self.assertEqual({r['id'] for r in peer.tool_results}, {741, 742})
+        self.assertTrue(all(r['result']['success'] for r in peer.tool_results), peer.tool_results)
+        artifacts = ChatArtifacts(self.host.coordinator, selection, row['id']).files()
+        self.assertEqual({a['name'] for a in artifacts}, {'sample.txt', 'image.png', 'notes.md'})
+        output = next(a for a in artifacts if a['direction'] == 'Codex')
+        self.assertEqual(Path(output['path']).read_text(encoding='utf-8'), 'Returned notes')
+        self.assertEqual((self.repo / selection).parent.joinpath('work', 'sample.py').read_text(encoding='utf-8'), 'print(42)\n')
 
     @staticmethod
     def plan(title, source):

@@ -72,6 +72,52 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertFalse(hasattr(window, 'mode'))
             window._test_close()
 
+    def test_remove_empty_franchise_is_recoverable_and_keeps_dependent_records(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-090')
+            window = self._open_window(repo, root / 'state')
+            accounts = window.host.income_accounts
+            parent = accounts.create('N-demo', 'Parent franchise')
+            child = accounts.create('N-demo', 'Child franchise', parent_id=parent)
+            with self.assertRaisesRegex(ValueError, 'dependent'):
+                accounts.remove(parent, expected='Parent franchise')
+            accounts.remove(child, expected='Child franchise')
+            self.assertIsNone(accounts.get(child))
+            self.assertNotIn(child, {row['id'] for row in accounts.list()})
+            self.assertEqual(accounts.removed()[0]['id'], child)
+            accounts.restore_removed(child)
+            self.assertEqual(accounts.get(child)['parent_id'], parent)
+            self.assertIn('Delete franchise…', dict(window._context_actions(parent.replace('-', ':', 1))))
+            window._test_close()
+
+    def test_finished_franchise_project_preserves_only_required_ancestors(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            _record(repo, 'DEMO-090')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Parent franchise')
+            sibling = window.host.income_accounts.create('N-demo', 'Unrelated franchise')
+            window.host.income_accounts.record_event(account, 'completed:DEMO-099', 'project_completed', {
+                'id': 'DEMO-099', 'title': 'Retained deliverable', 'project_phase': 'complete',
+                'description': 'Finished example', 'completed_at': '2026-12-01', 'niche_id': 'N-demo'})
+            window._sync_account_tree()
+            window.tree_visibility['finite'].setChecked(False)
+            window.tree_visibility['account'].setChecked(False)
+            window.tree_visibility['finished'].setChecked(True)
+            def find(title):
+                return window.tree.findItems(title, Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)[0]
+            self.assertFalse(find('Parent franchise').isHidden())
+            self.assertTrue(find('Unrelated franchise').isHidden())
+            self.assertTrue(find('Fictional DEMO-090').isHidden())
+            finished = find('Retained deliverable')
+            self.assertFalse(finished.isHidden())
+            self.assertTrue(window.select(finished.data(0, ROLE)))
+            self.assertIn('Finished example', window.completed_detail.toPlainText())
+            self.assertFalse(window.completed_detail.isHidden())
+            self.assertNotIn('Delete project…', dict(window._context_actions('business_portfolio/niches/demo')))
+            window._test_close()
+
     def test_franchise_workspace_fits_laptop_and_keeps_selected_tab(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); repo = root / 'repo'
@@ -86,10 +132,10 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertLessEqual(window.minimumSizeHint().height(), height)
                 self.assertFalse(hasattr(window, 'quick_actions'))
-                for button in (window.open_record_folder, window.record_tools):
-                    self.assertTrue(button.isVisible())
-                    self.assertGreaterEqual(button.height(), 26)
-                    self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
+                self.assertFalse(hasattr(window, 'open_record_folder'))
+                self.assertFalse(hasattr(window, 'record_tools'))
+                self.assertFalse(window.worker_manager_action.isVisible())
+                self.assertIn('Open in File Explorer', dict(window._context_actions(account.replace('-', ':', 1))))
                 self.assertIn('Original science videos', window.franchise_overview.toPlainText())
             window._open_detail_tab('create')
             self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
@@ -197,20 +243,12 @@ class WorkspaceWindowTests(unittest.TestCase):
                                artifact_directory=f'.local/completed/{ident}/work')
                 (base / (ident + '.json')).write_text(json.dumps(receipt), encoding='utf-8')
             window = self._open_window(repo, root / 'state')
-            window.work_type_filter.setCurrentIndex(window.work_type_filter.findData('finished'))
             self.assertTrue(window.select('business_portfolio/niches/demo'))
-            self.assertEqual({row[1] for row in window._working_rows(set())}, {'DEMO-090', 'DEMO-091'})
+            self.assertFalse(window._working_rows(set()))
             self.assertTrue(window.select(parent))
-            self.assertEqual([row[1] for row in window._working_rows(set())], ['DEMO-091'])
+            self.assertTrue(all(row[3] != 100 for row in window._working_rows(set())))
             self.assertTrue(window.select('business_portfolio/niches/other'))
-            self.assertEqual([row[1] for row in window._working_rows(set())], ['OTHER-090'])
-            window.work_platform_filter.setText('GitHub')
-            self.assertEqual(window._working_rows(set()), [])
-            window.work_platform_filter.setText('YouTube')
-            window.work_priority.setCurrentText('P2')
-            self.assertEqual(window._working_rows(set()), [])
-            window.work_priority.setCurrentText('P1')
-            self.assertEqual(len(window._working_rows(set())), 1)
+            self.assertFalse(window._working_rows(set()))
             selection = 'business_portfolio/completed_projects/DEMO-090.json'
             self.assertTrue(window.select(selection))
             self.assertIn('Finished fixture', window.completed_detail.toPlainText())
@@ -1097,7 +1135,12 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(host.private_projects.get(ident)['state'], 'complete')
             window._sync_account_tree()
             matches = window.tree.findItems('Report', Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)
-            self.assertFalse(any(item.data(0, ROLE) == 'private-project:' + ident for item in matches))
+            finished_item = next(item for item in matches if item.data(0, ROLE) == 'private-project:' + ident)
+            self.assertFalse(finished_item.isHidden())
+            window.tree_visibility['finished'].setChecked(False)
+            self.assertTrue(finished_item.isHidden())
+            window.tree_visibility['finished'].setChecked(True)
+            self.assertFalse(finished_item.isHidden())
             self.assertTrue(window.select(account.replace('-', ':', 1)))
             self.assertIn('Completed private project: Report', window.account_history.toPlainText())
             with patch('portfolio_manager.workspace_window.QInputDialog.getItem', return_value=('1. Report', True)):
@@ -1590,7 +1633,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(child_item.parent().parent().data(0, ROLE), selection)
             self.assertEqual(child_item.child(0).data(0, ROLE), subsidiary_selection)
             scoped = window._working_rows({child['id']})
-            self.assertIn(subsidiary_selection, {row[2] for row in scoped})
+            self.assertNotIn(subsidiary_selection, {row[2] for row in scoped})
+            self.assertIn(child['path'], {row[2] for row in scoped})
             self.assertIn('Overdue', child_item.text(0))
             window.tree_type_filter.setCurrentIndex(window.tree_type_filter.findData('finite'))
             window.tree_platform_filter.setText('Godot, GitHub')
@@ -1728,15 +1772,13 @@ class WorkspaceWindowTests(unittest.TestCase):
             projects['DEMO-092'].update(title='No deadline', due_date=None)
             self.assertTrue(window.select('business_portfolio/niches'))
             rows = window._working_rows({'DEMO-090', 'DEMO-091', 'DEMO-092'})
-            self.assertEqual([row[1] for row in rows], ['DEMO-091', 'DEMO-090', 'DEMO-092', account])
-            self.assertIn('Overdue', rows[0][5])
-            self.assertIn('Active franchise', rows[-1][5])
-            window.work_status.setCurrentText('Active')
-            self.assertEqual([row[1] for row in window._working_rows({'DEMO-090'})], [account])
-            window.work_status.setCurrentText('Paused')
-            self.assertEqual([row[1] for row in window._working_rows(set())], [paused])
-            window.work_status.setCurrentText('Discontinued')
-            self.assertEqual([row[1] for row in window._working_rows(set())], [discontinued])
+            self.assertEqual([row[1] for row in rows], ['DEMO-091', 'DEMO-090', 'DEMO-092'])
+            window.work_sort.setCurrentIndex(window.work_sort.findData('due_desc'))
+            self.assertEqual([row[1] for row in window._working_rows({'DEMO-090', 'DEMO-091', 'DEMO-092'})],
+                             ['DEMO-090', 'DEMO-091', 'DEMO-092'])
+            window.work_sort.setCurrentIndex(window.work_sort.findData('name'))
+            self.assertEqual([row[1] for row in window._working_rows({'DEMO-090', 'DEMO-091', 'DEMO-092'})],
+                             ['DEMO-090', 'DEMO-092', 'DEMO-091'])
             window._test_close()
 
     def test_working_projects_wrap_at_list_width_after_resize(self):
@@ -1762,16 +1804,17 @@ class WorkspaceWindowTests(unittest.TestCase):
                 row = listing.itemWidget(item)
                 label = row.findChild(QLabel, 'working_project_name')
                 bar = row.findChild(QProgressBar)
-                estimate = row.findChild(QLabel, 'working_project_estimate')
-                self.assertTrue(label.wordWrap())
-                self.assertTrue(estimate.wordWrap())
+                estimate = row.findChild(QLabel, 'working_project_phase')
+                self.assertFalse(label.wordWrap())
+                self.assertIsNotNone(estimate)
+                self.assertIsNone(row.findChild(QLabel, 'working_project_estimate'))
                 self.assertNotIn('estimate', bar.format().casefold())
                 self.assertLessEqual(row.width(), listing.viewport().width())
                 self.assertLessEqual(bar.geometry().right(), row.width())
                 self.assertLessEqual(estimate.geometry().right(), row.width())
                 self.assertEqual(listing.horizontalScrollBar().maximum(), 0)
-                self.assertGreaterEqual(item.sizeHint().height(), label.heightForWidth(label.width()) +
-                                        bar.height() + estimate.heightForWidth(estimate.width()))
+                self.assertGreaterEqual(item.sizeHint().height(), label.fontMetrics().height() +
+                                        bar.height() + estimate.fontMetrics().height())
             window._test_close()
 
     def test_account_child_completion_refreshes_parent_progress(self):

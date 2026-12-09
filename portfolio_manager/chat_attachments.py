@@ -117,8 +117,12 @@ def _pdf_text(raw):
     reader = PdfReader(io.BytesIO(raw))
     if reader.is_encrypted or len(reader.pages) > 40:
         raise ValueError('Attach an unlocked PDF of up to 40 pages.')
-    return _bounded_text(f'Page {i + 1}\n{page.extract_text() or ""}' for i, page in enumerate(reader.pages)
-                         if page.extract_text())
+    def parts():
+        for i, page in enumerate(reader.pages):
+            text = page.extract_text()
+            if text and text.strip():
+                yield f'Page {i + 1}\n{text}'
+    return _bounded_text(parts())
 
 
 def _docx_text(raw):

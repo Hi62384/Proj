@@ -202,7 +202,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertTrue(window.select('business_portfolio/niches/demo'))
             self.assertEqual(window._working_rows(set()), [])
             self.assertTrue(window.select(parent))
-            self.assertEqual(window._working_rows(set()), [])
+            self.assertEqual([row[1] for row in window._working_rows(set())], ['DEMO-001'])
             receipt_item = window.tree.currentItem()
             self.assertFalse(receipt_item.isHidden())  # parent of a matching completion
             self.assertTrue(window.select('business_portfolio/niches/other'))
@@ -215,6 +215,40 @@ class WorkspaceWindowTests(unittest.TestCase):
             item = window.tree.currentItem()
             self.assertEqual(item.text(1), '100%')
             self.assertEqual(item.parent().data(0, ROLE), 'business_portfolio/niches/demo')
+            window._test_close()
+
+    def test_retained_franchise_completion_keeps_only_matching_ancestors(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); repo = root / 'repo'
+            unrelated = _record(repo, 'DEMO-099').relative_to(repo).as_posix()
+            window = self._open_window(repo, root / 'state')
+            accounts = window.host.income_accounts
+            owner = accounts.create('N-demo', 'Fixture franchise')
+            other = accounts.create('N-demo', 'Unrelated franchise')
+            child = accounts.create('N-demo', 'Nested franchise', parent_id=owner)
+            accounts.record_event(child, 'completed:DEMO-090', 'project_completed',
+                                  dict(id='DEMO-090', title='Finished fixture', description='Retained description',
+                                       project_phase='complete', completed_at='2026-11-01', account_id=child,
+                                       parent_id=child, sale_links=['https://example.test/result']))
+            window._sync_account_tree()
+            selection = 'completed-project:' + child.removeprefix('account-') + ':DEMO-090'
+            window.visibility_filters['finite'].setChecked(False)
+            window.visibility_filters['account'].setChecked(False)
+            self.assertTrue(window.select(selection))
+            item = window.tree.currentItem()
+            self.assertEqual(item.data(0, ROLE), selection)
+            self.assertEqual(item.text(1), '100%')
+            self.assertFalse(item.isHidden())
+            self.assertEqual(item.parent().data(0, ROLE), child.replace('-', ':', 1))
+            self.assertFalse(item.parent().isHidden())
+            self.assertFalse(item.parent().parent().isHidden())
+            items = window.tree.findItems('Unrelated franchise', Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)
+            self.assertTrue(items and all(node.isHidden() for node in items))
+            self.assertIn('Retained description', window.completed_detail.toPlainText())
+            self.assertIn('https://example.test/result', window.completed_detail.toHtml())
+            self.assertEqual(window._working_rows({'DEMO-090'}), [])
+            with self.assertRaisesRegex(ValueError, 'local Portfolio Manager'):
+                window.host.workspaces.select(window.workspace_id, selection, client='external')
             window._test_close()
 
     def test_worker_manager_uses_selected_project_and_displays_all_workers(self):
@@ -1093,7 +1127,15 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(host.private_projects.get(ident)['state'], 'complete')
             window._sync_account_tree()
             matches = window.tree.findItems('Report', Qt.MatchFlag.MatchContains | Qt.MatchFlag.MatchRecursive, 0)
-            self.assertFalse(any(item.data(0, ROLE) == 'private-project:' + ident for item in matches))
+            completed, = [item for item in matches if item.data(0, ROLE) == 'private-project:' + ident]
+            self.assertEqual(completed.text(1), '100%')
+            window.visibility_filters['finished'].setChecked(False)
+            self.assertTrue(completed.isHidden())
+            window.visibility_filters['finished'].setChecked(True)
+            window.visibility_filters['account'].setChecked(False)
+            window.visibility_filters['finite'].setChecked(False)
+            self.assertFalse(completed.isHidden())
+            self.assertFalse(completed.parent().isHidden())
             self.assertTrue(window.select(account.replace('-', ':', 1)))
             self.assertIn('Completed private project: Report', window.account_history.toPlainText())
             with patch('portfolio_manager.workspace_window.QInputDialog.getItem', return_value=('1. Report', True)):

@@ -228,6 +228,34 @@ class IntegratedCodexWorkflowTests(unittest.TestCase):
         self.assertEqual(context['attachments'][0]['text'], 'Fixture file contents')
         self.assertNotIn(image['data'], request['input'][0]['text'])
 
+    def test_creation_attachments_survive_both_independent_research_passes(self):
+        from portfolio_manager.chat_attachments import image_attachment
+        from PIL import Image
+        from io import BytesIO
+        peer = self.peer(self.answer_research)
+        jobs = self.host.research
+        selection = self.project['path']
+        png = BytesIO()
+        Image.new('RGB', (8, 6), 'blue').save(png, format='PNG')
+        image = image_attachment('reference.png', png.getvalue())
+        jobs.start_creation(selection, instructions='Research a child based on these materials',
+                            attachments=[dict(name='brief.txt', kind='text', data='Fixture brief'), image])
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            row = jobs.latest(selection)
+            if row and row['status'] not in {'queued', 'running'}:
+                break
+            time.sleep(.025)
+        self.assertEqual(row['status'], 'awaiting approval', row.get('detail', ''))
+        self.assertEqual(jobs.creation_history(selection)[0]['attachment_names'], ['brief.txt', 'reference.png'])
+        requests = [params for method, params in peer.calls if method == 'turn/start']
+        self.assertEqual(len(requests), 2)
+        self.assertNotEqual(requests[0]['threadId'], requests[1]['threadId'])
+        for request in requests:
+            self.assertEqual(request['input'][1]['url'], 'data:' + image['mime'] + ';base64,' + image['data'])
+        for _, _, context in peer.prompts:
+            self.assertEqual(context['attachments'][0]['text'], 'Fixture brief')
+
     @staticmethod
     def plan(title, source):
         return dict(title=title, body=VERIFIED_BODY + '\n' + source, deadline_days=5,

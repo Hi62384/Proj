@@ -277,9 +277,10 @@ class ChatWorkspaces:
         repo = self.coordinator.repo
         account_id = account_selection_id(selection)
         private_id = private_project_id(selection)
-        if private_id and client is not None:
+        completion = completed_account_selection(selection)
+        if (private_id or completion) and client is not None:
             raise ValueError('Select private account work in the local Portfolio Manager window.')
-        relative = selection if account_id or private_id else context_path(repo, selection).relative_to(repo).as_posix()
+        relative = selection if account_id or private_id or completion else context_path(repo, selection).relative_to(repo).as_posix()
         with self.coordinator._database(write=True) as db:
             row = db.execute('SELECT * FROM chat_workspaces WHERE id=?', (ident,)).fetchone()
             if not row or (client is not None and client != row['client']):
@@ -295,6 +296,15 @@ class ChatWorkspaces:
                 if not table or not db.execute('SELECT 1 FROM private_account_projects WHERE id=?',
                                                (private_id,)).fetchone():
                     raise ValueError('The private account project is unavailable.')
+            if completion:
+                table = db.execute("SELECT 1 FROM sqlite_master WHERE name='income_account_history'").fetchone()
+                if not table or not db.execute("""
+                    SELECT 1 FROM income_account_history h JOIN income_accounts a ON a.id=h.account_id
+                    WHERE h.account_id=? AND h.kind='project_completed' AND json_valid(h.payload)
+                          AND json_extract(h.payload, '$.id')=?
+                          AND json_extract(h.payload, '$.project_phase')='complete'
+                """, completion).fetchone():
+                    raise ValueError('The retained franchise completion is unavailable.')
             if relative != row['selection']:
                 db.execute('UPDATE chat_workspaces SET selection=?,revision=revision+1 WHERE id=?',
                            (relative, ident))
@@ -310,3 +320,12 @@ class ChatWorkspaces:
 def account_selection_id(selection):
     if isinstance(selection, str) and re.fullmatch(r'account:[0-9a-f]{32}', selection):
         return selection.replace(':', '-', 1)
+
+
+def completed_account_selection(selection):
+    """Parse a local-only retained franchise project reference."""
+    if isinstance(selection, str):
+        match = re.fullmatch(r'completed-project:([0-9a-f]{32}):([A-Z][A-Z0-9_-]*-[0-9]{3,})', selection)
+        if match:
+            return 'account-' + match.group(1), match.group(2)
+    return None

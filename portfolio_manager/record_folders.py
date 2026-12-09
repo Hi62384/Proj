@@ -6,7 +6,7 @@ import re
 
 from business_portfolio.tools.income_models import display_phase
 from .project_lifecycle import project_phase
-from .workspace import account_selection_id, context_path
+from .workspace import account_selection_id, completed_account_selection, context_path
 
 
 def record_folder(host, selection):
@@ -21,6 +21,15 @@ def record_folder(host, selection):
         return _ensure_private_dir(root / 'franchises' / account, root)
     if private:
         return host.private_projects.work_folder(private)
+    completion = completed_account_selection(selection)
+    if completion:
+        if not host.income_accounts.get_completion(*completion):
+            raise ValueError('The retained franchise completion is unavailable.')
+        root = (host.repo / 'business_portfolio' / '.local').resolve()
+        folder = root / 'account_completions' / completion[1] / 'original' / 'work'
+        if not folder.is_dir() or not folder.resolve().is_relative_to(root):
+            raise ValueError('No retained work folder is available for this completed project.')
+        return _ensure_private_dir(folder, root)
     path = context_path(host.repo, selection)
     if path.suffix == '.json' and path.parent.name == 'completed_projects':
         receipt = json.loads(path.read_text(encoding='utf-8'))

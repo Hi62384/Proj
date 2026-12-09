@@ -178,6 +178,33 @@ class Accounts:
                    WHERE account_id=? AND kind='project_completed'
                    ORDER BY created_at DESC, event_id""", (ident,))]
 
+    def navigation_completions(self):
+        """Load only small navigation fields, not full private history payloads."""
+        with self.coordinator._database() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT h.account_id,
+                       json_extract(h.payload, '$.id') AS id,
+                       json_extract(h.payload, '$.title') AS title,
+                       json_extract(h.payload, '$.parent_id') AS parent_id,
+                       json_extract(h.payload, '$.parent_project') AS parent_project,
+                       json_extract(h.payload, '$.due_date') AS due_date
+                FROM income_account_history h JOIN income_accounts a ON a.id=h.account_id
+                WHERE h.kind='project_completed' AND json_valid(h.payload)
+                      AND json_extract(h.payload, '$.project_phase')='complete'
+                ORDER BY title COLLATE NOCASE,h.event_id
+            """) if isinstance(row['id'], str) and isinstance(row['title'], str)]
+
+    def get_completion(self, account, ident):
+        with self.coordinator._database() as db:
+            row = db.execute("""
+                SELECT h.payload FROM income_account_history h JOIN income_accounts a ON a.id=h.account_id
+                WHERE h.account_id=? AND h.kind='project_completed' AND json_valid(h.payload)
+                      AND json_extract(h.payload, '$.id')=?
+                      AND json_extract(h.payload, '$.project_phase')='complete'
+                ORDER BY h.created_at DESC,h.event_id LIMIT 1
+            """, (account, ident)).fetchone()
+            return json.loads(row['payload']) if row else None
+
     def history_revision(self, ident):
         """Cheap change marker for append-only retained history across windows."""
         with self.coordinator._database() as db:

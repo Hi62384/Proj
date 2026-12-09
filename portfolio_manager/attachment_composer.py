@@ -1,10 +1,10 @@
 """Shared file picker, drop target, clipboard images, and per-draft attachment list."""
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, Qt
-from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit,
                                QPushButton, QVBoxLayout, QWidget)
 
-from .chat_attachments import checked_attachments, file_attachment, image_attachment
+from .chat_attachments import MAX_FILES, MAX_FILE_BYTES, checked_attachments, file_attachment, image_attachment
 
 
 class AttachmentEditor(QPlainTextEdit):
@@ -95,8 +95,8 @@ class AttachmentComposer(QWidget):
 
     def add_files(self, paths):
         try:
-            if len(paths) + len(self._entries) > 6:
-                raise ValueError('Attach up to 6 files per message.')
+            if len(paths) + len(self._entries) > MAX_FILES:
+                raise ValueError(f'Attach up to {MAX_FILES} files per message.')
             self._append([file_attachment(path) for path in paths])
         except (OSError, ValueError) as error:
             self._fail(error)
@@ -107,8 +107,8 @@ class AttachmentComposer(QWidget):
                 image = image.toImage()
             if not isinstance(image, QImage) or image.isNull():
                 raise ValueError('Clipboard does not contain a readable image.')
-            if len(self._entries) >= 6:
-                raise ValueError('Attach up to 6 files per message.')
+            if len(self._entries) >= MAX_FILES:
+                raise ValueError(f'Attach up to {MAX_FILES} files per message.')
             image = image.scaled(2048, 2048, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation) if max(image.width(), image.height()) > 2048 else image
             buffer = QBuffer()
@@ -117,7 +117,7 @@ class AttachmentComposer(QWidget):
                 raise ValueError('Could not encode clipboard image.')
             raw = bytes(buffer.data())
             buffer.close()
-            if len(raw) > 8_000_000:
+            if len(raw) > MAX_FILE_BYTES:
                 buffer = QBuffer()
                 buffer.open(QIODevice.OpenModeFlag.WriteOnly)
                 if not image.save(buffer, 'JPEG', 90):

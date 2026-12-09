@@ -145,6 +145,15 @@ class Accounts:
                        (ident, 'move:' + uuid4().hex, 'franchise_relocated', payload, _now()))
         return True
 
+    def rename(self, ident, title, *, expected):
+        from .project_management import _title
+        title = _title(title)
+        with self.coordinator._database(write=True) as db:
+            changed = db.execute('UPDATE income_accounts SET title=? WHERE id=? AND title=?',
+                                 (title, ident, expected))
+            if changed.rowcount != 1:
+                raise ValueError('The franchise changed. Reload before renaming.')
+
     def update_platforms(self, ident, tags, *, expected):
         new = normalize_platform_tags(tags)
         with self.coordinator._database(write=True) as db:

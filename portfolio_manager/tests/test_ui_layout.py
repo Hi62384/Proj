@@ -27,7 +27,13 @@ class NarrowWorkspaceTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             repo = root / 'repo'
-            _record(repo, 'DEMO-001')
+            record = _record(repo, 'DEMO-001')
+            with record.open('a', encoding='utf-8') as handle:
+                handle.write('\n## Project brief\nA useful fixture with a readable overview and grouped tasks.\n'
+                             '\n## Build and verification\n- [ ] Prepare the implementation and acceptance criteria.\n'
+                             '  Keep this complete continuation visible at narrow window sizes.\n'
+                             '- [x] Confirm the original scope.\n'
+                             '- [ ] ' + 'Long recorded checklist description with explicit requirements. ' * 6 + '\n')
             host = ManagerHost(repo, root / 'state')
             window = None
             try:
@@ -74,6 +80,14 @@ class NarrowWorkspaceTests(unittest.TestCase):
                         with self.subTest(view=label, width=width):
                             self.assertEqual((window.width(), window.height()), (width, height))
                             self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+                            if label == 'public-project-progress':
+                                from PySide6.QtWidgets import QLabel, QProgressBar
+                                self.assertEqual(window.project_progress.findChild(QProgressBar, 'inspectorProgress').value(), 25)
+                                self.assertIsNotNone(window.project_progress.findChild(QLabel, 'inspectorNextAction'))
+                                self.assertEqual(len(window.project_progress.findChildren(QLabel, 'inspectorTaskText')), 2)
+                            if label == 'public-project-overview':
+                                from PySide6.QtWidgets import QLabel
+                                self.assertIn('readable overview', window.project_summary.findChild(QLabel, 'inspectorDescription').text())
                             for button in page.findChildren(QPushButton):
                                 if button.isVisible():
                                     self.assertGreaterEqual(button.height(), 26, button.text())

@@ -66,6 +66,10 @@ class ProtocolPeer:
                         assert self.thread in peer.threads
                         assert params['excludeTurns'] is True
                         return {'thread': {'id': self.thread}}
+                    if method == 'model/list':
+                        assert params['limit'] == 100
+                        return {'data': [{'model': 'fixture-visible', 'hidden': False},
+                                         {'model': 'fixture-hidden', 'hidden': True}]}
                     if method == 'mcpServerStatus/list':
                         return {'data': []}
                     if method == 'turn/start':
@@ -248,6 +252,8 @@ class IntegratedCodexWorkflowTests(unittest.TestCase):
             time.sleep(.025)
         self.assertEqual(row['status'], 'awaiting approval', row.get('detail', ''))
         self.assertEqual(jobs.creation_history(selection)[0]['attachment_names'], ['brief.txt', 'reference.png'])
+        self.assertEqual(jobs.available_models, ['fixture-visible'])
+        self.assertEqual(sum(method == 'model/list' for method, _ in peer.calls), 2)
         requests = [params for method, params in peer.calls if method == 'turn/start']
         self.assertEqual(len(requests), 2)
         self.assertNotEqual(requests[0]['threadId'], requests[1]['threadId'])
@@ -273,7 +279,9 @@ class IntegratedCodexWorkflowTests(unittest.TestCase):
                         draft=False, project_update_base_sha256=context['BASE_SHA256'])
             meta.update(verified_fields())
             return '---\n' + json.dumps(meta) + '\n---\n\n' + VERIFIED_BODY + '\n' + source, source
-        if 'reviewed_account_evidence' in context:
+        if 'selected_parent_project' in context:
+            candidates = [dict(kind='project', niche='demo', project=self.plan('Verified attached child', source))]
+        elif 'reviewed_account_evidence' in context:
             candidates = [dict(kind='project', niche='demo', project=self.plan('New content', source))]
         else:
             candidates = [

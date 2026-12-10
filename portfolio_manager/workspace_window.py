@@ -20,6 +20,7 @@ from .prompt_text import configure_project_day_limit
 from .theme import GOLD, MUTED, DANGER, apply_theme, primary, danger
 from .record_icons import record_icon
 from .creation_panel import CreationPanel
+from .project_inspector import ProjectInspector, inspector_data
 from .applications import EMPLOYMENT_NICHE
 from .contracts import CONTRACT_NICHES
 from .content_history import CONTENT_PATH
@@ -1016,12 +1017,11 @@ class WorkspaceWindow(QMainWindow):
         self.franchise_status.setAccessibleName('Franchise current status')
         layouts['progress'].addWidget(self.franchise_status, 1)
         layouts['overview'].addWidget(self.franchise_overview, 1)
-        self.project_progress = QTextBrowser()
-        self.project_progress.setOpenExternalLinks(True)
-        self.project_progress.setAccessibleName('Project progress')
+        self.project_progress = ProjectInspector('progress')
+        self.project_progress.setAccessibleName('Project progress dashboard')
         layouts['progress'].addWidget(self.project_progress, 1)
-        self.project_summary = QTextBrowser()
-        self.project_summary.setAccessibleName('Project overview')
+        self.project_summary = ProjectInspector('overview')
+        self.project_summary.setAccessibleName('Project overview dashboard')
         layouts['overview'].addWidget(self.project_summary, 1)
         self.creation_panel = CreationPanel(
             self.host.research,
@@ -3757,6 +3757,7 @@ class WorkspaceWindow(QMainWindow):
                     'Proposed platforms: ' + (', '.join(meta.get('platforms_proposed', [])) or 'Not specified'),
                     '', purpose.group(1) if purpose else 'See the complete record for scope and evidence.',
                     '', 'Next step:', meta['next_action']]
+        children = []
         if archived:
             overview += ['', 'Review the latest private checkpoint and external state before restoring.']
         else:
@@ -3771,10 +3772,10 @@ class WorkspaceWindow(QMainWindow):
                     for field in ('sale_links', 'marketing_links', 'other_links'):
                         overview.extend(child.get(field, ()))
         self.project_overview.setPlainText('\n'.join(overview))
-        from .record_folders import project_panels
-        static_html, progress_html = project_panels(meta, body, archived)
-        self.project_summary.setHtml(static_html)
-        self.project_progress.setHtml(progress_html)
+        percent, measured = overall_project_progress(meta, body)
+        presentation = inspector_data(meta, body, raw, percent, measured, children, archived=archived)
+        self.project_summary.set_record(presentation)
+        self.project_progress.set_record(presentation)
         work_folder = str(PurePosixPath(selection).parent / 'work') if PurePosixPath(selection).name == 'project.md' else 'Legacy file; migrate to project-folder layout for new work.'
         self.project_files.setPlainText('Project record:\n' + selection +
             '\n\nOwned work folder:\n' + work_folder +
@@ -3782,8 +3783,8 @@ class WorkspaceWindow(QMainWindow):
         results = meta.get('public_results', [])
         self.project_results.setPlainText('\n'.join(r['label'] + ' — ' + r['path'] for r in results)
             if results else 'No verified public results are declared for this project.')
-        done = re.findall(r'^\s*- \[[xX]\] (.+)$', body, re.M)
-        remaining = re.findall(r'^\s*- \[ \] (.+)$', body, re.M)
+        done = [task.text for task in presentation['tasks'] if task.done]
+        remaining = [task.text for task in presentation['tasks'] if not task.done]
         stage = meta.get('project_phase', 'working_phase_2') if archived else project_phase(meta)
         from business_portfolio.tools.project_workflow import progress_estimate
         label = stage[-1] if not archived and stage in {'working_phase_2', 'working_phase_3', 'working_phase_4'} else ''

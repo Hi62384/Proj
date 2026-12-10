@@ -774,6 +774,7 @@ class ResearchJobs:
                     return
                 self._update(ident, stage='apply', detail='Saving the independently verified project record.')
                 self._apply_project(ident, row['scope'], request, report, stop)
+                return
         except InterruptedError as error:
             self._update(ident, status='interrupted', detail=sanitize(error)[:600])
         except Exception as error:

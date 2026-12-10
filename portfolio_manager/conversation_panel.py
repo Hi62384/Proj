@@ -1,6 +1,6 @@
 """Inline account and project conversations."""
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .conversations import PURPOSES
@@ -77,9 +77,14 @@ class ConversationPanel(QWidget):
         self.model_options.hide()
         self.model_picker = ModelPicker(self.model, self.effort, catalog) if catalog else None
         if self.model_picker:
-            model_row.addWidget(self.model_picker.retry)
-            content.addWidget(self.model_picker.status)
-        actions = QHBoxLayout()
+            catalog_row = QHBoxLayout()
+            catalog_row.addWidget(self.model_picker.status, 1)
+            catalog_row.addStretch()
+            catalog_row.addWidget(self.model_picker.retry)
+            content.addLayout(catalog_row)
+        actions = QGridLayout()
+        actions.setColumnStretch(0, 1)
+        actions.setColumnStretch(1, 1)
         self.send = QPushButton('Send')
         primary(self.send)
         self.send.clicked.connect(self._send)
@@ -91,9 +96,8 @@ class ConversationPanel(QWidget):
         self.stop = QPushButton('Stop reply')
         danger(self.stop)
         self.stop.clicked.connect(lambda: self._control('stop'))
-        for button in (self.send, self.resume, self.stop, self.rebuild):
-            actions.addWidget(button)
-        actions.addStretch()
+        for index, button in enumerate((self.send, self.resume, self.stop, self.rebuild)):
+            actions.addWidget(button, index // 2, index % 2)
         content.addLayout(actions)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)

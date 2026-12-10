@@ -15,7 +15,7 @@ class ModelPicker:
         self.scope = None
         model.setEditable(False)
         model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        model.setMinimumContentsLength(12)
+        model.setMinimumContentsLength(8)
         model.clear()
         model.addItem("Codex default", "")
         self.status = QLabel()

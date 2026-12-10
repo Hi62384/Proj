@@ -3,7 +3,7 @@ import os
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton, QScrollArea
 from portfolio_manager.project_inspector import (ProjectInspector, checklist_tasks, inspector_data,
                                                   recorded_links, _date_hint)
 from portfolio_manager.theme import apply_theme
@@ -86,7 +86,8 @@ class ProjectInspectorTests(unittest.TestCase):
         self.assertEqual(section.findChild(QLabel, 'inspectorTaskText').text(), 'Verified fixture task')
         dashboard.set_record(inspector_data(meta, body + '\n', body + '\n', 60, True))
         self.assertEqual(dashboard.task_section.mode, 'completed')
-        dashboard.set_record(inspector_data(record('DEMO-002'), body, body, 50, False))
+        no_estimate = body.replace('Phase 3 completion estimate: 40% (best guess)\n', '')
+        dashboard.set_record(inspector_data(record('DEMO-002'), no_estimate, no_estimate, 50, False))
         self.assertEqual(dashboard.task_section.mode, 'remaining')
         self.assertIn('estimate missing', dashboard.findChild(QLabel, 'inspectorEstimate').text())
         for width in (310, 420, 700):
@@ -94,6 +95,10 @@ class ProjectInspectorTests(unittest.TestCase):
             for _ in range(3):
                 self.app.processEvents()
             self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+            for label in dashboard.task_section.findChildren(QLabel, 'inspectorTaskText'):
+                self.assertTrue(label.sizePolicy().hasHeightForWidth())
+                self.assertGreaterEqual(label.height() + 2, label.heightForWidth(label.width()),
+                                        'The full wrapped task must fit in its allocated row.')
         scroll.close()
 
     def test_overview_uses_structured_sections_and_keeps_full_record(self):
@@ -104,11 +109,7 @@ class ProjectInspectorTests(unittest.TestCase):
         dashboard.set_record(data)
         self.assertEqual(dashboard.findChild(QLabel, 'inspectorDescription').text(), meta['description'])
         self.assertEqual(len(dashboard.findChildren(QLabel, 'inspectorLink')), 2)
-        self.assertIsNotNone(dashboard.findChild(QWidgetType(), 'inspectorReadRecord'))
+        self.assertIsNotNone(dashboard.findChild(QPushButton, 'inspectorReadRecord'))
         self.assertEqual(dashboard.data['raw'], body)
         dashboard.close()
 
-
-def QWidgetType():
-    from PySide6.QtWidgets import QPushButton
-    return QPushButton

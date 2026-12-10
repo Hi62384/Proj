@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFrame,
 
 from business_portfolio.tools.income_models import display_phase, income_model, PRODUCT
 from business_portfolio.tools.project_workflow import phase_of, progress_estimate
-from .theme import DANGER, GOLD, MUTED, NAVY, RAISED, SURFACE, TEXT
+from .theme import GOLD
 
 
 STYLE = """
@@ -250,7 +250,11 @@ def _label(text, role='body', *, name=None, tone=None, selectable=False, wrap=Tr
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(wrap)
     label.setMinimumWidth(0)
-    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    # Setting a new size policy can clear QLabel's height-for-width flag.
+    # Preserve it explicitly so narrow cards allocate room for wrapped text.
+    policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    policy.setHeightForWidth(wrap)
+    label.setSizePolicy(policy)
     if selectable:
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
                                       Qt.TextInteractionFlag.TextSelectableByKeyboard)
@@ -468,7 +472,7 @@ class ProjectInspector(QWidget):
         headline.addWidget(percent, 0)
         state = QVBoxLayout()
         state.setSpacing(3)
-        state.addWidget(_label('OVERALL PROJECT PROGRESS', 'caption'))
+        state.addWidget(_label('THIS PROJECT · OVERALL PROGRESS', 'caption'))
         estimate = ('Completion recorded' if data['phase'] == 'complete' else
                     'Estimated from phase progress' if data['measured'] else 'Phase baseline · current phase estimate missing')
         state.addWidget(_label(estimate, 'value', name='inspectorEstimate'))
@@ -476,7 +480,8 @@ class ProjectInspector(QWidget):
         box.addLayout(headline)
         bar = QProgressBar()
         bar.setObjectName('inspectorProgress')
-        bar.setAccessibleName('Estimated overall project progress')
+        bar.setAccessibleName('Estimated overall progress for this project')
+        bar.setToolTip('Progress across this project’s phases; the working-project list may include nested projects.')
         bar.setRange(0, 100)
         bar.setValue(data['percent'])
         bar.setTextVisible(False)

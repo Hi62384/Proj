@@ -3,7 +3,8 @@ import os
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton, QScrollArea
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QProgressBar, QPushButton, QScrollArea, QToolButton
 from portfolio_manager.project_inspector import (ProjectInspector, checklist_tasks, inspector_data,
                                                   recorded_links, _date_hint)
 from portfolio_manager.theme import apply_theme
@@ -90,15 +91,28 @@ class ProjectInspectorTests(unittest.TestCase):
         dashboard.set_record(inspector_data(record('DEMO-002'), no_estimate, no_estimate, 50, False))
         self.assertEqual(dashboard.task_section.mode, 'remaining')
         self.assertIn('estimate missing', dashboard.findChild(QLabel, 'inspectorEstimate').text())
-        for width in (310, 420, 700):
-            scroll.resize(width, 620)
-            for _ in range(3):
-                self.app.processEvents()
-            self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
-            for label in dashboard.task_section.findChildren(QLabel, 'inspectorTaskText'):
-                self.assertTrue(label.sizePolicy().hasHeightForWidth())
-                self.assertGreaterEqual(label.height() + 2, label.heightForWidth(label.width()),
-                                        'The full wrapped task must fit in its allocated row.')
+        for width in (310, 420, 700, 310):
+            with self.subTest(width=width):
+                scroll.resize(width, 620)
+                for _ in range(5):
+                    self.app.processEvents()
+                self.assertEqual(scroll.horizontalScrollBar().maximum(), 0,
+                                 f'viewport={scroll.viewport().width()}, dashboard={dashboard.width()}, '
+                                 f'minimum={dashboard.minimumSizeHint().width()}')
+                self.assertLessEqual(dashboard.width(), scroll.viewport().width())
+                phases = [dashboard.findChild(QFrame, f'inspectorPhase{i}') for i in range(1, 5)]
+                rows = {phase.mapTo(dashboard, QPoint(0, 0)).y() for phase in phases}
+                if width == 310:
+                    self.assertGreater(len(rows), 1, 'Phase cards must reflow on narrow screens.')
+                if width == 700:
+                    self.assertEqual(len(rows), 1, 'Four phase cards fit side-by-side on wider screens.')
+                for button in dashboard.task_section.findChildren(QToolButton):
+                    self.assertGreaterEqual(button.width(), button.minimumSizeHint().width(),
+                                            'Task filter labels must not be clipped.')
+                for label in dashboard.task_section.findChildren(QLabel, 'inspectorTaskText'):
+                    self.assertTrue(label.sizePolicy().hasHeightForWidth())
+                    self.assertGreaterEqual(label.height() + 2, label.heightForWidth(label.width()),
+                                            'The full wrapped task must fit in its allocated row.')
         scroll.close()
 
     def test_overview_uses_structured_sections_and_keeps_full_record(self):
@@ -111,5 +125,15 @@ class ProjectInspectorTests(unittest.TestCase):
         self.assertEqual(len(dashboard.findChildren(QLabel, 'inspectorLink')), 2)
         self.assertIsNotNone(dashboard.findChild(QPushButton, 'inspectorReadRecord'))
         self.assertEqual(dashboard.data['raw'], body)
-        dashboard.close()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(dashboard)
+        apply_theme(scroll)
+        scroll.resize(310, 620)
+        scroll.show()
+        for _ in range(5):
+            self.app.processEvents()
+        self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+        self.assertLessEqual(dashboard.width(), scroll.viewport().width())
+        scroll.close()
 

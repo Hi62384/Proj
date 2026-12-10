@@ -11,9 +11,9 @@ import html
 import re
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFrame,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QPlainTextEdit, QProgressBar, QPushButton,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -328,6 +328,101 @@ def _link_card(groups, title='Important links'):
     return frame
 
 
+
+class ResponsiveGrid(QLayout):
+    """Equal-width cards that reflow instead of imposing a wide minimum size.
+
+    The minimum width is a single item. Height-for-width is calculated from
+    the same geometry used to place the items, including native style hints.
+    This lets a widget-resizable scroll area fit narrow Windows viewports
+    without hiding a scrollbar or clipping wrapped text.
+    """
+
+    def __init__(self, columns, cell_width, spacing=8):
+        super().__init__()
+        self._items = []
+        self._columns = tuple(columns)
+        self._cell_width = cell_width
+        self.setSpacing(spacing)
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+        self.invalidate()
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index):
+        if 0 <= index < len(self._items):
+            item = self._items.pop(index)
+            self.invalidate()
+            return item
+        return None
+
+    def expandingDirections(self):
+        return Qt.Orientation.Horizontal
+
+    def hasHeightForWidth(self):
+        return True
+
+    def minimumSize(self):
+        margins = self.contentsMargins()
+        width = max((item.minimumSize().width() for item in self._items), default=0)
+        height = max((item.minimumSize().height() for item in self._items), default=0)
+        return QSize(width + margins.left() + margins.right(),
+                     height + margins.top() + margins.bottom())
+
+    def sizeHint(self):
+        margins = self.contentsMargins()
+        columns = min(self._columns[0], max(1, len(self._items)))
+        cell = max(self._cell_width,
+                   max((item.minimumSize().width() for item in self._items), default=0))
+        width = columns * cell + (columns - 1) * self.spacing() + margins.left() + margins.right()
+        return QSize(width, self.heightForWidth(width))
+
+    def heightForWidth(self, width):
+        return self._arrange(QRect(0, 0, max(0, width), 0), False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._arrange(rect, True)
+
+    def _arrange(self, rect, apply):
+        margins = self.contentsMargins()
+        gap = max(0, self.spacing())
+        items = [item for item in self._items if not item.isEmpty()]
+        width = max(0, rect.width() - margins.left() - margins.right())
+        cell = max(self._cell_width,
+                   max((item.minimumSize().width() for item in items), default=0))
+        columns = next((n for n in self._columns
+                        if n <= len(items) and n * cell + (n - 1) * gap <= width), 1)
+        available = max(0, width - (columns - 1) * gap)
+        base, extra = divmod(available, columns)
+        widths = [base + int(index < extra) for index in range(columns)]
+        y = rect.y() + margins.top()
+        for start in range(0, len(items), columns):
+            row = items[start:start + columns]
+            heights = []
+            for index, item in enumerate(row):
+                preferred = item.heightForWidth(widths[index]) if item.hasHeightForWidth() else -1
+                heights.append(max(item.minimumSize().height(),
+                                   preferred if preferred >= 0 else item.sizeHint().height()))
+            height = max(heights, default=0)
+            if apply:
+                x = rect.x() + margins.left()
+                for index, item in enumerate(row):
+                    item.setGeometry(QRect(x, y, widths[index], height))
+                    x += widths[index] + gap
+            y += height + gap
+        if items:
+            y -= gap
+        return y - rect.y() + margins.bottom()
+
+
 class TaskSection(QFrame):
     """Search and page recorded checklists instead of constructing an essay."""
     PAGE_SIZE = 10
@@ -347,8 +442,7 @@ class TaskSection(QFrame):
         count_remaining = len(tasks) - count_done
         self.buttons = QButtonGroup(self)
         self.buttons.setExclusive(True)
-        tabs = QHBoxLayout()
-        tabs.setSpacing(5)
+        tabs = ResponsiveGrid((2, 1), 112, 5)
         self.filters = {}
         for mode, label, count in (('remaining', 'Remaining', count_remaining), ('completed', 'Completed', count_done)):
             button = QToolButton()
@@ -362,9 +456,10 @@ class TaskSection(QFrame):
             self.buttons.addButton(button)
             self.filters[mode] = button
             tabs.addWidget(button)
-        tabs.addStretch()
         layout.addLayout(tabs)
         self.search = QLineEdit(query)
+        self.search.setMinimumWidth(0)
+        self.search.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.search.setObjectName('inspectorTaskSearch')
         self.search.setAccessibleName('Search project checklist')
         self.search.setPlaceholderText('Find a task or section…')
@@ -485,14 +580,15 @@ class ProjectInspector(QWidget):
         bar.setRange(0, 100)
         bar.setValue(data['percent'])
         bar.setTextVisible(False)
+        bar.setMinimumWidth(0)
+        bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         box.addWidget(bar)
         title = ('Complete · ' + data['phase_title'] if data['number'] == 5 else
                  f"Phase {data['number']} of 4 · {data['phase_title']}")
         box.addWidget(_label(title, 'heading', name='inspectorCurrentPhase'))
         if data['phase_estimate'] is not None and data['number'] != 5:
             box.addWidget(_label(f"Current phase estimate: {data['phase_estimate']}%", 'caption'))
-        stages = QHBoxLayout()
-        stages.setSpacing(5)
+        stages = ResponsiveGrid((4, 2, 1), 100, 5)
         for i, name in enumerate(data['phase_names'], 1):
             stage, stack = _card('stage', (6, 5, 6, 5), 2)
             stage_state = ('complete' if data['number'] == 5 else 'current' if i == data['number']
@@ -503,7 +599,7 @@ class ProjectInspector(QWidget):
             stack.addWidget(_label(f'{i:02}', 'stageNumber'))
             stack.addWidget(_label(name, 'value'))
             stack.addWidget(_label(stage_state.capitalize(), 'caption'))
-            stages.addWidget(stage, 1)
+            stages.addWidget(stage)
         box.addLayout(stages)
         self._layout.addWidget(hero)
 
@@ -512,21 +608,17 @@ class ProjectInspector(QWidget):
         next_box.addWidget(_label(data['next_action'], name='inspectorNextAction', selectable=True))
         self._layout.addWidget(next_card)
 
-        facts = QGridLayout()
-        facts.setHorizontalSpacing(8)
-        facts.setVerticalSpacing(8)
+        facts = ResponsiveGrid((2, 1), 140)
         hint, tone = _date_hint(data['due'], data['phase'])
         work_tone = 'warning' if data['work_state_raw'] == 'blocked' else None
         evidence_tone = 'positive' if data['evidence_raw'] in {'validated', 'verified'} else None
         priority_tone = 'gold' if data['priority'] == 'P1' else None
-        for i, widget in enumerate((
+        for widget in (
                 _metric('Deadline', data['due'] or 'Not set', name='inspectorDeadline', hint=hint, tone=tone),
                 _metric('Priority', data['priority'], name='inspectorPriority', tone=priority_tone),
                 _metric('Work status', data['work_state'], name='inspectorWorkState', tone=work_tone),
-                _metric('Commercial evidence', data['evidence'], name='inspectorEvidence', tone=evidence_tone))):
-            facts.addWidget(widget, i // 2, i % 2)
-        facts.setColumnStretch(0, 1)
-        facts.setColumnStretch(1, 1)
+                _metric('Commercial evidence', data['evidence'], name='inspectorEvidence', tone=evidence_tone)):
+            facts.addWidget(widget)
         self._layout.addLayout(facts)
         self.task_section = TaskSection(data['tasks'], previous)
         self._layout.addWidget(self.task_section)
@@ -544,17 +636,13 @@ class ProjectInspector(QWidget):
             layout.addWidget(_label('Excerpt · the full description is in the project record.', 'caption'))
         self._layout.addWidget(card)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
+        grid = ResponsiveGrid((2, 1), 140)
         entries = [('Project ID', data['id']), ('Niche', data['niche'] or 'Not recorded'),
                    ('Created', data['created'] or 'Not recorded'), ('Last reviewed', data['updated'] or 'Not recorded')]
         if isinstance(data['effort'], (int, float)) and not isinstance(data['effort'], bool):
             entries.append(('Estimated effort', f"{data['effort']:g} hours"))
-        for index, (title, value) in enumerate(entries):
-            grid.addWidget(_metric(title, value), index // 2, index % 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        for title, value in entries:
+            grid.addWidget(_metric(title, value))
         self._layout.addLayout(grid)
 
         platforms, platform_box = _card()

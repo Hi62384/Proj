@@ -8,6 +8,7 @@ from .theme import primary, danger
 from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
 from .model_picker import ModelPicker
+from .chat_transcript import ChatTranscript
 
 
 class ConversationPanel(QWidget):
@@ -41,11 +42,11 @@ class ConversationPanel(QWidget):
         self.new_conversation.clicked.connect(self._create)
         row.addWidget(self.new_conversation)
         content.addLayout(row)
-        self.transcript = QPlainTextEdit()
+        self.transcript = ChatTranscript()
         self.transcript.setReadOnly(True)
         self.transcript.setAccessibleName('Conversation transcript')
-        self.transcript.setMaximumHeight(210)
-        content.addWidget(self.transcript)
+        self.transcript.setMinimumHeight(150)
+        content.addWidget(self.transcript, 1)
         self.composer = AttachmentComposer()
         self.message = self.composer.editor
         self.message.setPlaceholderText('Enter a public research or planning question')
@@ -103,7 +104,7 @@ class ConversationPanel(QWidget):
         self.single_project = enabled
         self.threads.setVisible(not enabled)
         self.new_conversation.setVisible(not enabled)
-        self.model_options.setVisible(enabled)
+        self.model_options.setVisible(enabled or bool(self.scope and self.scope.startswith('account:')))
 
     def set_selection(self, selection):
         if selection == self.selection:
@@ -117,6 +118,7 @@ class ConversationPanel(QWidget):
                                         'Enter a public research or planning question')
         if scope != self.scope:
             self.scope = scope
+            self.model_options.setVisible(self.single_project or bool(scope and scope.startswith('account:')))
             if self.model_picker:
                 self.model_picker.set_scope(scope)
             self.transcript.clear()
@@ -170,22 +172,16 @@ class ConversationPanel(QWidget):
         self.stop.setVisible(live)
         chunks = []
         for row in rows:
-            chunks.append('You\n' + row['message'] + attachment_label(row.get('attachment_names', [])))
+            chunks.append(('You', row['message'] + attachment_label(row.get('attachment_names', [])), False))
             if row['status'] == 'running' and row.get('activity'):
-                chunks.append('Activity: ' + row['activity'])
+                chunks.append(('Activity', row['activity'], False))
             if row['reply']:
-                chunks.append('Codex\n' + row['reply'])
+                chunks.append(('Codex', row['reply'], True))
             elif row['progress'] and row['status'] == 'running':
-                chunks.append('Codex is responding\n' + row['progress'])
+                chunks.append(('Codex is responding', row['progress'], False))
             elif row['detail']:
-                chunks.append(row['detail'])
-        text = '\n\n'.join(chunks)
-        if self.transcript.toPlainText() != text:
-            scrollbar = self.transcript.verticalScrollBar()
-            position = scrollbar.value()
-            at_end = position == scrollbar.maximum()
-            self.transcript.setPlainText(text)
-            scrollbar.setValue(scrollbar.maximum() if at_end else position)
+                chunks.append((row['status'].capitalize(), row['detail'], False))
+        self.transcript.render_messages(chunks)
 
     def _create(self):
         selection, scope = self.selection, self.scope
@@ -206,7 +202,7 @@ class ConversationPanel(QWidget):
                 ident = self.conversations.project_chat(self.selection)
                 self._reload(ident)
             options = {}
-            if self.single_project:
+            if self.single_project or (self.scope and self.scope.startswith('account:')):
                 model = self.model.currentText().strip()
                 options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
             attachments = self.composer.entries()

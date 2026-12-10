@@ -10,6 +10,7 @@ from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
 from .workspace import account_selection_id
 from .model_picker import ModelPicker
+from .chat_transcript import ChatTranscript
 
 
 class CreationPanel(QWidget):
@@ -47,7 +48,7 @@ class CreationPanel(QWidget):
         settings_row.addWidget(QLabel('Max cost (CAD)'), 1, 0)
         settings_row.addWidget(self.budget, 1, 1)
         layout.addLayout(settings_row)
-        self.transcript = QPlainTextEdit()
+        self.transcript = ChatTranscript()
         self.transcript.setAccessibleName('Creation conversation')
         self.transcript.setReadOnly(True)
         self.transcript.setMinimumHeight(150)
@@ -140,17 +141,14 @@ class CreationPanel(QWidget):
         self.stop.setVisible(active)
         chunks = []
         for turn in history:
-            chunks.extend(('You\n' + turn['message'] + attachment_label(turn.get('attachment_names', [])), 'Codex\n' + (turn['reply'] or 'Working…'),
-                           turn['status'].capitalize() + ' · ' + turn['detail']))
+            chunks.append(('You', (turn['message'] or 'Discover a suitable opportunity.') +
+                           attachment_label(turn.get('attachment_names', [])), False))
+            if turn['reply']:
+                chunks.append(('Codex', turn['reply'], True))
+            chunks.append((turn['status'].capitalize(), turn['detail'], False))
         if active and latest.get('progress'):
-            chunks.append('Codex activity\n' + latest['progress'])
-        text = '\n\n'.join(chunks)
-        if self._last_text != text:
-            scroll = self.transcript.verticalScrollBar()
-            old, at_end = scroll.value(), scroll.value() == scroll.maximum()
-            self.transcript.setPlainText(text)
-            scroll.setValue(scroll.maximum() if at_end else old)
-            self._last_text = text
+            chunks.append(('Codex activity', latest['progress'], False))
+        self.transcript.render_messages(chunks)
 
     def _mode_changed(self, *_):
         if hasattr(self, 'message'):

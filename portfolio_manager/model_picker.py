@@ -1,6 +1,6 @@
 """Consistent model controls for persistent AI workspaces."""
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
 
 EFFORTS = (("Default effort", ""), ("Minimal", "minimal"), ("Low", "low"),
            ("Medium", "medium"), ("High", "high"), ("Extra high", "xhigh"))
@@ -14,11 +14,14 @@ class ModelPicker:
         self.preferences = {}
         self.scope = None
         model.setEditable(False)
+        model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        model.setMinimumContentsLength(12)
         model.clear()
         model.addItem("Codex default", "")
         self.status = QLabel()
         self.status.setWordWrap(True)
-        self.retry = QPushButton("Refresh models")
+        self.retry = QPushButton("Refresh")
+        self.retry.setToolTip('Refresh available Codex models')
         self.retry.clicked.connect(lambda: catalog.refresh(force=True))
         model.currentIndexChanged.connect(self._efforts)
         self._efforts()

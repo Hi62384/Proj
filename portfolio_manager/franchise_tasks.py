@@ -269,9 +269,11 @@ class FranchiseTasks:
 
     def release(self, task, status, detail):
         with self.coordinator._database(write=True) as db:
-            self._owned(db, task)
+            # Retain independent acceptance evidence across a blocked release.
+            row = self._owned(db, task)
+            checkpoint = row['checkpoint'] if row['phase'] == 'release' else sanitize(detail)[:24000]
             db.execute("UPDATE franchise_tasks SET status=?,claim=NULL,checkpoint=?,updated_at=? WHERE id=?",
-                       (status, sanitize(detail)[:24000], now(), task['id']))
+                       (status, checkpoint, now(), task['id']))
 
 
 class FranchiseTaskRunner:

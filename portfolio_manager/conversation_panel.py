@@ -1,5 +1,7 @@
 """Inline account and project conversations."""
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, QUrl
+from PySide6.QtGui import QDesktopServices
+import json
 from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
@@ -14,11 +16,13 @@ from .chat_transcript import ChatTranscript
 class ConversationPanel(QWidget):
     conversation_opened = Signal()
 
-    def __init__(self, conversations, catalog=None, project_work=None, work_settings=None):
+    def __init__(self, conversations, catalog=None, project_work=None, work_settings=None,
+                 manage_franchise=None):
         super().__init__()
         self.conversations = conversations
         self.project_work = project_work
         self.work_settings = work_settings
+        self.manage_franchise = manage_franchise
         self.selection = self.scope = None
         self.single_project = False
         self.drafts = {}
@@ -113,6 +117,36 @@ class ConversationPanel(QWidget):
         content.addLayout(work_actions)
         self.run_work.hide()
         self.stop_work.hide()
+        self.franchise_controls = QWidget()
+        task_layout = QVBoxLayout(self.franchise_controls)
+        task_layout.setContentsMargins(0, 0, 0, 0)
+        task_actions = QGridLayout()
+        self.manage = QPushButton('Manage Franchise')
+        primary(self.manage)
+        self.manage.clicked.connect(self._manage_tasks)
+        self.run_tasks = QPushButton('Work on Tasks')
+        primary(self.run_tasks)
+        self.run_tasks.clicked.connect(self._run_tasks)
+        self.stop_tasks = QPushButton('Stop tasks')
+        danger(self.stop_tasks)
+        self.stop_tasks.clicked.connect(self._stop_tasks)
+        self.open_task = QPushButton('Open task folder')
+        self.open_task.clicked.connect(self._open_task_folder)
+        for i, button in enumerate((self.manage, self.run_tasks, self.stop_tasks, self.open_task)):
+            task_actions.addWidget(button, i // 2, i % 2)
+        self.task_choice = QComboBox()
+        self.task_choice.setAccessibleName('Franchise task selection')
+        self.task_choice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.task_choice.setMinimumContentsLength(12)
+        self.task_choice.currentIndexChanged.connect(lambda *_: self.open_task.setEnabled(bool(self.task_choice.currentData())))
+        task_layout.addWidget(self.task_choice)
+        task_layout.addLayout(task_actions)
+        self.task_status = QLabel()
+        self.task_status.setWordWrap(True)
+        self.task_status.setTextFormat(Qt.TextFormat.PlainText)
+        task_layout.addWidget(self.task_status)
+        content.addWidget(self.franchise_controls)
+        self.franchise_controls.hide()
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -133,6 +167,7 @@ class ConversationPanel(QWidget):
         self.selection = selection
         self.setVisible(scope is not None)
         self.private_notice.setVisible(bool(scope and scope.startswith('private-project:')))
+        self.franchise_controls.setVisible(bool(scope and scope.startswith('account:') and self.manage_franchise))
         self.message.setPlaceholderText('Enter an authorized, shareable question or excerpt' if scope and
                                         scope.startswith('private-project:') else
                                         'Enter a public research or planning question')
@@ -230,7 +265,80 @@ class ConversationPanel(QWidget):
             except (OSError, ValueError):
                 self.run_work.setEnabled(False)
                 self.stop_work.hide()
+        if self.manage_franchise and self.scope.startswith('account:'):
+            try:
+                host = self.project_work.host
+                account = self.scope.removeprefix('account:')
+                task_rows = host.franchise_tasks.list(account)
+                queue = host.franchise_tasks.queue_status(account)
+                research = host.research.latest(self.selection)
+                management = research if research and json.loads(research['request']).get('report_kind') == 'franchise_tasks' else None
+                running = queue['status'] == 'running'
+                researching = bool(research and research['status'] in {'queued', 'running'})
+                choice = self.task_choice.currentData()
+                entries = [('All tasks · earliest deadline first', None)] + [
+                    (row['due_date'] + ' · ' + row['title'] + ' · ' + row['phase'] + '/' + row['status'], row['id'])
+                    for row in task_rows]
+                current = [(self.task_choice.itemText(i), self.task_choice.itemData(i)) for i in range(self.task_choice.count())]
+                if entries != current:
+                    with QSignalBlocker(self.task_choice):
+                        self.task_choice.clear()
+                        for title, ident in entries:
+                            self.task_choice.addItem(title, ident)
+                        if choice:
+                            self.task_choice.setCurrentIndex(max(0, self.task_choice.findData(choice)))
+                self.open_task.setEnabled(bool(self.task_choice.currentData()))
+                self.manage.setEnabled(not running and not researching)
+                self.run_tasks.setEnabled(bool(task_rows) and not running and not researching)
+                self.stop_tasks.setVisible(running or bool(management and researching))
+                self.task_status.setText(f"{len(task_rows)} outstanding tasks · {queue['status']}\n{queue['detail']}")
+                if management:
+                    chunks.append(('Management · ' + management['status'], management['detail'], False))
+                    if management.get('report'):
+                        chunks.append(('Management report', management['report'], True))
+                    elif management.get('progress'):
+                        chunks.append(('Codex', management['progress'], False))
+                for row in task_rows:
+                    chunks.append(('Task · ' + row['phase'].capitalize(), row['title'] + '\nDue ' + row['due_date'] +
+                                   ' · ' + row['status'] + ('\n' + row['checkpoint'] if row['checkpoint'] else ''), False))
+            except (OSError, ValueError, RuntimeError) as error:
+                self.task_status.setText(str(error))
         self.transcript.render_messages(chunks)
+
+    def _manage_tasks(self):
+        try:
+            self.manage_franchise(self.selection, self.message.toPlainText(),
+                                  self.model.currentData() or '', self.effort.currentData())
+            self.refresh()
+        except (OSError, ValueError, RuntimeError) as error:
+            self.status.setText(str(error))
+
+    def _run_tasks(self):
+        try:
+            account = self.scope.removeprefix('account:')
+            self.project_work.host.task_runner.start(account, ident=self.task_choice.currentData(),
+                instructions=self.message.toPlainText(), model=self.model.currentData() or '',
+                effort=self.effort.currentData())
+            self.refresh()
+        except (OSError, ValueError, RuntimeError) as error:
+            self.status.setText(str(error))
+
+    def _stop_tasks(self):
+        host = self.project_work.host
+        host.task_runner.stop(self.scope.removeprefix('account:'))
+        research = host.research.latest(self.selection)
+        if research and json.loads(research['request']).get('report_kind') == 'franchise_tasks':
+            host.research.stop(self.selection)
+        self.refresh()
+
+    def _open_task_folder(self):
+        try:
+            folder = self.project_work.host.franchise_tasks.folder(
+                self.scope.removeprefix('account:'), self.task_choice.currentData())
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                raise ValueError('Could not open the task folder.')
+        except (OSError, ValueError, RuntimeError) as error:
+            self.status.setText(str(error))
 
     def _execute_work(self, with_message):
         if not self.project_work or not self.single_project:

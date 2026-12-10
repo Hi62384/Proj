@@ -912,7 +912,8 @@ class WorkspaceWindow(QMainWindow):
         from .conversation_panel import ConversationPanel
         self.conversation_panel = ConversationPanel(
             self.host.conversations, self.host.research.model_catalog, self.host.project_work,
-            lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())))
+            lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
+            manage_franchise=self._manage_franchise_tasks)
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel
@@ -1148,6 +1149,24 @@ class WorkspaceWindow(QMainWindow):
         if not blank and (index < 0 or not self.detail_tabs.isTabVisible(index)):
             preferred = 'create' if subniche else 'progress' if account or current else 'overview'
             self._open_detail_tab(preferred)
+
+    def _manage_franchise_tasks(self, selection, instructions, model, effort):
+        if selection != self.workspace_state['selection']:
+            raise ValueError('The selected franchise changed.')
+        ident = account_selection_id(selection)
+        account = self.host.income_accounts.get(ident) if ident else None
+        niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), None)
+        if not niche:
+            raise ValueError('The selected franchise has no active niche.')
+        evidence = self._share_creation_context(selection)
+        if evidence is None:
+            return
+        if selection != self.workspace_state['selection']:
+            raise ValueError('The selected franchise changed during review.')
+        self.host.research.start_account(selection, niche,
+            instructions=instructions, budget=self.research_budget.text().strip(),
+            days=int(self.project_days.text().strip()), review_only=True,
+            reviewed_evidence=evidence, report_kind='franchise_tasks', model_choice=model, effort=effort)
 
     def _share_creation_context(self, selection):
         from .management_evidence import build_evidence

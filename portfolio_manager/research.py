@@ -688,6 +688,8 @@ class ResearchJobs:
                 raise InterruptedError('Research stopped before it started.')
             if request.get('creation_mode') == 'none':
                 answer, opened = self._pass(ident, '1a', request, stop, row['scope'])
+                if SENSITIVE_TEXT.search(answer['summary']):
+                    raise ValueError('The discussion reply contains protected material and was not saved.')
                 self._update(ident, status='complete' if answer['kind'] == 'result' else 'needs review',
                              stage='discussion', report=answer['summary'], evidence_a=json.dumps(opened),
                              detail='Discussion reply saved. No records created.')

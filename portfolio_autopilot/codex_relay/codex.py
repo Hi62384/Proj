@@ -326,17 +326,29 @@ class Codex:
                 kwargs = {'paths': paths}
                 if self.rpc_factory is Rpc:
                     kwargs['startup_cancelled'] = stopped
-                self.rpc = self.rpc_factory(self.config, **kwargs)
+                if self.config.execution_backend == 'wsl':
+                    from .wsl_runtime import STARTUP_LOCK
+                    while not STARTUP_LOCK.acquire(timeout=.1):
+                        if stopped():
+                            raise InterruptedError('Stopped while waiting for WSL startup.')
+                    try:
+                        if stopped():
+                            raise InterruptedError('Stopped before WSL startup.')
+                        self.rpc = self.rpc_factory(self.config, **kwargs)
+                    finally:
+                        STARTUP_LOCK.release()
+                else:
+                    self.rpc = self.rpc_factory(self.config, **kwargs)
                 return
             except RelayError as error:
                 # Construction has only started the transport and read login
                 # status. Once connected, thread and turn RPCs never retry here.
-                transient = error.stage in retryable and error.category in {'timeout', 'environment.wsl_timeout'}
+                transient = error.stage in retryable and error.category in {'timeout', 'environment.wsl_timeout', 'environment.wsl_resources'}
                 if not transient or attempt + 1 == attempts or stopped():
                     raise
                 record(self.config.data_dir, error, operation='retry before inference', attempt=attempt + 1)
-                emit('CODEX_PROGRESS', 'App Server startup timed out. Retrying startup before sending the turn.')
-                self.stop_requested.wait(.5)
+                emit('CODEX_PROGRESS', 'App Server startup failed temporarily. Retrying startup before sending the turn.')
+                cancelled.wait(.5)
 
     @staticmethod
     def _token_pair(usage, key):

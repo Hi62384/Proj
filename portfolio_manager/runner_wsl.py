@@ -8,10 +8,10 @@ import threading
 import uuid
 
 from portfolio_autopilot.codex_relay.config import data_directory
-from portfolio_autopilot.codex_relay.wsl_runtime import python
+from portfolio_autopilot.codex_relay.wsl_runtime import python, STARTUP_LOCK
 
 
-_prepare_lock = threading.Lock()
+_prepare_lock = STARTUP_LOCK
 
 
 class StagingCancelledBeforeStart(InterruptedError):

@@ -6,6 +6,8 @@ import re
 import threading
 import uuid
 
+from .host_resources import memory_snapshot, startup_advice
+
 
 def sanitize(value):
     text = str(value)[:16000]
@@ -39,9 +41,11 @@ def protocol_error(stage, error):
         return RelayError('sandbox.windows_root_read_required', stage,
             'This native Windows backend requires broad root reads and cannot enforce the relay profile.', raw,
             'Use the approved WSL2 setup when resources are available. Do not broaden the task profile.', error.get('code'))
-    if 'error_no_system_resources' in low or 'insufficient system resources' in low:
-        return RelayError('environment.wsl_resources', stage, 'WSL2 could not start because Windows reports insufficient system resources.', raw,
-                          'Free memory by closing unused applications, then rerun the approved WSL2 setup.', error.get('code'))
+    if any(marker in low for marker in ('error_no_system_resources', 'insufficient system resources',
+                                        '0x800705aa', 'error_commitment_limit', '0x800705af',
+                                        'paging file is too small')):
+        return RelayError('environment.wsl_resources', stage, 'WSL2 reported insufficient system resources.', raw,
+                          startup_advice(memory_snapshot()), error.get('code'))
     if 'wsl/service/wsaetimedout' in low:
         return RelayError('environment.wsl_timeout', stage, 'The WSL2 service did not respond before the connection timed out.', raw,
                           'Inspect the WSL service and distribution state before retrying.', error.get('code'))

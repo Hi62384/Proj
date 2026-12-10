@@ -322,6 +322,10 @@ class OfficialExecutor:
 
     def _run(self, config, claim, workspace, cancelled, emit, save_session):
         task = claim['task']
+        work = claim.get('work_options', {})
+        from .chat_attachments import attachment_context, image_inputs
+        config.model = work.get('model_choice') or config.model
+        config.reasoning_effort = work.get('effort') or config.reasoning_effort
         responses = [
             {key: sanitize(response.get(key, ''))[:600]
              for key in ('status', 'action', 'scope', 'after')}
@@ -332,6 +336,9 @@ class OfficialExecutor:
             'criteria': sanitize(task['criteria'])[:4_000],
             'previous_checkpoint': sanitize(claim.get('checkpoint', ''))[:12_000],
             'owner_responses': responses,
+            'current_project_phase': work.get('phase'),
+            'owner_work_instructions': work.get('instructions', ''),
+            'attachments': attachment_context(work.get('attachments', [])),
             'interrupted_drafts': sorted(name for name in workspace.paths if name.startswith('interrupted-')),
             'account_upload_forms': claim.get('account_upload_forms', []),
             'account_upload': ('Use portfolio_request_upload only if the assigned task requires sending a verified '
@@ -348,6 +355,7 @@ class OfficialExecutor:
         # Candidate paths do not need filesystem grants or model-visible command access.
         restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
+        restricted.image_inputs = image_inputs(work.get('attachments', []))
         return self._turn(config, prompt, restricted, cancelled, emit, save_session)
 
     def run_development(self, claim, workspace, verifier, cancelled, emit, save_session):
@@ -370,6 +378,12 @@ class OfficialExecutor:
                                  'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest or Node built-in tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
         existing = {name for name in workspace.paths if (workspace.root / name).is_file()}
         prompt_data = json.loads(prompt)
+        from .chat_attachments import attachment_context, image_inputs
+        work = claim.get('work_options', {})
+        prompt_data.update(current_project_phase=work.get('phase'),
+                           owner_work_instructions=work.get('instructions', ''),
+                           previous_checkpoint=sanitize(claim.get('checkpoint', ''))[:12000],
+                           attachments=attachment_context(work.get('attachments', [])))
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt_data['scope'] += ' An owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
@@ -387,7 +401,10 @@ class OfficialExecutor:
         restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call,
                                      extra_tools=getattr(workspace, 'extra_tools', {}),
                                      call_extra=getattr(workspace, 'call_extra', None))
+        restricted.image_inputs = image_inputs(work.get('attachments', []))
         with self.session(workspace, cancelled) as config:
+            config.model = work.get('model_choice') or config.model
+            config.reasoning_effort = work.get('effort') or config.reasoning_effort
             if verifier is None:
                 verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None)
             # Reject an unsupported host before making a model call. A candidate

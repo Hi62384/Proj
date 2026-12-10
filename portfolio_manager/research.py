@@ -114,7 +114,11 @@ class ResearchJobs:
                 pass
         return result
 
-    def start_project(self, selection, *, instructions='', budget='100', days=21):
+    def start_project(self, selection, *, instructions='', budget='100', days=21,
+                      model_choice='', effort='', attachments=()):
+        from portfolio_autopilot.codex_relay.config import validate_model_settings
+        validate_model_settings(model_choice, effort)
+        attachments = prepare_attachments(self.coordinator, attachments)
         self._validate_request(instructions, budget, days)
         path = record_path(self.repo, selection)
         selection = path.relative_to(self.repo).as_posix()
@@ -127,8 +131,9 @@ class ResearchJobs:
         if SENSITIVE_TEXT.search(raw):
             raise ValueError('Remove credentials or protected download links before public research.')
         request = dict(raw=raw, hash=snapshot_sha256(raw), budget=budget, days=days,
-                       instructions=instructions.strip(), model=income_model(meta), niche=meta['niche_path'])
-        return self._start(selection, request)
+                       instructions=instructions.strip(), model=income_model(meta), niche=meta['niche_path'],
+                       model_choice=model_choice, effort=effort)
+        return self._start(selection, request, attachments=attachments)
 
     def start_discovery(self, selection, *, instructions='', budget='100', days=21):
         """Run portfolio-wide or niche discovery without creating a placeholder."""
@@ -655,7 +660,8 @@ class ResearchJobs:
             self._update(ident, status='running', detail='Researching public sources' if stage == '1a'
                          else 'Checking the draft in a separate conversation')
             save = lambda thread: self._update(ident, **{thread_field: thread})
-            if (request.get('approval_required') or request.get('creation_mode') == 'none') and self.turn == self._official_turn:
+            if (request.get('approval_required') or request.get('creation_mode') == 'none'
+                    or request.get('model_choice') or request.get('effort') or images) and self.turn == self._official_turn:
                 answer = self._runtime_turn(prompt, stop, emit, save,
                                             model_choice=request.get('model_choice', ''),
                                             effort=request.get('effort', ''),

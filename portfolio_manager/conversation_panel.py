@@ -14,9 +14,11 @@ from .chat_transcript import ChatTranscript
 class ConversationPanel(QWidget):
     conversation_opened = Signal()
 
-    def __init__(self, conversations, catalog=None):
+    def __init__(self, conversations, catalog=None, project_work=None, work_settings=None):
         super().__init__()
         self.conversations = conversations
+        self.project_work = project_work
+        self.work_settings = work_settings
         self.selection = self.scope = None
         self.single_project = False
         self.drafts = {}
@@ -99,6 +101,18 @@ class ConversationPanel(QWidget):
         for index, button in enumerate((self.send, self.resume, self.stop, self.rebuild)):
             actions.addWidget(button, index // 2, index % 2)
         content.addLayout(actions)
+        self.run_work = QPushButton('Resume Work')
+        primary(self.run_work)
+        self.run_work.clicked.connect(lambda: self._execute_work(False))
+        self.stop_work = QPushButton('Stop work')
+        danger(self.stop_work)
+        self.stop_work.clicked.connect(self._stop_work)
+        work_actions = QGridLayout()
+        work_actions.addWidget(self.run_work, 0, 0)
+        work_actions.addWidget(self.stop_work, 0, 1)
+        content.addLayout(work_actions)
+        self.run_work.hide()
+        self.stop_work.hide()
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -109,6 +123,8 @@ class ConversationPanel(QWidget):
         self.threads.setVisible(not enabled)
         self.new_conversation.setVisible(not enabled)
         self.model_options.setVisible(enabled or bool(self.scope and self.scope.startswith('account:')))
+        self.run_work.setVisible(bool(enabled and self.project_work))
+        self.stop_work.hide()
 
     def set_selection(self, selection):
         if selection == self.selection:
@@ -185,7 +201,51 @@ class ConversationPanel(QWidget):
                 chunks.append(('Codex is responding', row['progress'], False))
             elif row['detail']:
                 chunks.append((row['status'].capitalize(), row['detail'], False))
+        if self.project_work and self.single_project and self.selection:
+            try:
+                work_rows = self.project_work.history(self.selection)
+                live_work = False
+                states = self.project_work.host.supervisor.status()
+                for work in work_rows:
+                    if work['instructions']:
+                        chunks.append(('You · Work', work['instructions'], False))
+                    runtime = states.get(work['worker_id'], {})
+                    state = runtime.get('state', work['state'])
+                    if work['state'] == 'running' and state not in {'blocked', 'stopped'}:
+                        live_work = True
+                    chunks.append(('Work · ' + state.capitalize(),
+                                   runtime.get('detail') or work.get('last_error') or
+                                   'Saved execution checkpoint; inspect Progress for verified results.', False))
+                self.run_work.setEnabled(not live_work)
+                self.stop_work.setVisible(live_work)
+            except (OSError, ValueError):
+                self.run_work.setEnabled(False)
+                self.stop_work.hide()
         self.transcript.render_messages(chunks)
+
+    def _execute_work(self, with_message):
+        if not self.project_work or not self.single_project:
+            return
+        try:
+            settings = self.work_settings() if self.work_settings else {}
+            status = self.project_work.start(self.selection,
+                instructions=self.message.toPlainText() if with_message else '',
+                attachments=self.composer.entries() if with_message else (),
+                model_choice=self.model.currentData() or '',
+                effort=self.effort.currentData(), **settings)
+            if with_message:
+                self.composer.clear()
+            self.status.setText(status)
+            self.refresh()
+        except (OSError, ValueError, RuntimeError) as error:
+            self.status.setText(str(error))
+
+    def _stop_work(self):
+        try:
+            self.project_work.stop(self.selection)
+            self.refresh()
+        except (OSError, ValueError, RuntimeError) as error:
+            self.status.setText(str(error))
 
     def _create(self):
         selection, scope = self.selection, self.scope
@@ -200,6 +260,9 @@ class ConversationPanel(QWidget):
             self.status.setText(str(error))
 
     def _send(self):
+        if self.single_project and self.project_work:
+            self._execute_work(True)
+            return
         try:
             ident = self.threads.currentData()
             if self.single_project:

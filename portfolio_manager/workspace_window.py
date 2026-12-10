@@ -910,7 +910,9 @@ class WorkspaceWindow(QMainWindow):
         self.integrated_research.hide()
         details.addWidget(self.integrated_research)
         from .conversation_panel import ConversationPanel
-        self.conversation_panel = ConversationPanel(self.host.conversations, self.host.research.model_catalog)
+        self.conversation_panel = ConversationPanel(
+            self.host.conversations, self.host.research.model_catalog, self.host.project_work,
+            lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())))
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel

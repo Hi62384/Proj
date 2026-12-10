@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS worker_credentials (
 CREATE TABLE IF NOT EXISTS worker_targets (
     worker_id TEXT PRIMARY KEY REFERENCES workers(id), project_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS worker_work_options (
+    worker_id TEXT PRIMARY KEY REFERENCES workers(id), project_id TEXT NOT NULL,
+    phase TEXT NOT NULL, instructions TEXT NOT NULL, model_choice TEXT NOT NULL,
+    effort TEXT NOT NULL, created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
     project_id TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL,
     title TEXT NOT NULL, criteria TEXT NOT NULL, weight REAL NOT NULL,
@@ -238,7 +243,7 @@ class Coordinator:
             return dict(self._worker(db, worker_id))
 
     def register(self, folder=None, *, kind='manual', label=None, session_ref=None, worker_key=None,
-                 project_id=None):
+                 project_id=None, work_options=None):
         folder = self._folder(folder)
         if kind not in {'manual', 'background'}:
             raise CoordinatorError('Unknown worker kind')
@@ -254,12 +259,32 @@ class Coordinator:
             record = records.get(project_id)
             if not record or not PurePosixPath('business_portfolio/' + record['path']).is_relative_to(folder):
                 raise CoordinatorError('The selected project is outside the worker folder')
+        if work_options is not None:
+            from portfolio_autopilot.codex_relay.config import validate_model_settings
+            from .chat_attachments import prepare_attachments
+            from .runner import SENSITIVE_TEXT
+            if kind != 'background' or not project_id:
+                raise CoordinatorError('Integrated work must target one project.')
+            instructions = _text(work_options.get('instructions', ''), 'work instructions', 12000, empty=True)
+            if SENSITIVE_TEXT.search(instructions):
+                raise CoordinatorError('Remove protected material from the work instructions.')
+            phase = work_options['phase']
+            if phase not in {'working_phase_2', 'working_phase_3', 'working_phase_4'}:
+                raise CoordinatorError('Choose an execution phase.')
+            model, effort = work_options.get('model_choice', ''), work_options.get('effort', '')
+            validate_model_settings(model, effort)
+            attachments = prepare_attachments(self, work_options.get('attachments', []))
         with self._database(write=True) as db:
             self._expire(db)
             control = self._control(db)
             if control['stopped'] or control['emergency']:
                 raise CoordinatorError('Resume Portfolio Manager before starting a worker')
             self._worker_limit(db, control['max_workers'])
+            if work_options is not None and (
+                    db.execute("SELECT 1 FROM leases WHERE project_id=?", (project_id,)).fetchone()
+                    or db.execute("SELECT 1 FROM worker_targets JOIN workers ON workers.id=worker_id "
+                                  "WHERE project_id=? AND state='running'", (project_id,)).fetchone()):
+                raise CoordinatorError('This project already has an active worker.')
             worker_id = uuid4().hex
             db.execute('INSERT INTO workers VALUES (?,?,?,?,?,?,?,NULL)',
                        (worker_id, folder, kind, label, 'running', session_ref, time.time()))
@@ -268,8 +293,22 @@ class Coordinator:
                            (worker_id, hashlib.sha256(worker_key.encode()).hexdigest()))
             if project_id:
                 db.execute('INSERT INTO worker_targets VALUES (?,?)', (worker_id, project_id))
+            if work_options is not None:
+                from .chat_attachments import initialize_attachments, store_attachments
+                initialize_attachments(db)
+                db.execute('INSERT INTO worker_work_options VALUES (?,?,?,?,?,?,?)',
+                           (worker_id, project_id, phase, instructions, model, effort, time.time()))
+                store_attachments(db, 'project-work', worker_id, attachments)
             self._log(db, 'worker_registered', label, worker_id=worker_id)
             return dict(self._worker(db, worker_id))
+
+    def project_work_history(self, project_id):
+        """Local UI history; never return attachment contents in a status response."""
+        with self._database() as db:
+            rows = db.execute("""SELECT o.*,w.state,w.last_error,w.session_ref
+                FROM worker_work_options o JOIN workers w ON w.id=o.worker_id
+                WHERE o.project_id=? ORDER BY o.created_at,o.worker_id""", (project_id,)).fetchall()
+            return [dict(row) for row in rows]
 
     def verify_manual_worker(self, worker_id, worker_key):
         if not isinstance(worker_key, str) or not re.fullmatch(r'[a-f0-9]{64}', worker_key):
@@ -569,7 +608,14 @@ class Coordinator:
                                     (lease['project_id'], lease['task_id'])).fetchone())
         requests = db.execute("SELECT * FROM requests WHERE project_id=? AND task_id=? AND status IN ('approved','manual_completed') AND expires_at>?",
                               (lease['project_id'], lease['task_id'], time.time())).fetchall()
-        return {'project_id': lease['project_id'], 'record_path': lease['record_path'],
+        options = db.execute('SELECT * FROM worker_work_options WHERE worker_id=?',
+                             (lease['worker_id'],)).fetchone()
+        work = {}
+        if options:
+            from .chat_attachments import load_attachments
+            work = dict(options)
+            work['attachments'] = load_attachments(db, 'project-work', lease['worker_id'])
+        return {'project_id': lease['project_id'], 'record_path': lease['record_path'], 'work_options': work,
                 'record_sha256': lease['record_sha256'], 'lease_token': lease['token'],
                 'worker_id': lease['worker_id'], 'task_id': lease['task_id'], 'task': task,
                 'checkpoint': task['checkpoint'], 'human_responses': [self._request(row) for row in requests

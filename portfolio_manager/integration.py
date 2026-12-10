@@ -73,6 +73,8 @@ class ManagerHost:
         self.contracts = Contracts(self.private_projects)
         self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()
+        from .project_work import ProjectWork
+        self.project_work = ProjectWork(self)
 
     def get_workspace(self, ident):
         return self.workspaces.get(ident)

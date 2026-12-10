@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -25,15 +25,32 @@ class CreationPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel('Create with Codex'), 1)
+        row.addWidget(QLabel('Create New'), 1)
+        self.creation_type = QComboBox()
+        self.creation_type.setAccessibleName('Creation type')
+        for label, value in [('Project', 'project'), ('Franchise', 'franchise'), ('None', 'none')]:
+            self.creation_type.addItem(label, value)
+        self.creation_type.currentIndexChanged.connect(self._mode_changed)
+        row.addWidget(self.creation_type)
         self.next_decision = QPushButton('Next Decision')
         self.next_decision.clicked.connect(self._next)
         row.addWidget(self.next_decision)
         layout.addLayout(row)
+        settings_row = QGridLayout()
+        initial = settings()
+        self.days = QLineEdit(str(initial['days']))
+        self.days.setAccessibleName('Maximum project days')
+        self.budget = QLineEdit(str(initial['budget']))
+        self.budget.setAccessibleName('Maximum cost CAD')
+        settings_row.addWidget(QLabel('Maximum days'), 0, 0)
+        settings_row.addWidget(self.days, 0, 1)
+        settings_row.addWidget(QLabel('Max cost (CAD)'), 1, 0)
+        settings_row.addWidget(self.budget, 1, 1)
+        layout.addLayout(settings_row)
         self.transcript = QPlainTextEdit()
         self.transcript.setAccessibleName('Creation conversation')
         self.transcript.setReadOnly(True)
-        self.transcript.setMinimumHeight(240)
+        self.transcript.setMinimumHeight(150)
         layout.addWidget(self.transcript, 1)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -41,7 +58,7 @@ class CreationPanel(QWidget):
         layout.addWidget(self.status)
         self.composer = AttachmentComposer()
         self.message = self.composer.editor
-        self.message.setPlaceholderText('Describe an idea or ask what project or franchise is worth creating.')
+        self.message.setPlaceholderText('Describe an idea, or leave blank to discover opportunities.')
         self.message.setAccessibleName('Creation instructions')
         self.message.setMaximumHeight(110)
         layout.addWidget(self.composer)
@@ -98,7 +115,10 @@ class CreationPanel(QWidget):
             self.composer.set_entries(entries)
             self.status.clear()
             self.transcript.clear()
-        self.next_decision.setVisible(bool(account_selection_id(selection)))
+        self.next_decision.setVisible(False)
+        nested = bool(account_selection_id(selection) or (selection and selection.endswith('.md')))
+        self.creation_type.setItemText(0, 'Subproject' if nested else 'Project')
+        self.creation_type.setItemText(1, 'Subfranchise' if nested else 'Franchise')
         self.refresh()
 
     def refresh(self):
@@ -111,6 +131,7 @@ class CreationPanel(QWidget):
         self.pending = (latest['id'] if latest and latest['status'] == 'awaiting approval' else None)
         applying = bool(latest and latest['stage'] == 'apply' and latest['status'] in {'interrupted', 'failed'})
         self.send.setEnabled(bool(self.selection) and not active and not self.pending and not applying)
+        self.creation_type.setEnabled(self.send.isEnabled())
         self.next_decision.setEnabled(self.send.isEnabled())
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
@@ -131,6 +152,11 @@ class CreationPanel(QWidget):
             scroll.setValue(scroll.maximum() if at_end else old)
             self._last_text = text
 
+    def _mode_changed(self, *_):
+        if hasattr(self, 'message'):
+            self.message.setPlaceholderText('Ask a question or discuss an idea.' if self.creation_type.currentData() == 'none'
+                                            else 'Describe an idea, or leave blank to discover opportunities.')
+
     def _next(self):
         self._submit('Analyze this franchise, review its work and alternatives, and recommend the best next '
                      'decision for sustainable growth. Propose child projects or franchises only when justified.')
@@ -143,12 +169,13 @@ class CreationPanel(QWidget):
         attachments = self.composer.entries() if use_attachments else []
         if attachments and not instructions.strip():
             instructions = 'Review the attached materials and evaluate what to create.'
-        if not selection or not instructions.strip():
-            self.status.setText('Enter your instructions first.')
+        if not selection or (self.creation_type.currentData() == 'none' and not instructions.strip() and not attachments):
+            self.status.setText('Choose a workspace and enter a message for discussion.')
             return
         try:
             settings = self.settings()
-            settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData())
+            settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData(),
+                            creation_mode=self.creation_type.currentData())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:

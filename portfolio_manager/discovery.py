@@ -116,6 +116,13 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
             not isinstance(result['report'], str) or not result['report'].strip() or
             not isinstance(result['candidates'], list) or len(result['candidates']) > 8):
         raise ValueError('Discovery returned an invalid report or candidate list.')
+    mode = request.get('creation_mode', 'auto')
+    if mode in {'project', 'franchise'} and result['verdict'] == 'GO':
+        candidates = result['candidates']
+        if (len(candidates) != 1 or not isinstance(candidates[0], dict)
+                or candidates[0].get('kind') != mode or 'parent' in candidates[0]
+                or result.get('priority_updates')):
+            raise ValueError('The proposal must contain exactly one selected creation type.')
     updates = result.get('priority_updates', [])
     if not isinstance(updates, list) or len(updates) > 30 or (updates and not bound_account):
         raise ValueError('Only a franchise management review can propose priority updates.')

@@ -56,6 +56,49 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(self.terminal(jobs, selection)['status'], 'rejected')
         self.assertEqual(len(jobs.creation_history(selection)), 2)
 
+    def test_explicit_creation_mode_retries_independent_no_go_and_keeps_evidence(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            context = json.loads(prompt.rsplit('\n\n', 1)[-1])
+            source = 'https://example.test/pass-' + str(len(stages))
+            emit('RESEARCH_SOURCE_OPENED', source)
+            if len(stages) <= 2:
+                report = dict(verdict='NO_GO', report='Rejected competitor ' + source, candidates=[])
+            else:
+                self.assertEqual(len(context['previous_rejected_attempts']), 1)
+                self.assertEqual(context['previous_rejected_attempts'][0]['evidence_b'],
+                                 ['https://example.test/pass-2'])
+                plan = dict(title='Alternative child', body=VERIFIED_BODY + '\n' + source,
+                            deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                            checks=verified_fields()['research_verification'])
+                report = dict(verdict='GO', report='Verified alternative ' + source,
+                              candidates=[dict(kind='project', niche='demo', project=plan)])
+            return {'kind': 'result', 'summary': json.dumps(report)}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'awaiting approval', row['detail'])
+        self.assertEqual(stages, ['1a', '1b', '1a', '1b'])
+        request = json.loads(row['request'])
+        self.assertEqual(len(request['rejected_attempts']), 1)
+        self.assertIn('Rejected competitor', jobs.creation_history(selection)[0]['reply'])
+
+    def test_none_mode_does_not_require_sources_or_create_proposals(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            self.assertIn('normal conversation', prompt)
+            return {'kind': 'result', 'summary': 'A plain discussion reply.'}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.start_creation(selection, instructions='Hello', creation_mode='none')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'complete', row['detail'])
+        self.assertEqual(stages, ['1a'])
+        self.assertEqual(jobs.creation_history(selection)[0]['reply'], 'A plain discussion reply.')
+
     def test_live_activity_is_visible_only_while_research_is_running(self):
         started, release = threading.Event(), threading.Event()
         def turn(ident, stage, prompt, stop, emit, save):

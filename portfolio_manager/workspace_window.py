@@ -992,8 +992,8 @@ class WorkspaceWindow(QMainWindow):
         self.detail_tabs.setUsesScrollButtons(True)
         self._detail_pages = {}
         layouts = {}
-        for key, title in (('progress', 'Progress'), ('overview', 'Overview'), ('chat', 'Chat'),
-                           ('create', 'Create'), ('research', 'Research'),
+        for key, title in (('progress', 'Progress'), ('overview', 'Overview'), ('chat', 'Work'),
+                           ('create', 'Create New'), ('research', 'Research'),
                            ('communications', 'Messages'), ('browser', 'Browser'), ('organize', 'Record tools')):
             page = QScrollArea()
             page.setWidgetResizable(True)
@@ -1028,9 +1028,10 @@ class WorkspaceWindow(QMainWindow):
             lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
             self._share_creation_context)
         layouts['create'].addWidget(self.creation_panel, 1)
-        self.project_work_button = QPushButton('Project work and verification…')
-        self.project_work_button.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
-        layouts['chat'].addWidget(self.project_work_button)
+        self.creation_panel.days.textChanged.connect(self.project_days.setText)
+        self.creation_panel.budget.textChanged.connect(self.research_budget.setText)
+        self.project_days.textChanged.connect(self.creation_panel.days.setText)
+        self.research_budget.textChanged.connect(self.creation_panel.budget.setText)
         self.record_tools = QPushButton('Record tools…')
         tools = QMenu(self.record_tools)
         for key, label in (('research', 'Existing project research and prompts'), ('organize', 'Record settings'),
@@ -1126,11 +1127,10 @@ class WorkspaceWindow(QMainWindow):
             self.preview.hide()
         create = subniche or bool(account) or active
         self.creation_panel.set_scope(selection if create else None)
-        self.project_work_button.setVisible(active)
         availability = {
             'progress': bool(account or current),
             'overview': bool(account or current or private or finished or files or archive),
-            'chat': active or bool(private),
+            'chat': active or bool(private) or bool(account),
             'create': create,
             'research': False, 'communications': False, 'browser': False, 'organize': False,
         }
@@ -3913,7 +3913,6 @@ class WorkspaceWindow(QMainWindow):
         self.record_tools.menu().clear()
         self.creation_panel.settings = None
         self.creation_panel.share_context = None
-        self.project_work_button.clicked.disconnect()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)

@@ -324,8 +324,10 @@ class OfficialExecutor:
         task = claim['task']
         work = claim.get('work_options', {})
         from .chat_attachments import attachment_context, image_inputs
-        config.model = work.get('model_choice') or config.model
-        config.reasoning_effort = work.get('effort') or config.reasoning_effort
+        if work.get('model_choice'):
+            config.model = work['model_choice']
+        if work.get('effort'):
+            config.reasoning_effort = work['effort']
         responses = [
             {key: sanitize(response.get(key, ''))[:600]
              for key in ('status', 'action', 'scope', 'after')}
@@ -403,8 +405,10 @@ class OfficialExecutor:
                                      call_extra=getattr(workspace, 'call_extra', None))
         restricted.image_inputs = image_inputs(work.get('attachments', []))
         with self.session(workspace, cancelled) as config:
-            config.model = work.get('model_choice') or config.model
-            config.reasoning_effort = work.get('effort') or config.reasoning_effort
+            if work.get('model_choice'):
+                config.model = work['model_choice']
+            if work.get('effort'):
+                config.reasoning_effort = work['effort']
             if verifier is None:
                 verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None)
             # Reject an unsupported host before making a model call. A candidate

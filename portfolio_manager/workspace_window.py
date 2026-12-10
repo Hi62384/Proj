@@ -3934,6 +3934,8 @@ class WorkspaceWindow(QMainWindow):
         self.record_tools.menu().clear()
         self.creation_panel.settings = None
         self.creation_panel.share_context = None
+        self.conversation_panel.work_settings = None
+        self.conversation_panel.manage_franchise = None
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)

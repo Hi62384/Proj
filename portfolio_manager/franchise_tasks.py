@@ -58,7 +58,7 @@ class FranchiseTasks:
 
     def recover(self):
         with self.coordinator._database(write=True) as db:
-            db.execute("UPDATE franchise_tasks SET status='interrupted',claim=NULL,checkpoint=? WHERE status='running'",
+            db.execute("UPDATE franchise_tasks SET status='interrupted',claim=NULL,checkpoint=CASE WHEN phase='release' THEN checkpoint ELSE ? END WHERE status='running'",
                        ('Interrupted; inspect saved files and resume explicitly.',))
             db.execute("UPDATE franchise_task_queue SET status='paused',detail=? WHERE status='running'",
                        ('Interrupted; resume explicitly.',))

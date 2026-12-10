@@ -11,6 +11,7 @@ import threading
 import time
 
 from .workspace import TOOL, ToolImage
+from .model_catalog import read_model_catalog
 from .compatibility import inspect_binary
 from .diagnostics import RelayError, protocol_error, record, sanitize
 from .permissions import PROFILE, overrides, preflight, render, selected_mode
@@ -296,6 +297,22 @@ class Codex:
             finally:
                 self.execution_lock.release()
 
+    def list_models(self, cancelled):
+        """Authenticated catalog-only session; no thread, commands or inference."""
+        with self.execution_lock:
+            self.stop_requested.clear()
+            try:
+                self._connect_for_turn([], cancelled, lambda *_: None)
+                if cancelled.is_set():
+                    raise InterruptedError("Model discovery stopped.")
+                return read_model_catalog(self.rpc)
+            finally:
+                if self.rpc:
+                    try:
+                        self.rpc.close()
+                    finally:
+                        self.rpc = None
+
     def _connect_for_turn(self, paths, cancelled, emit):
         def stopped():
             return cancelled.is_set() or self.stop_requested.is_set()
@@ -345,12 +362,9 @@ class Codex:
             if self.config.discover_models:
                 # The authenticated App Server is the authority on available model IDs.
                 try:
-                    catalog = self.rpc.request("model/list", {"limit": 100})
-                    models = []
-                    for model in catalog.get("data", []):
-                        if isinstance(model, dict) and not model.get("hidden") and isinstance(model.get("model"), str):
-                            models.append(model["model"])
-                    emit("CODEX_MODELS", models)
+                    catalog = read_model_catalog(self.rpc)
+                    emit("CODEX_MODELS", list(catalog))
+                    emit("CODEX_MODEL_CATALOG", catalog)
                 except (RuntimeError, ValueError, TypeError, AttributeError, KeyError):
                     # Older servers may not expose a catalog. Keep their default model usable.
                     pass

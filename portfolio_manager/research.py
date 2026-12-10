@@ -21,6 +21,7 @@ from .runner import OfficialExecutor, SENSITIVE_TEXT, _ensure_private_dir
 from .chat_attachments import (attachment_context, image_inputs, initialize_attachments, load_attachments,
                                prepare_attachments, store_attachments)
 from .workspace import account_selection_id
+from .model_catalog import ModelCatalog
 from portfolio_autopilot.codex_relay.codex import Codex
 from portfolio_autopilot.codex_relay.diagnostics import sanitize
 
@@ -53,6 +54,7 @@ class ResearchJobs:
         self.progress = {}
         self.activity = {}
         self.available_models = []
+        self.model_catalog = ModelCatalog(self._discover_models)
         self.closed = False
         with coordinator._database(write=True) as db:
             initialize_attachments(db)
@@ -360,6 +362,23 @@ class ResearchJobs:
             self.closed = True
         self.stop_all()
         self.executor.shutdown(wait=False)
+        self.model_catalog.close()
+
+    def _discover_models(self, stop):
+        private = self.coordinator.db_path.parent
+        if private.resolve().is_relative_to(self.repo):
+            raise ValueError('Model discovery requires private controller storage outside the repository.')
+        # Use the existing authenticated, isolated runtime and the central capacity gate.
+        slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
+        with slot as granted:
+            if not granted or stop.is_set() or _stopped(self.coordinator):
+                raise InterruptedError('Model discovery stopped.')
+            workspace = _ensure_private_dir(private / 'research-staging' / uuid4().hex, private)
+            (workspace / 'AGENTS.md').write_text('Catalog discovery only. No inference.\n', encoding='utf-8')
+            staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
+            runner = OfficialExecutor()
+            with runner.session(staged, stop) as config:
+                return Codex(config, research=True).list_models(stop)
 
     def _official_turn(self, ident, stage, prompt, stop, emit, save_thread, *, images=()):
         return self._runtime_turn(prompt, stop, emit, save_thread, images=images)
@@ -574,6 +593,8 @@ class ResearchJobs:
             elif event == 'CODEX_MODELS':
                 with self.lock:
                     self.available_models = sorted(set(value))
+            elif event == 'CODEX_MODEL_CATALOG':
+                self.model_catalog.record(value)
             elif event == 'CODEX_PROGRESS':
                 with self.lock:
                     self.progress[ident] = value[-24_000:]

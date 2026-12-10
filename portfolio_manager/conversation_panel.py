@@ -7,12 +7,13 @@ from .conversations import PURPOSES
 from .theme import primary, danger
 from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
+from .model_picker import ModelPicker
 
 
 class ConversationPanel(QWidget):
     conversation_opened = Signal()
 
-    def __init__(self, conversations):
+    def __init__(self, conversations, catalog=None):
         super().__init__()
         self.conversations = conversations
         self.selection = self.scope = None
@@ -73,6 +74,10 @@ class ConversationPanel(QWidget):
         model_row.addWidget(self.effort)
         content.addWidget(self.model_options)
         self.model_options.hide()
+        self.model_picker = ModelPicker(self.model, self.effort, catalog) if catalog else None
+        if self.model_picker:
+            model_row.addWidget(self.model_picker.retry)
+            content.addWidget(self.model_picker.status)
         actions = QHBoxLayout()
         self.send = QPushButton('Send')
         primary(self.send)
@@ -112,6 +117,8 @@ class ConversationPanel(QWidget):
                                         'Enter a public research or planning question')
         if scope != self.scope:
             self.scope = scope
+            if self.model_picker:
+                self.model_picker.set_scope(scope)
             self.transcript.clear()
             self.status.clear()
             self._reload()
@@ -148,6 +155,8 @@ class ConversationPanel(QWidget):
         self.refresh()
 
     def refresh(self):
+        if self.model_picker:
+            self.model_picker.refresh()
         if not self.toggle.isChecked() or not self.scope:
             return
         ident = self.threads.currentData()

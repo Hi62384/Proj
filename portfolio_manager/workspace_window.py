@@ -910,7 +910,7 @@ class WorkspaceWindow(QMainWindow):
         self.integrated_research.hide()
         details.addWidget(self.integrated_research)
         from .conversation_panel import ConversationPanel
-        self.conversation_panel = ConversationPanel(self.host.conversations)
+        self.conversation_panel = ConversationPanel(self.host.conversations, self.host.research.model_catalog)
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel
@@ -1093,6 +1093,8 @@ class WorkspaceWindow(QMainWindow):
             previous = self._tool_tab
             self._tool_tab = None
             self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[previous]), False)
+        if current in (self._detail_pages['chat'], self._detail_pages['create']):
+            self.host.research.model_catalog.refresh()
         if current is self._detail_pages['chat']:
             self.conversation_panel.toggle.setChecked(True)
         elif current is self._detail_pages['communications']:
@@ -1125,9 +1127,6 @@ class WorkspaceWindow(QMainWindow):
         create = subniche or bool(account) or active
         self.creation_panel.set_scope(selection if create else None)
         self.project_work_button.setVisible(active)
-        for model in self.host.research.available_models:
-            if self.conversation_panel.model.findText(model) < 0:
-                self.conversation_panel.model.addItem(model)
         availability = {
             'progress': bool(account or current),
             'overview': bool(account or current or private or finished or files or archive),

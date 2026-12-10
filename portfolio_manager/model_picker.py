@@ -1,0 +1,65 @@
+"""Consistent model controls for persistent AI workspaces."""
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QLabel, QPushButton
+
+EFFORTS = (("Default effort", ""), ("Minimal", "minimal"), ("Low", "low"),
+           ("Medium", "medium"), ("High", "high"), ("Extra high", "xhigh"))
+
+
+class ModelPicker:
+    def __init__(self, model, effort, catalog):
+        self.model, self.effort, self.catalog = model, effort, catalog
+        self.generation = None
+        self.models = {}
+        self.preferences = {}
+        self.scope = None
+        model.setEditable(False)
+        model.clear()
+        model.addItem("Codex default", "")
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.retry = QPushButton("Refresh models")
+        self.retry.clicked.connect(lambda: catalog.refresh(force=True))
+        model.currentIndexChanged.connect(self._efforts)
+        self._efforts()
+
+    def set_scope(self, scope):
+        if scope == self.scope:
+            return
+        if self.scope is not None:
+            self.preferences[self.scope] = (self.model.currentData(), self.effort.currentData())
+        self.scope = scope
+        model, effort = self.preferences.get(scope, ("", ""))
+        self.model.setCurrentIndex(max(0, self.model.findData(model)))
+        self._efforts()
+        self.effort.setCurrentIndex(max(0, self.effort.findData(effort)))
+
+    def _efforts(self, *_):
+        previous = self.effort.currentData()
+        allowed = self.models.get(self.model.currentData())
+        with QSignalBlocker(self.effort):
+            self.effort.clear()
+            for label, value in EFFORTS:
+                if not value or allowed is None or value in allowed:
+                    self.effort.addItem(label, value)
+            self.effort.setCurrentIndex(max(0, self.effort.findData(previous)))
+
+    def refresh(self):
+        state, models, error, generation = self.catalog.snapshot()
+        if generation == self.generation:
+            return
+        self.generation = generation
+        self.models = models
+        previous = self.model.currentData()
+        with QSignalBlocker(self.model):
+            self.model.clear()
+            self.model.addItem("Codex default", "")
+            for model in models:
+                self.model.addItem(model, model)
+            self.model.setCurrentIndex(max(0, self.model.findData(previous)))
+        self._efforts()
+        self.retry.setEnabled(state != "loading")
+        self.status.setText({"idle": "", "loading": "Loading Codex models…",
+                             "failed": "Model discovery failed: " + error,
+                             "ready": "" if models else "No selectable models returned; using Codex default."}[state])
+        self.status.setVisible(bool(self.status.text()))

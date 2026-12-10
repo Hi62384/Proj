@@ -9,6 +9,7 @@ from .theme import primary, danger
 from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
 from .workspace import account_selection_id
+from .model_picker import ModelPicker
 
 
 class CreationPanel(QWidget):
@@ -56,7 +57,10 @@ class CreationPanel(QWidget):
             self.effort.addItem(label, value)
         options.addWidget(self.model, 1)
         options.addWidget(self.effort)
+        self.model_picker = ModelPicker(self.model, self.effort, research.model_catalog)
+        options.addWidget(self.model_picker.retry)
         layout.addLayout(options)
+        layout.addWidget(self.model_picker.status)
         actions = QGridLayout()
         actions.setColumnStretch(0, 1)
         actions.setColumnStretch(1, 1)
@@ -86,6 +90,7 @@ class CreationPanel(QWidget):
             if self.selection:
                 self.drafts[self.selection] = (self.message.toPlainText(), self.composer.entries())
             self.selection = selection
+            self.model_picker.set_scope(selection)
             self.pending = None
             self._last_text = None
             message, entries = self.drafts.get(selection, ('', []))
@@ -97,9 +102,7 @@ class CreationPanel(QWidget):
         self.refresh()
 
     def refresh(self):
-        for model in getattr(self.research, 'available_models', []):
-            if self.model.findData(model) < 0:
-                self.model.addItem(model, model)
+        self.model_picker.refresh()
         history = self.research.creation_history(self.selection) if self.selection else []
         latest = self.research.latest(self.selection) if history else None
         if latest and latest['id'] != history[-1]['id']:
@@ -145,8 +148,7 @@ class CreationPanel(QWidget):
             return
         try:
             settings = self.settings()
-            model = self.model.currentText().strip()
-            settings.update(model_choice="" if model == "Codex default" else model, effort=self.effort.currentData())
+            settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:

@@ -194,7 +194,7 @@ class ConversationPanel(QWidget):
         for row in rows:
             chunks.append(('You', row['message'] + attachment_label(row.get('attachment_names', [])), False))
             if row['status'] == 'running' and row.get('activity'):
-                chunks.append(('Activity', row['activity'], False))
+                chunks.append(('Codex activity', 'Activity: ' + row['activity'], False))
             if row['reply']:
                 chunks.append(('Codex', row['reply'], True))
             elif row['progress'] and row['status'] == 'running':
@@ -216,7 +216,16 @@ class ConversationPanel(QWidget):
                     chunks.append(('Work · ' + state.capitalize(),
                                    runtime.get('detail') or work.get('last_error') or
                                    'Saved execution checkpoint; inspect Progress for verified results.', False))
-                self.run_work.setEnabled(not live_work)
+                research = self.project_work.research_activity(self.selection)
+                if research:
+                    live_work |= research['status'] in {'queued', 'running'}
+                    chunks.append(('Phase 1 · ' + research['status'], research.get('detail', ''), False))
+                    if research.get('report'):
+                        chunks.append(('Research report', research['report'], True))
+                    elif research.get('progress'):
+                        chunks.append(('Codex', research['progress'], False))
+                self.run_work.setEnabled(not live_work and not live)
+                self.send.setEnabled(not live_work and not live)
                 self.stop_work.setVisible(live_work)
             except (OSError, ValueError):
                 self.run_work.setEnabled(False)

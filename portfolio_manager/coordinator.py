@@ -302,6 +302,10 @@ class Coordinator:
             self._log(db, 'worker_registered', label, worker_id=worker_id)
             return dict(self._worker(db, worker_id))
 
+    def integrated_worker(self, worker_id):
+        with self._database() as db:
+            return db.execute('SELECT 1 FROM worker_work_options WHERE worker_id=?', (worker_id,)).fetchone() is not None
+
     def project_work_history(self, project_id):
         """Local UI history; never return attachment contents in a status response."""
         with self._database() as db:

@@ -46,6 +46,11 @@ class ProjectWork:
                 raise
         return 'Scoped execution queued.'
 
+    def research_activity(self, selection):
+        import json
+        row = self.host.research.latest(selection)
+        return row if row and not json.loads(row['request']).get('discovery') else None
+
     def history(self, selection):
         _, meta = self._project(selection)
         return self.host.coordinator.project_work_history(meta['id'])

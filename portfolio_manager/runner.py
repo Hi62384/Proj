@@ -546,6 +546,11 @@ class Supervisor:
                         self._describe(worker_id, worker['state'], worker.get('last_error') or '')
                         coordinator_stopped = True
                         break
+                if self.coordinator.integrated_worker(worker_id):
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
+                    self._describe(worker_id, 'stopped', 'No further eligible milestone; review progress and approvals.')
+                    coordinator_stopped = True
+                    break
                 self._describe(worker_id, 'idle', 'Waiting for eligible local work.')
                 reduced = self.resources and self.resources.snapshot()['reduced']
                 stop.wait(self.poll_seconds * (5 if reduced else 1))

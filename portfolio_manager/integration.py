@@ -75,6 +75,10 @@ class ManagerHost:
         self.workspace_lock = threading.RLock()
         from .project_work import ProjectWork
         self.project_work = ProjectWork(self)
+        from .franchise_tasks import FranchiseTasks, FranchiseTaskRunner
+        self.franchise_tasks = FranchiseTasks(self.coordinator)
+        self.franchise_tasks.recover()
+        self.task_runner = FranchiseTaskRunner(self.franchise_tasks, resources=self.resources)
 
     def get_workspace(self, ident):
         return self.workspaces.get(ident)
@@ -343,6 +347,7 @@ class ManagerHost:
         self.research.stop_all()
         self.conversations.stop_all()
         self.private_drafts.stop_all()
+        self.task_runner.stop_all()
 
     def emergency_stop(self):
         self.supervisor.stop_all(emergency=True)
@@ -358,6 +363,7 @@ class ManagerHost:
         self.communications.close()
         self.conversations.close()
         self.private_drafts.close()
+        self.task_runner.close()
         self.research.close()
         self.supervisor.close()
 

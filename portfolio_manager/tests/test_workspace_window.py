@@ -2879,7 +2879,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertFalse(window.phase_controls.isHidden())
                 self.assertEqual(window.phase_selector.currentData(), 'working_phase_2')
                 self.assertEqual([control.text() for control in window.visibility_filters.values()],
-                                 ['Show franchises', 'Show projects', 'Show finished projects'])
+                                 ['Show franchises', 'Show projects', 'Show finished projects', 'Show tasks'])
                 window.phase_selector.setCurrentIndex(window.phase_selector.findData('working_phase_3'))
                 from PySide6.QtWidgets import QMessageBox
                 with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
@@ -2934,7 +2934,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertNotIn('architecture.html', [name for name, _ in project_entries(repo)])
                 # Browse ordinary files through a separate view.
                 self.assertEqual([control.text() for control in window.visibility_filters.values()],
-                                 ['Show franchises', 'Show projects', 'Show finished projects'])
+                                 ['Show franchises', 'Show projects', 'Show finished projects', 'Show tasks'])
                 window._change_view('files')
                 deadline = perf_counter() + 3
                 while window._file_loads and perf_counter() < deadline:

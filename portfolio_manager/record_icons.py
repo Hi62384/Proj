@@ -30,6 +30,7 @@ SHAPES = {
     'rewards-and-paid-participation': '<path d="M3 8h18v4H3zm2 4v9h14v-9M12 8v13m0-13C2 8 6 0 12 8c6-8 10 0 0 0z"/>',
     'other-opportunities': '<circle cx="12" cy="12" r="9"/><path d="m8 16 3-6 5-2-3 6z"/>',
     'project': '<path d="M5 3h10l4 4v14H5zM15 3v5h4m-11 4h8m-8 4h6"/>',
+    'task': '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m7 9 2 2 3-4m2 3h3m-10 6 2 2 3-4m2 3h3"/>',
     'franchise': '<rect x="8" y="2" width="8" height="6" rx="1"/><rect x="2" y="16" width="8" height="6" rx="1"/><rect x="14" y="16" width="8" height="6" rx="1"/><path d="M12 8v4H6v4m6-4h6v4"/>',
 }
 

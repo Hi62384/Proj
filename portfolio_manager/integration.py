@@ -116,7 +116,10 @@ class ManagerHost:
 
     def context_info(self, workspace):
         from .private_projects import private_project_id
+        from .franchise_tasks import selection_id
 
+        if selection_id(workspace['selection']):
+            return {'kind': 'private_task', 'notice': 'Review this task in the local Portfolio Manager window.'}
         if completed_account_selection(workspace['selection']):
             return {'kind': 'finished_project', 'notice': 'Review the retained completion in the local Portfolio Manager window.'}
         if private_project_id(workspace['selection']):

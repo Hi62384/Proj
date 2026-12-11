@@ -9,6 +9,13 @@ def record_folder(host, selection):
     from .runner import _ensure_private_dir
     account = account_selection_id(selection)
     private = private_project_id(selection)
+    from .franchise_tasks import selection_id
+    task = selection_id(selection)
+    if task:
+        record = host.franchise_tasks.by_id(task)
+        if not record:
+            raise ValueError('The franchise task is unavailable.')
+        return host.franchise_tasks.folder(record['account_id'], task)
     if account:
         if not host.income_accounts.get(account):
             raise ValueError('The franchise is unavailable.')

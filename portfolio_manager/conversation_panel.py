@@ -114,6 +114,10 @@ class ConversationPanel(QWidget):
         work_actions = QGridLayout()
         work_actions.addWidget(self.run_work, 0, 0)
         work_actions.addWidget(self.stop_work, 0, 1)
+        self.open_execution_files = QPushButton('Open Work files')
+        self.open_execution_files.clicked.connect(self._open_execution_files)
+        work_actions.addWidget(self.open_execution_files, 1, 0, 1, 2)
+        self.open_execution_files.hide()
         content.addLayout(work_actions)
         self.run_work.hide()
         self.stop_work.hide()
@@ -158,6 +162,7 @@ class ConversationPanel(QWidget):
         self.new_conversation.setVisible(not enabled)
         self.model_options.setVisible(enabled or bool(self.scope and self.scope.startswith('account:')))
         self.run_work.setVisible(bool(enabled and self.project_work))
+        self.open_execution_files.setVisible(bool(enabled and self.project_work))
         self.stop_work.hide()
 
     def set_selection(self, selection):
@@ -339,6 +344,14 @@ class ConversationPanel(QWidget):
                 self.scope.removeprefix('account:'), self.task_choice.currentData())
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
                 raise ValueError('Could not open the task folder.')
+        except (OSError, ValueError, RuntimeError) as error:
+            self.status.setText(str(error))
+
+    def _open_execution_files(self):
+        try:
+            folder = self.project_work.execution_folder(self.selection)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                raise ValueError('Could not open the project Work files.')
         except (OSError, ValueError, RuntimeError) as error:
             self.status.setText(str(error))
 

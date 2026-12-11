@@ -25,8 +25,17 @@ def record_folder(host, selection):
         return host.private_projects.work_folder(private)
     completion = completed_account_selection(selection)
     if completion:
-        if not host.income_accounts.get_completion(*completion):
+        retained = host.income_accounts.get_completion(*completion)
+        if not retained:
             raise ValueError('The retained franchise completion is unavailable.')
+        from business_portfolio.tools.build_browser import parse_project
+        try:
+            meta, _ = parse_project(retained.get('completed_record', ''))
+        except (ValueError, TypeError):
+            meta = {}
+        if meta.get('verified_adaptive_results'):
+            from .adaptive_execution import artifact_root
+            return artifact_root(host.coordinator, completion[1])
         root = (host.repo / 'business_portfolio' / '.local').resolve()
         folder = root / 'account_completions' / completion[1] / 'original' / 'work'
         if not folder.is_dir() or not folder.resolve().is_relative_to(root):
@@ -35,6 +44,14 @@ def record_folder(host, selection):
     path = context_path(host.repo, selection)
     if path.suffix == '.json' and path.parent.name == 'completed_projects':
         receipt = json.loads(path.read_text(encoding='utf-8'))
+        from business_portfolio.tools.build_browser import parse_project
+        try:
+            meta, _ = parse_project(receipt.get('completed_record',''))
+        except (ValueError, TypeError):
+            meta = {}
+        if meta.get('verified_adaptive_results'):
+            from .adaptive_execution import artifact_root
+            return artifact_root(host.coordinator, receipt['id'])
         for key in ('artifact_directory', 'recovery_project', 'source_project'):
             value = receipt.get(key)
             if not isinstance(value, str) or not value:

@@ -125,6 +125,44 @@ def plans_for(meta, phase, record_sha256):
             for index, spec in enumerate(items)]
 
 
+def install_migrated_plan(repo, selection, report, *, expected_sha256, run_id):
+    """Install only a separately reviewed plan on an existing verified Phase 2 record.
+
+    No historic phase/evidence is erased and no external authorization changes.
+    The caller holds a verified source-backed research result.
+    """
+    import hashlib
+    from .project_lifecycle import record_path, project_phase, _single_writer, _atomic_text
+    from .project_update import validate_verified_research
+    from business_portfolio.tools.build_browser import parse_project
+    from business_portfolio.tools.income_models import income_model
+    path = record_path(repo, selection)
+    with _single_writer(Path(repo) / 'business_portfolio'):
+        raw = path.read_bytes()
+        meta, body = parse_project(raw.decode('utf-8'), str(path))
+        if meta.get('phase_plan_research_run') == run_id and meta.get('phase_plan'):
+            return
+        if hashlib.sha256(raw).hexdigest() != expected_sha256 or project_phase(meta) != PHASES[0]:
+            raise ValueError('The project changed; verify its current plan instead.')
+        if meta.get('phase_plan'):
+            raise ValueError('An approved execution plan already exists.')
+        validate_verified_research(meta, meta, body)
+        data = json.loads(report)
+        if not isinstance(data, dict) or set(data) != {'verdict','report','phase_plan'} or data['verdict'] != 'GO':
+            raise ValueError('Independent plan migration did not pass.')
+        plan = validate_plan(data['phase_plan'], income_model(meta))
+        if meta.get('execution_targets'):
+            verify_coverage(plan, meta['execution_targets'])
+        meta['phase_plan'] = plan
+        meta['phase_plan_research_run'] = run_id
+        findings = clean(data['report'], 30000)
+        updated = '---\n' + json.dumps(meta,ensure_ascii=False,indent=2) + '\n---\n\n' + body.rstrip() + (
+            '\n\n## Verified execution plan migration\n\n' + findings + '\n')
+        if path.read_bytes() != raw:
+            raise ValueError('The project changed before plan migration.')
+        _atomic_text(path, updated)
+
+
 def published_manifest(meta, phase=None):
     """Canonical hashes, not confidential deliverable contents or account URLs."""
     result = {}

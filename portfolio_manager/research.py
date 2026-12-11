@@ -135,6 +135,28 @@ class ResearchJobs:
                        model_choice=model_choice, effort=effort)
         return self._start(selection, request, attachments=attachments)
 
+    def start_plan_upgrade(self, selection, *, instructions='', budget='100', days=21,
+                           model_choice='', effort='', attachments=()):
+        """Reconstruct exact milestones from already approved research, not a new opportunity."""
+        import hashlib
+        from portfolio_autopilot.codex_relay.config import validate_model_settings
+        validate_model_settings(model_choice, effort)
+        self._validate_request(instructions, budget, days)
+        attachments = prepare_attachments(self.coordinator, attachments)
+        path = record_path(self.repo, selection)
+        raw = path.read_bytes()
+        meta, body = parse_project(raw.decode('utf-8'), str(path))
+        from .project_update import validate_verified_research
+        if project_phase(meta) != 'working_phase_2' or meta.get('phase_plan') or meta.get('privacy') != 'public':
+            raise ValueError('Only an already verified Phase 2 project without a structured plan can be migrated.')
+        validate_verified_research(meta, meta, body)
+        if len(raw) > 350000 or SENSITIVE_TEXT.search(raw.decode('utf-8')):
+            raise ValueError('Project research exceeds public review limits or contains protected data.')
+        request = dict(plan_upgrade=True, raw=raw.decode('utf-8'), hash=hashlib.sha256(raw).hexdigest(),
+                       budget=budget, days=days, instructions=instructions.strip(),
+                       model=income_model(meta), niche=meta['niche_path'], model_choice=model_choice, effort=effort)
+        return self._start(path.relative_to(self.repo).as_posix(), request, attachments=attachments)
+
     def start_discovery(self, selection, *, instructions='', budget='100', days=21):
         """Run portfolio-wide or niche discovery without creating a placeholder."""
         self._validate_request(instructions, budget, days)
@@ -468,6 +490,20 @@ class ResearchJobs:
                                     thread_id=thread_id)
 
     def _prompt(self, request, draft=None, *, attachments=()):
+        if request.get('plan_upgrade'):
+            context = dict(approved_record=request['raw'], previous_draft=draft, income_model=request['model'],
+                           owner_instructions=request['instructions'], budget=request['budget'], days=request['days'])
+            return ('Reconstruct an exact executable milestone plan from the existing independently verified project. '
+                    'Do not change the opportunity, phase, scope, permissions, accepted destinations, budget or commercial claims. '
+                    'Inspect fresh direct public evidence. If original scope is ambiguous or would materially change, report NO_GO. '
+                    'Return kind=result with summary JSON {verdict, report (with inspected source URLs), phase_plan}. '
+                    'phase_plan has scope (local or external), reason, phases keyed working_phase_2, working_phase_3, working_phase_4. '
+                    'Each phase is a list of milestones with kind, title, criteria (array), inputs (earlier output paths). '
+                    'Local milestones have outputs (exact deliverables/ paths) and tests (supported executable tests if code); '
+                    'delivery milestones have target {mode: public or account, platform, host, criteria}. '
+                    'Keep real external execution separate from local preparation; financial execution needs actual account evidence. '
+                    'Independently challenge the draft when present and preserve all accepted destinations. '
+                    'No external action is authorized.\n\n' + json.dumps(context, ensure_ascii=False))
         if request.get('creation_mode') == 'none':
             context = dict(selected_niche=request['niche'], owner_instructions=request['instructions'],
                            creation_history=request.get('history', []),
@@ -748,6 +784,9 @@ class ResearchJobs:
                              stage='discussion', report=answer['summary'], evidence_a=json.dumps(opened),
                              detail='Discussion reply saved. No records created.')
                 return
+            if request.get('plan_upgrade'):
+                self._run_plan_upgrade(ident, row, request, stop)
+                return
             if request.get('discovery') and row['stage'] == 'apply':
                 if request.get('review_only'):
                     self._apply_review(ident, request, row['report'], stop)
@@ -843,6 +882,53 @@ class ResearchJobs:
                     self.active.pop(ident, None)
                     self.progress.pop(ident, None)
                     self.activity.pop(ident, None)
+
+    def _run_plan_upgrade(self, ident, row, request, stop):
+        from .adaptive_plan import install_migrated_plan
+        from .discovery import cited_source_urls
+        import hashlib
+        path = record_path(self.repo, row['scope'])
+        raw = path.read_bytes()
+        meta, _ = parse_project(raw.decode('utf-8'), str(path))
+        if meta.get('phase_plan_research_run') == ident and meta.get('phase_plan'):
+            self._update(ident, status='complete', detail='Verified execution plan already installed. Resume Work.')
+            return
+        if hashlib.sha256(raw).hexdigest() != request['hash']:
+            raise ValueError('The original project changed; restart verification.')
+        if row['stage'] == 'apply':
+            if stop.is_set() or _stopped(self.coordinator):
+                raise InterruptedError('Stopped before plan installation.')
+            install_migrated_plan(self.repo, row['scope'], row['report'],
+                                  expected_sha256=request['hash'], run_id=ident)
+            self._update(ident, status='complete', detail='Verified execution plan installed. Resume Work.')
+            return
+        draft = row['draft']
+        first = json.loads(row['evidence_a'] or '[]')
+        if not draft:
+            result, first = self._pass(ident, '1a', request, stop, row['scope'])
+            if result['kind'] != 'result':
+                self._update(ident,status='needs review',report=result['summary'],detail='Original plan needs review.')
+                return
+            draft = result['summary']
+            if SENSITIVE_TEXT.search(draft):
+                raise ValueError('Protected material in plan draft.')
+            self._update(ident,draft=draft,evidence_a=json.dumps(first))
+        result, opened = self._pass(ident, '1b', request, stop, row['scope'], draft)
+        report = result['summary']
+        self._update(ident,report=report,evidence_b=json.dumps(opened))
+        if result['kind'] != 'result' or json.loads(report).get('verdict') != 'GO':
+            self._update(ident,status='needs review',detail='Independent plan migration did not pass.')
+            return
+        if SENSITIVE_TEXT.search(report) or not set(opened).difference(first) or not cited_source_urls(report).intersection(opened):
+            raise ValueError('Independent plan migration needs fresh directly inspected evidence.')
+        self._update(ident,stage='apply',detail='Installing verified milestones.')
+        with self.coordinator._database(write=True) as db:
+            if db.execute('SELECT 1 FROM leases WHERE project_id=?',(meta['id'],)).fetchone():
+                raise ValueError('Stop active work before migrating the execution plan.')
+            if stop.is_set():
+                raise InterruptedError('Stopped before plan installation.')
+            install_migrated_plan(self.repo,row['scope'],report,expected_sha256=request['hash'],run_id=ident)
+        self._update(ident,status='complete',detail='Verified execution plan installed. Resume Work.')
 
     def _apply_project(self, ident, selection, request, report, stop):
         if stop.is_set() or _stopped(self.coordinator):

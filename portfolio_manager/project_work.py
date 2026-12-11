@@ -42,8 +42,16 @@ class ProjectWork:
             row = next((row for row in snapshot['projects'] if row['project_id'] == meta['id']), None)
             from business_portfolio.tools.income_models import PRODUCT, income_model
             adaptive = bool(meta.get('phase_plan'))
-            if income_model(meta) != PRODUCT and not adaptive:
-                raise ValueError('This legacy opportunity needs a verified adaptive execution plan before automatic execution.')
+            if not adaptive and phase == 'working_phase_2' and (
+                    income_model(meta) != PRODUCT or not meta.get('execution_targets')):
+                import json
+                prior = self.host.research.latest(selection)
+                if prior and json.loads(prior['request']).get('plan_upgrade') and prior['status'] in {'failed','interrupted'} and not instructions and not attachments:
+                    self.host.research.resume(selection)
+                else:
+                    self.host.research.start_plan_upgrade(selection,instructions=instructions,budget=budget,days=days,
+                                                          model_choice=model_choice,effort=effort,attachments=attachments)
+                return 'Reconstructing and independently verifying the existing execution plan.'
             canonical_build = not adaptive and phase == 'working_phase_2' and path.name == 'project.md'
             public_targets = not adaptive and phase in {'working_phase_3', 'working_phase_4'} and income_model(meta) == PRODUCT
             if public_targets and not meta.get('execution_targets'):
@@ -65,6 +73,13 @@ class ProjectWork:
                 coordinator.set_worker_state(worker['id'], 'stopped')
                 raise
         return 'Scoped execution queued.'
+
+    def execution_folder(self, selection):
+        from .adaptive_execution import artifact_root
+        path, meta = self._project(selection)
+        if meta.get('phase_plan'):
+            return artifact_root(self.host.coordinator, meta['id'])
+        return path.parent / 'work' if path.name == 'project.md' else path.parent
 
     def research_activity(self, selection):
         import json

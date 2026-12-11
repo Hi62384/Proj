@@ -78,7 +78,10 @@ class ManagerHost:
         from .franchise_tasks import FranchiseTasks, FranchiseTaskRunner
         self.franchise_tasks = FranchiseTasks(self.coordinator)
         self.franchise_tasks.recover()
-        self.task_runner = FranchiseTaskRunner(self.franchise_tasks, resources=self.resources)
+        from .delivery_verification import DeliveryVerifier
+        self.delivery_verifier = DeliveryVerifier(self.research, self.account_browsers, self.finances)
+        self.task_runner = FranchiseTaskRunner(self.franchise_tasks, resources=self.resources,
+                                               delivery_verifier=self.delivery_verifier)
 
     def get_workspace(self, ident):
         return self.workspaces.get(ident)

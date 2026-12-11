@@ -1044,6 +1044,7 @@ class WorkspaceWindow(QMainWindow):
             layouts[key].addWidget(widget, 1)
             widget.hide()
         self.task_panel = TaskPanel(self.host)
+        self.task_panel.open_delivery_browser.connect(self._open_task_delivery_browser)
         layouts['chat'].addWidget(self.task_panel, 1)
         self.creation_panel = CreationPanel(
             self.host.research,
@@ -1217,6 +1218,10 @@ class WorkspaceWindow(QMainWindow):
             return {}
         evidence = build_evidence(self.host, account)
         return self._review_management_evidence(evidence)
+
+    def _open_task_delivery_browser(self, account):
+        if self.select(account.replace('-', ':', 1)):
+            self._open_detail_tab('browser')
 
     def _open_selected_folder(self):
         from .record_folders import record_folder

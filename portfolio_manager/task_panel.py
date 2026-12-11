@@ -1,8 +1,8 @@
 """First-class, scoped task Work workspace using the shared AI components."""
 import json
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                               QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit)
 from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
 from .chat_transcript import ChatTranscript
@@ -14,6 +14,8 @@ def task_progress(row):
     return 100 if row['status'] == 'absorbed' else 50 if row['phase'] == 'release' else 0
 
 class TaskPanel(QWidget):
+    open_delivery_browser = Signal(str)
+
     def __init__(self, host):
         super().__init__()
         self.host = host
@@ -56,6 +58,12 @@ class TaskPanel(QWidget):
         actions.addWidget(self.resume, 0, 0)
         actions.addWidget(self.send, 0, 1)
         actions.addWidget(self.stop, 1, 0, 1, 2)
+        self.configure_delivery = QPushButton('Set delivery target')
+        self.configure_delivery.clicked.connect(self._configure_delivery)
+        self.delivery_browser = QPushButton('Open franchise browser')
+        self.delivery_browser.clicked.connect(self._delivery_browser)
+        actions.addWidget(self.configure_delivery, 2, 0)
+        actions.addWidget(self.delivery_browser, 2, 1)
         layout.addLayout(actions)
         self.hide()
 
@@ -85,6 +93,13 @@ class TaskPanel(QWidget):
         self.resume.setEnabled(not running)
         self.send.setEnabled(not running)
         self.stop.setVisible(running and queue.get('current_task') == ident)
+        plan = json.loads(self.task['plan'])
+        external = plan['delivery'] == 'external'
+        self.configure_delivery.setVisible(external and not plan.get('delivery_target'))
+        self.configure_delivery.setEnabled(not running)
+        self.delivery_browser.setVisible(external and self.task['phase'] == 'release')
+        self.composer.editor.setPlaceholderText('Paste the actual public result URL or describe the delivery receipt; then Send.'
+                                                if external and self.task['phase'] == 'release' else 'Instructions for this task')
         detail = queue['detail'] if running and queue.get('current_task') == ident else self.task.get('detail', '')
         self.status.setText(self.task['status'].title() + ' · ' + self.task['phase'].title() +
                             (' · ' + detail if detail else ''))
@@ -98,6 +113,38 @@ class TaskPanel(QWidget):
         if self.task['checkpoint']:
             chunks.append(('Checkpoint', self.task['checkpoint'], False))
         self.transcript.render_messages(chunks)
+
+    def _delivery_browser(self):
+        if self.task:
+            self.open_delivery_browser.emit(self.task['account_id'])
+
+    def _configure_delivery(self):
+        if not self.task:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Set delivery verification target')
+        form = QFormLayout(dialog)
+        mode = QComboBox()
+        mode.addItem('Public result', 'public')
+        mode.addItem('Shared account receipt', 'account')
+        platform, domain, criteria = QLineEdit(), QLineEdit(), QPlainTextEdit()
+        form.addRow('Evidence type', mode)
+        form.addRow('Platform', platform)
+        form.addRow('Exact domain', domain)
+        form.addRow('Delivery acceptance criteria', criteria)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            try:
+                self.host.franchise_tasks.set_delivery_target(
+                    self.task['account_id'], self.task['id'],
+                    dict(mode=mode.currentData(), platform=platform.text(), host=domain.text().strip().lower(),
+                         criteria=criteria.toPlainText()))
+                self.set_task(self.host.franchise_tasks.by_id(self.task['id']))
+            except (OSError, ValueError, RuntimeError) as error:
+                self.status.setText(str(error))
 
     def _resume(self):
         self._start(False)

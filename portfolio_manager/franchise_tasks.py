@@ -177,7 +177,7 @@ class FranchiseTasks:
         seen = set()
         for plan in plans:
             required = {'title', 'description', 'acceptance', 'outputs', 'delivery'}
-            optional = {'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes'}
+            optional = {'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes', 'delivery_target'}
             if not isinstance(plan, dict) or not required <= set(plan) or set(plan) - required - optional:
                 raise ValueError('Invalid finite task proposal.')
             title = clean(plan['title'], 180)
@@ -223,9 +223,15 @@ class FranchiseTasks:
             delivery = plan['delivery']
             if delivery not in {'local', 'external'}:
                 raise ValueError('Invalid delivery type.')
+            target = plan.get('delivery_target')
+            if target is not None:
+                from .delivery_verification import validate_delivery_target
+                if delivery != 'external':
+                    raise ValueError('A local task does not require an external target.')
+                target = validate_delivery_target(target)
             validated.append((title, title_key, dict(description=description, acceptance=acceptance,
                               requirements=requirements, notes=notes, dependencies=deps,
-                              outputs=outputs, delivery=delivery), due.isoformat()))
+                              outputs=outputs, delivery=delivery, delivery_target=target), due.isoformat()))
         created = []
         with self.coordinator._database(write=True) as db:
             if not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account,)).fetchone():
@@ -359,18 +365,46 @@ class FranchiseTasks:
                        (json.dumps(manifest, sort_keys=True), evidence, now(), task['id']))
         return dict(task, phase='release', manifest=json.dumps(manifest, sort_keys=True), checkpoint=evidence)
 
+    def set_delivery_target(self, account, ident, target):
+        """Local owner supplies a missing legacy target, not permission to publish."""
+        from .delivery_verification import validate_delivery_target
+        target = validate_delivery_target(target)
+        self.get(account, ident)
+        with self.coordinator._database(write=True) as db:
+            row = db.execute('SELECT * FROM franchise_tasks WHERE id=? AND account_id=?', (ident, account)).fetchone()
+            plan = json.loads(row['plan'])
+            if (row['status'] in {'running', 'absorbed'} or plan['delivery'] != 'external'
+                    or plan.get('delivery_target')):
+                raise ValueError('Only an idle external task with a missing target may be configured.')
+            plan['delivery_target'] = target
+            db.execute('UPDATE franchise_tasks SET plan=?,updated_at=? WHERE id=?',
+                       (json.dumps(plan, ensure_ascii=False), now(), ident))
+
     def complete_local(self, task):
-        # A verified local handoff is a release only for a task explicitly
-        # scoped to local delivery. Never infer a publication or payment.
+        return self._complete_delivery(task)
+
+    def complete_external(self, task, receipt):
+        return self._complete_delivery(task, receipt=receipt)
+
+    def _complete_delivery(self, task, receipt=None):
+        # Local and external handoffs use the same transactional absorption;
+        # no upload, publication, or financial action is inferred.
         manifest = self.manifest(task)
         with self.coordinator._database(write=True) as db:
             row = self._owned(db, task)
-            if row['phase'] != 'release' or json.loads(row['plan'])['delivery'] != 'local':
-                raise ValueError('External delivery requires owner review and verified external evidence.')
-            if manifest != json.loads(row['manifest'] or '{}'):
-                raise ValueError('The verified files changed. Reverification is required.')
+            plan = json.loads(row['plan'])
+            if row['phase'] != 'release' or manifest != json.loads(row['manifest'] or '{}'):
+                raise ValueError('The verified files changed or the Work phase is unfinished. Reverification is required.')
+            if plan['delivery'] == 'external':
+                from .delivery_verification import check_receipt
+                if receipt is None or not plan.get('delivery_target'):
+                    raise ValueError('External delivery requires owner review and verified external evidence.')
+                check_receipt(receipt, 'franchise-task:' + row['id'], plan['delivery_target'], manifest)
+            elif receipt is not None:
+                raise ValueError('Local handoff does not use external delivery evidence.')
             payload = json.dumps(dict(task_id=row['id'], title=row['title'], manifest=manifest,
-                                      verification=row['checkpoint'], delivery='local',
+                                      verification=row['checkpoint'], delivery=plan['delivery'],
+                                      receipt=receipt,
                                       retained_directory=self._folder(row['account_id'], row['id']).relative_to(self.base).as_posix()),
                                  ensure_ascii=False, sort_keys=True)
             db.execute('INSERT INTO income_account_history VALUES (?,?,?,?,?)',
@@ -389,7 +423,8 @@ class FranchiseTasks:
 
 class FranchiseTaskRunner:
     """Sequential task execution and independent review using restricted Codex."""
-    def __init__(self, tasks, *, resources=None, turn=None):
+    def __init__(self, tasks, *, resources=None, turn=None, delivery_verifier=None):
+        self.delivery_verifier = delivery_verifier
         self.tasks = tasks
         self.resources = resources
         self.turn = turn or self._official_turn
@@ -540,10 +575,32 @@ class FranchiseTaskRunner:
                 if self._stopped(stop):
                     raise InterruptedError('Stopped before delivery.')
                 self.tasks.activity(task, 'Verifying delivery and retaining files')
-                self.tasks.complete_local(task)
+                plan = json.loads(task['plan'])
+                if plan['delivery'] == 'external':
+                    target = plan.get('delivery_target')
+                    if not target or not self.delivery_verifier:
+                        raise ValueError('External delivery needs an approved target and independently verified result. Configure the target in Work.')
+                    manifest = self.tasks.manifest(task)
+                    if manifest != json.loads(task['manifest'] or '{}'):
+                        raise ValueError('Deliverables changed after verification; reverify the Work phase.')
+                    slot = self.resources.ai_slot(stop) if self.resources else nullcontext(True)
+                    with slot as granted:
+                        if not granted or self._stopped(stop):
+                            raise InterruptedError('Stopped before delivery verification.')
+                        _, previous, _ = self.tasks.retained_inputs(task)
+                        receipt = self.delivery_verifier.verify(
+                            account=account, identity='franchise-task:' + task['id'], target=target,
+                            title=task['title'], manifest=manifest, criteria=plan['acceptance'],
+                            instructions=instructions or previous, model=model, effort=effort, stop=stop)
+                        if self._stopped(stop):
+                            raise InterruptedError('Stopped before delivery absorption.')
+                        self.tasks.save_turn(task, 'release', model, effort, '', clean(receipt['report'], 24000))
+                        self.tasks.complete_external(task, receipt)
+                else:
+                    self.tasks.complete_local(task)
                 task = None
                 if ident is not None:
-                    self.tasks.finish_queue(account, 'complete', 'Selected task delivered locally.')
+                    self.tasks.finish_queue(account, 'complete', 'Selected task delivered and verified.')
                     return
             raise InterruptedError('Task queue stopped.')
         except Exception as exc:

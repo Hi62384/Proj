@@ -83,6 +83,41 @@ class FranchiseTaskTests(unittest.TestCase):
         self.assertEqual(self.tasks.get(self.account, ident)['phase'], 'release')
         self.assertEqual(self.tasks.get(self.account, ident)['status'], 'blocked')
 
+    def test_external_delivery_requires_observed_result_and_absorbs_once(self):
+        from portfolio_manager.delivery_verification import verify_delivery
+        data = json.loads(self.report(delivery='external'))
+        target = dict(mode='public', platform='Example', host='example.org', criteria='Published report')
+        data['tasks'][0]['delivery_target'] = target
+        ident, = self.tasks.import_report(self.account, 'r1', json.dumps(data), 21)
+        self.tasks.begin(self.account)
+        task = self.tasks.claim(self.account)
+        path = self.tasks.folder(self.account, ident) / 'deliverables/summary.md'
+        path.parent.mkdir()
+        path.write_text('Actual summary', encoding='utf-8')
+        manifest = self.tasks.manifest(task)
+        task = self.tasks.advance(task, manifest, 'Verified')
+        url = 'https://example.org/reports/actual'
+        def review(prompt, emit, private):
+            self.assertFalse(private)
+            emit('RESEARCH_SOURCE_OPENED', url)
+            return dict(kind='result', summary=json.dumps(dict(verdict='GO', url=url, report='Verified actual report')))
+        args = dict(identity='franchise-task:' + ident, target=target, title=task['title'],
+                    manifest=manifest, criteria=['Provide the actual summary'], instructions=url, stop=threading.Event())
+        with self.assertRaises(ValueError):
+            verify_delivery(**args, turn=lambda *_: dict(kind='result', summary=json.dumps(
+                dict(verdict='GO', url=url, report='Unobserved claim'))))
+        receipt = verify_delivery(**args, turn=review)
+        with self.assertRaises(ValueError):
+            self.tasks.complete_external(task, dict(receipt, identity='franchise-task:other'))
+        self.tasks.complete_external(task, receipt)
+        self.assertEqual(self.tasks.get(self.account, ident)['status'], 'absorbed')
+        with self.assertRaises(ValueError):
+            self.tasks.complete_external(task, receipt)
+        with self.coordinator._database() as db:
+            events = db.execute("SELECT payload FROM income_account_history WHERE kind='task_completed'").fetchall()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(json.loads(events[0]['payload'])['receipt']['url'], url)
+
     def test_real_deadlines_dependencies_and_cycles(self):
         data = json.loads(self.report('Parent'))
         parent = data['tasks'][0]

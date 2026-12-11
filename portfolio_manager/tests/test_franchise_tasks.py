@@ -83,6 +83,30 @@ class FranchiseTaskTests(unittest.TestCase):
         self.assertEqual(self.tasks.get(self.account, ident)['phase'], 'release')
         self.assertEqual(self.tasks.get(self.account, ident)['status'], 'blocked')
 
+    def test_real_deadlines_dependencies_and_cycles(self):
+        data = json.loads(self.report('Parent'))
+        parent = data['tasks'][0]
+        child = dict(parent, title='Child', deadline='2000-01-01', dependencies=['Parent'])
+        data['tasks'].append(child)
+        first, second = self.tasks.import_report(self.account, 'r1', json.dumps(data), 21)
+        self.assertEqual(self.tasks.list(self.account)[0]['id'], second)
+        self.assertEqual(self.tasks.get(self.account, second)['due_date'], '2000-01-01')
+        self.tasks.begin(self.account)
+        with self.assertRaisesRegex(ValueError, 'dependencies'):
+            self.tasks.claim(self.account, second)
+        claim = self.tasks.claim(self.account)
+        self.assertEqual(claim['id'], first)
+        path = self.tasks.folder(self.account, first) / 'deliverables/summary.md'
+        path.parent.mkdir()
+        path.write_text('Actual summary', encoding='utf-8')
+        self.tasks.complete_local(self.tasks.advance(claim, self.tasks.manifest(claim), 'Verified'))
+        self.assertEqual(self.tasks.claim(self.account)['id'], second)
+        data['tasks'] = [dict(parent, title='A', dependencies=['B']),
+                         dict(parent, title='B', dependencies=['A'])]
+        with self.assertRaisesRegex(ValueError, 'cycle'):
+            self.tasks.import_report(self.account, 'r2', json.dumps(data), 21)
+        self.assertEqual(len(self.tasks.list(self.account, completed=True)), 2)
+
     def test_invalid_paths_and_cross_franchise_scope(self):
         data = json.loads(self.report())
         data['tasks'][0]['outputs'] = ['deliverables/../secret.md']

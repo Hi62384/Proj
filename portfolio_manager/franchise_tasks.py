@@ -54,6 +54,9 @@ class FranchiseTasks:
                 account_id TEXT PRIMARY KEY REFERENCES income_accounts(id),
                 status TEXT NOT NULL, current_task TEXT, detail TEXT NOT NULL,
                 updated_at TEXT NOT NULL)""")
+            columns = {row[1] for row in db.execute('PRAGMA table_info(franchise_tasks)')}
+            if 'detail' not in columns:
+                db.execute("ALTER TABLE franchise_tasks ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
             db.execute("""CREATE TABLE IF NOT EXISTS franchise_task_turns (
                 id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES franchise_tasks(id),
                 stage TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
@@ -61,7 +64,7 @@ class FranchiseTasks:
 
     def recover(self):
         with self.coordinator._database(write=True) as db:
-            db.execute("UPDATE franchise_tasks SET status='interrupted',claim=NULL,checkpoint=CASE WHEN phase='release' THEN checkpoint ELSE ? END WHERE status='running'",
+            db.execute("UPDATE franchise_tasks SET status='interrupted',claim=NULL,detail=? WHERE status='running'",
                        ('Interrupted; inspect saved files and resume explicitly.',))
             db.execute("UPDATE franchise_task_queue SET status='paused',detail=? WHERE status='running'",
                        ('Interrupted; resume explicitly.',))
@@ -172,8 +175,9 @@ class FranchiseTasks:
         validated = []
         seen = set()
         for plan in plans:
-            if not isinstance(plan, dict) or set(plan) != {
-                    'title', 'description', 'acceptance', 'outputs', 'deadline_days', 'delivery'}:
+            required = {'title', 'description', 'acceptance', 'outputs', 'delivery'}
+            optional = {'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes'}
+            if not isinstance(plan, dict) or not required <= set(plan) or set(plan) - required - optional:
                 raise ValueError('Invalid finite task proposal.')
             title = clean(plan['title'], 180)
             title_key = ' '.join(title.casefold().split())
@@ -196,29 +200,75 @@ class FranchiseTasks:
                 safe_path(self.base, output)
             if len({p.casefold() for p in outputs}) != len(outputs):
                 raise ValueError('Duplicate output paths.')
-            due = plan['deadline_days']
-            if type(due) is not int or not 1 <= due <= days:
-                raise ValueError('Task deadline exceeds the configured limit.')
+            # Retain actual deadlines, including overdue commitments. Use the
+            # configured limit only when no more specific estimate is available.
+            if plan.get('deadline') is not None:
+                if not isinstance(plan['deadline'], str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', plan['deadline']):
+                    raise ValueError('Use an actual ISO calendar deadline.')
+                due = date.fromisoformat(plan['deadline'])
+            else:
+                duration = plan.get('deadline_days')
+                if duration is None:
+                    duration = days
+                if type(duration) is not int or not 1 <= duration <= days:
+                    raise ValueError('Task deadline exceeds the configured limit.')
+                due = today + timedelta(days=duration)
+            deps = plan.get('dependencies', [])
+            requirements = plan.get('requirements', acceptance)
+            if (not isinstance(deps, list) or len(deps) > 20
+                    or not isinstance(requirements, list) or not 1 <= len(requirements) <= 30):
+                raise ValueError('Invalid dependencies or requirements.')
+            deps = [' '.join(clean(value, 180).casefold().split()) for value in deps]
+            if len(set(deps)) != len(deps) or title_key in deps:
+                raise ValueError('Duplicate or self-dependent task.')
+            requirements = [clean(value, 1000) for value in requirements]
+            notes = clean(plan['notes'], 12000) if plan.get('notes') else ''
             delivery = plan['delivery']
             if delivery not in {'local', 'external'}:
                 raise ValueError('Invalid delivery type.')
-            validated.append((title, title_key, json.dumps(dict(description=description, acceptance=acceptance,
-                              outputs=outputs, delivery=delivery), ensure_ascii=False),
-                              (today + timedelta(days=due)).isoformat()))
+            validated.append((title, title_key, dict(description=description, acceptance=acceptance,
+                              requirements=requirements, notes=notes, dependencies=deps,
+                              outputs=outputs, delivery=delivery), due.isoformat()))
         created = []
         with self.coordinator._database(write=True) as db:
             if not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account,)).fetchone():
                 raise ValueError('Franchise is unavailable.')
-            for title, key, plan, due in validated:
-                if db.execute('SELECT 1 FROM franchise_tasks WHERE account_id=? AND title_key=?',
-                              (account, key)).fetchone():
-                    continue
-                ident = uuid4().hex
+            existing = {row['title_key']: dict(row) for row in db.execute(
+                'SELECT * FROM franchise_tasks WHERE account_id=?', (account,))}
+            ids = {key: row['id'] for key, row in existing.items()}
+            ids.update({row['id']: row['id'] for row in existing.values()})
+            pending = [(title, key, plan, due) for title, key, plan, due in validated if key not in existing]
+            for _, key, _, _ in pending:
+                ids[key] = uuid4().hex
+            graph = {row['id']: json.loads(row['plan']).get('dependencies', []) for row in existing.values()}
+            for _, key, plan, _ in pending:
+                try:
+                    plan['dependencies'] = [ids[value] for value in plan['dependencies']]
+                except KeyError as error:
+                    raise ValueError('A dependency is not a task of this franchise.') from error
+                graph[ids[key]] = plan['dependencies']
+            visiting, visited = set(), set()
+            def visit(ident):
+                if ident in visiting:
+                    raise ValueError('Franchise task dependencies contain a cycle.')
+                if ident in visited:
+                    return
+                visiting.add(ident)
+                for parent in graph.get(ident, []):
+                    if parent not in graph:
+                        raise ValueError('A dependency is not a task of this franchise.')
+                    visit(parent)
+                visiting.remove(ident)
+                visited.add(ident)
+            for ident in graph:
+                visit(ident)
+            for title, key, plan, due in pending:
+                ident = ids[key]
                 self._folder(account, ident)
                 db.execute("""INSERT INTO franchise_tasks
                     (id,account_id,title,title_key,plan,due_date,created_at,origin,phase,status,updated_at)
                     VALUES (?,?,?,?,?,?,?,?,'work','queued',?)""",
-                    (ident, account, title, key, plan, due, now(), origin, now()))
+                    (ident, account, title, key, json.dumps(plan, ensure_ascii=False), due, now(), origin, now()))
                 created.append(ident)
         return created
 
@@ -253,12 +303,17 @@ class FranchiseTasks:
             if ident is not None:
                 sql += ' AND id=?'
                 params.append(ident)
-            row = db.execute(sql + ' ORDER BY due_date,created_at,id LIMIT 1', params).fetchone()
-            if not row:
+            rows = db.execute(sql + ' ORDER BY due_date,created_at,id', params).fetchall()
+            if not rows:
                 return None
+            completed = {row[0] for row in db.execute(
+                "SELECT id FROM franchise_tasks WHERE account_id=? AND status='absorbed'", (account,))}
+            row = next((row for row in rows if set(json.loads(row['plan']).get('dependencies', [])) <= completed), None)
+            if row is None:
+                raise ValueError('No applicable task: outstanding task dependencies must be completed first.')
             token = uuid4().hex
-            db.execute("UPDATE franchise_tasks SET status='running',claim=?,updated_at=? WHERE id=?",
-                       (token, now(), row['id']))
+            db.execute("UPDATE franchise_tasks SET status='running',claim=?,detail=?,updated_at=? WHERE id=?",
+                       (token, 'Waiting for execution resources', now(), row['id']))
             db.execute('UPDATE franchise_task_queue SET current_task=?,detail=?,updated_at=? WHERE account_id=?',
                        (row['id'], row['title'], now(), account))
             return dict(row, claim=token, status='running')
@@ -286,6 +341,14 @@ class FranchiseTasks:
             result[name] = hashlib.sha256(raw).hexdigest()
         return result
 
+    def activity(self, task, detail):
+        with self.coordinator._database(write=True) as db:
+            self._owned(db, task)
+            db.execute('UPDATE franchise_tasks SET detail=?,updated_at=? WHERE id=?',
+                       (sanitize(detail)[:500], now(), task['id']))
+            db.execute('UPDATE franchise_task_queue SET detail=?,updated_at=? WHERE account_id=?',
+                       (sanitize(detail)[:500], now(), task['account_id']))
+
     def save_turn(self, task, stage, model, effort, instructions, response):
         with self.coordinator._database(write=True) as db:
             self._owned(db, task)
@@ -300,7 +363,7 @@ class FranchiseTasks:
             row = self._owned(db, task)
             if row['phase'] != 'work':
                 raise ValueError('The task is not in its Work phase.')
-            db.execute("UPDATE franchise_tasks SET phase='release',manifest=?,checkpoint=?,updated_at=? WHERE id=?",
+            db.execute("UPDATE franchise_tasks SET phase='release',manifest=?,checkpoint=?,detail='Verified work; delivery pending',updated_at=? WHERE id=?",
                        (json.dumps(manifest, sort_keys=True), evidence, now(), task['id']))
         return dict(task, phase='release', manifest=json.dumps(manifest, sort_keys=True), checkpoint=evidence)
 
@@ -320,7 +383,7 @@ class FranchiseTasks:
                                  ensure_ascii=False, sort_keys=True)
             db.execute('INSERT INTO income_account_history VALUES (?,?,?,?,?)',
                        (row['account_id'], 'task:' + row['id'], 'task_completed', payload, now()))
-            db.execute("UPDATE franchise_tasks SET status='absorbed',claim=NULL,updated_at=? WHERE id=?",
+            db.execute("UPDATE franchise_tasks SET status='absorbed',claim=NULL,detail='Verified delivery',updated_at=? WHERE id=?",
                        (now(), row['id']))
 
     def release(self, task, status, detail):
@@ -328,8 +391,8 @@ class FranchiseTasks:
             # Retain independent acceptance evidence across a blocked release.
             row = self._owned(db, task)
             checkpoint = row['checkpoint'] if row['phase'] == 'release' else sanitize(detail)[:24000]
-            db.execute("UPDATE franchise_tasks SET status=?,claim=NULL,checkpoint=?,updated_at=? WHERE id=?",
-                       (status, checkpoint, now(), task['id']))
+            db.execute("UPDATE franchise_tasks SET status=?,claim=NULL,checkpoint=?,detail=?,updated_at=? WHERE id=?",
+                       (status, checkpoint, sanitize(detail)[:500], now(), task['id']))
 
 
 class FranchiseTaskRunner:
@@ -455,6 +518,7 @@ class FranchiseTaskRunner:
                     with slot as granted:
                         if not granted or self._stopped(stop):
                             raise InterruptedError('Stopped before task execution.')
+                        self.tasks.activity(task, 'Working on ' + task['title'])
                         result = self.turn(task, 'work', instructions, model, effort, stop)
                         if self._stopped(stop):
                             raise InterruptedError('Task interrupted.')
@@ -462,6 +526,7 @@ class FranchiseTaskRunner:
                         if result['kind'] != 'result':
                             raise ValueError('Work requires review: ' + result['summary'])
                         manifest = self.tasks.manifest(task)
+                        self.tasks.activity(task, 'Independently verifying task deliverables')
                         review = self.turn(task, 'verify', '', model, effort, stop, manifest)
                         if self._stopped(stop):
                             raise InterruptedError('Verification interrupted.')
@@ -475,6 +540,7 @@ class FranchiseTaskRunner:
                         task = self.tasks.advance(task, manifest, data['report'])
                 if self._stopped(stop):
                     raise InterruptedError('Stopped before delivery.')
+                self.tasks.activity(task, 'Verifying delivery and retaining files')
                 self.tasks.complete_local(task)
                 task = None
                 if ident is not None:

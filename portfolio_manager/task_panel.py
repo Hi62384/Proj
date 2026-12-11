@@ -85,9 +85,9 @@ class TaskPanel(QWidget):
         self.resume.setEnabled(not running)
         self.send.setEnabled(not running)
         self.stop.setVisible(running and queue.get('current_task') == ident)
+        detail = queue['detail'] if running and queue.get('current_task') == ident else self.task.get('detail', '')
         self.status.setText(self.task['status'].title() + ' · ' + self.task['phase'].title() +
-                            (' · ' + queue['detail'] if queue.get('detail') and
-                             (queue.get('current_task') == ident or not running) else ''))
+                            (' · ' + detail if detail else ''))
         chunks = []
         for row in self.host.franchise_tasks.history(account, ident):
             if row['stage'] == 'request':
@@ -121,5 +121,7 @@ class TaskPanel(QWidget):
 
     def _stop(self):
         if self.task:
-            self.host.task_runner.stop(self.task['account_id'])
+            queue = self.host.franchise_tasks.queue_status(self.task['account_id'])
+            if queue.get('current_task') == self.task['id']:
+                self.host.task_runner.stop(self.task['account_id'])
             self.refresh()

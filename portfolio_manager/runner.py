@@ -410,7 +410,8 @@ class OfficialExecutor:
             if work.get('effort'):
                 config.reasoning_effort = work['effort']
             if verifier is None:
-                verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None)
+                verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None,
+                                              capture_failure=claim['task'].get('id') == 'integrated-build')
             # Reject an unsupported host before making a model call. A candidate
             # cannot be accepted without a sandbox capable of running its tests.
             if isinstance(verifier, BubblewrapVerifier):
@@ -418,7 +419,26 @@ class OfficialExecutor:
             response = self._turn(config, prompt, restricted, cancelled, emit, save_session)
         if cancelled.is_set():
             raise InterruptedError('Stopped before verifying development.')
-        evidence = workspace.verify(verifier) if response['kind'] == 'result' else None
+        evidence = None
+        from .development import CandidateTestFailure
+        for attempt in range(3):
+            if response['kind'] != 'result':
+                break
+            try:
+                evidence = workspace.verify(verifier)
+                break
+            except CandidateTestFailure as failure:
+                if claim['task'].get('id') != 'integrated-build' or attempt == 2:
+                    raise
+                repair = json.dumps({'task': 'Repair the actual failed sandbox tests. Read the current files; do not weaken existing tests.',
+                                     'test_failure': sanitize(failure.output)[:6000], 'original_plan': prompt_data}, ensure_ascii=False)
+                restricted.paths = tuple(sorted(name for name in workspace.paths if (workspace.root / name).is_file()))
+                with self.session(workspace, cancelled) as repair_config:
+                    if work.get('model_choice'):
+                        repair_config.model = work['model_choice']
+                    if work.get('effort'):
+                        repair_config.reasoning_effort = work['effort']
+                    response = self._turn(repair_config, repair, restricted, cancelled, emit, save_session)
         if evidence and claim['task'].get('id') == 'integrated-build' and work.get('phase') == 'working_phase_2':
             from .integrated_build import review_candidate
             def independently_review(expected, manifest, read_only):

@@ -2127,6 +2127,65 @@ class WorkspaceWindowTests(unittest.TestCase):
         template.parent.mkdir(parents=True, exist_ok=True)
         template.write_bytes((source / 'business_portfolio/tools/browser_template.html').read_bytes())
 
+    def test_franchise_tasks_are_first_class_filtered_records(self):
+        from portfolio_manager.workspace_window import ROLE
+        from portfolio_manager.record_folders import record_folder
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-088')
+            window = self._open_window(repo, root / 'state')
+            account = window.host.income_accounts.create('N-demo', 'Task franchise')
+            tasks = window.host.franchise_tasks
+            report = json.dumps(dict(report='Verified', tasks=[
+                dict(title='Later', description='Later task', acceptance=['Check later'],
+                     outputs=['deliverables/later.md'], deadline_days=3, delivery='local'),
+                dict(title='Earlier', description='Earlier task', acceptance=['Check earlier'],
+                     outputs=['deliverables/earlier.md'], deadline_days=1, delivery='local')]))
+            later, earlier = tasks.import_report(account, 'test', report, 21)
+            window._next_account_check = 0
+            window.sync()
+            for key, control in window.visibility_filters.items():
+                control.setChecked(key == 'task')
+            selection = 'franchise-task:' + earlier
+            self.assertTrue(window.select(selection))
+            item = window.tree.currentItem()
+            self.assertEqual(item.data(0, ROLE), selection)
+            self.assertFalse(item.isHidden())
+            self.assertFalse(item.parent().isHidden())
+            self.assertEqual(item.parent().child(0).data(0, ROLE), selection)
+            tabs = [window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
+                    if window.detail_tabs.isTabVisible(i)]
+            self.assertEqual(tabs, ['Progress', 'Overview', 'Work'])
+            self.assertIn('Check earlier', window.task_overview.toPlainText())
+            self.assertEqual(window.task_panel.task['id'], earlier)
+            self.assertEqual(record_folder(window.host, selection), tasks.folder(account, earlier))
+            self.assertEqual([r[1] for r in window._working_rows(set())], [earlier])
+            window._activity_at = 0
+            window._refresh_tree_activity()
+            self.assertEqual(item.data(3, ROLE), 'queued')
+
+    def test_verified_proposal_activity_survives_navigation(self):
+        from portfolio_manager.activity_state import activity_snapshot
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-087')
+            window = self._open_window(repo, root / 'state')
+            scope = 'business_portfolio/niches/demo'
+            with window.host.coordinator._database(write=True) as db:
+                db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,detail,updated_at)
+                    VALUES (?,?,?,'awaiting approval','approval','Proposal ready','2026-12-10')""",
+                    ('a'*32, scope, '{}'))
+            self.assertEqual(activity_snapshot(window.host)[scope], 'proposal')
+            self.assertTrue(window.select(scope))
+            window._activity_at = 0
+            window._refresh_tree_activity()
+            item = window.tree.currentItem()
+            self.assertEqual(item.data(3, ROLE), 'proposal')
+            window._refresh_tree_activity()
+            self.assertIs(window.tree.currentItem(), item)
+
     def _open_window(self, repo, state):
         from portfolio_manager.workspace_window import WorkspaceWindow
         host = ManagerHost(repo, state)

@@ -21,6 +21,7 @@ from .theme import GOLD, MUTED, DANGER, apply_theme, primary, danger
 from .record_icons import record_icon
 from .franchise_tasks import selection_id as task_selection_id
 from .task_panel import TaskPanel, task_progress
+from .activity_state import activity_snapshot, combine as combine_activity, LABELS as ACTIVITY_LABELS
 from .creation_panel import CreationPanel
 from .project_inspector import ProjectInspector, inspector_data
 from .applications import EMPLOYMENT_NICHE
@@ -371,6 +372,9 @@ class WorkspaceWindow(QMainWindow):
         self._account_rows = []
         self._private_projects = []
         self._task_rows = []
+        self._activity = {}
+        self._activity_at = 0.0
+        self._activity_frame = 0
         self._franchise_completions = []
         self._private_draft_states = {}
         self._account_overview_revision = None
@@ -664,13 +668,15 @@ class WorkspaceWindow(QMainWindow):
         self.tree = QTreeWidget()
         self.tree.viewport().installEventFilter(self)
         self.tree.setMinimumHeight(120)
-        self.tree.setHeaderLabels(['Projects', 'Progress', 'Due date'])
+        self.tree.setHeaderLabels(['Projects', 'Progress', 'Due date', 'AI'])
+        self.tree.setColumnWidth(3, 27)
         self.tree.setColumnWidth(1, 64)
         self.tree.setColumnWidth(2, 90)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tree.setIndentation(14)
         self.tree.itemSelectionChanged.connect(self._select_file)
         self.tree.itemExpanded.connect(self._expand)
@@ -1316,6 +1322,7 @@ class WorkspaceWindow(QMainWindow):
         try:
             self._populate_root_node()
             self._apply_tree_filters()
+            self._render_tree_activity()
         finally:
             self.tree.setUpdatesEnabled(True)
 
@@ -1565,6 +1572,44 @@ class WorkspaceWindow(QMainWindow):
                 # in the default unfiltered view; otherwise show matching paths.
                 category = bool(item.data(0, NICHE_ID_ROLE))
                 item.setHidden(not (matches or matched_child or (len(enabled) == len(self.visibility_filters) and category)))
+
+    def _refresh_tree_activity(self):
+        now = time.monotonic()
+        if now >= self._activity_at:
+            self._activity_at = now + 1
+            self._activity = activity_snapshot(self.host)
+        self._activity_frame = (self._activity_frame + 1) % 4
+        self._render_tree_activity()
+
+    def _render_tree_activity(self):
+        if self._tree_mode != 'projects':
+            return
+        frames = ('◐', '◓', '◑', '◒')
+        glyphs = {'running': frames[self._activity_frame], 'queued': '…',
+                  'proposal': '◆', 'approval': '◇', 'failed': '!'}
+        colors = {'running': '#6ad2e8', 'queued': MUTED,
+                  'proposal': GOLD, 'approval': '#efb268', 'failed': DANGER}
+        with QSignalBlocker(self.tree):
+            # Bottom-up aggregation carries pending review and active work to
+            # collapsed parents. Only the dedicated activity cell changes.
+            pending = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+            for item in pending:
+                pending.extend(item.child(i) for i in range(item.childCount()))
+            for item in reversed(pending):
+                state = self._activity.get(item.data(0, ROLE))
+                relation = item.data(0, PROJECT_RELATION_ROLE)
+                if relation:
+                    state = combine_activity(state, self._activity.get('project:' + relation[0]))
+                for i in range(item.childCount()):
+                    state = combine_activity(state, item.child(i).data(3, ROLE))
+                glyph = glyphs.get(state, '')
+                if item.text(3) != glyph or item.data(3, ROLE) != state:
+                    item.setData(3, ROLE, state)
+                    item.setText(3, glyph)
+                    item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
+                    item.setForeground(3, QBrush(QColor(colors.get(state, MUTED))))
+                    item.setToolTip(3, ACTIVITY_LABELS.get(state, '') +
+                                    (' · includes descendant work' if state and item.childCount() else ''))
 
     def _refresh_work_filter(self):
         self._working_list_dirty = True
@@ -1936,6 +1981,7 @@ class WorkspaceWindow(QMainWindow):
             self.communications_panel.refresh()
             self.account_browser_panel.refresh()
             self._sync_working_projects()
+            self._refresh_tree_activity()
             if self._preview_future and self._preview_future[1].done():
                 selection, future = self._preview_future
                 self._preview_future = None

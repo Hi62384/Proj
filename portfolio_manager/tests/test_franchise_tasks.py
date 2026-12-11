@@ -92,3 +92,30 @@ class FranchiseTaskTests(unittest.TestCase):
         other = Accounts(self.coordinator).create('N-demo', 'Other franchise')
         with self.assertRaises(ValueError):
             self.tasks.folder(other, ident)
+
+    def test_private_task_selection_and_attachment_history(self):
+        from portfolio_manager.workspace import ChatWorkspaces
+        from portfolio_manager.chat_attachments import file_attachment
+        task, = self.tasks.import_report(self.account, 'r1', self.report(), 21)
+        workspaces = ChatWorkspaces(self.coordinator)
+        client = 'a' * 32
+        space = workspaces.attach(client)
+        selection = 'franchise-task:' + task
+        with self.assertRaises(ValueError):
+            workspaces.select(space['id'], selection, client=client)
+        self.assertEqual(workspaces.select(space['id'], selection)['selection'], selection)
+        self.tasks.begin(self.account)
+        claimed = self.tasks.claim(self.account, task)
+        self.tasks.request(claimed, 'Use this file', 'fixture-model', 'low',
+                           [dict(name='notes.txt',kind='text',data='Task input')])
+        context, instructions, entries = self.tasks.retained_inputs(claimed)
+        self.assertEqual(instructions, 'Use this file')
+        self.assertEqual(entries[0]['data'], 'Task input')
+        self.assertEqual(self.tasks.history(self.account, task)[0]['attachment_names'], ['notes.txt'])
+        path = self.tasks.folder(self.account, task) / 'deliverables/summary.md'
+        path.parent.mkdir()
+        path.write_text('Actual summary', encoding='utf-8')
+        self.tasks.complete_local(self.tasks.advance(claimed, self.tasks.manifest(claimed), 'Verified actual summary'))
+        self.assertEqual(workspaces.get(space['id'])['selection'], self.account.replace('-', ':', 1))
+        self.assertEqual(self.tasks.list_all(), [])
+        self.assertTrue(path.is_file())

@@ -318,7 +318,8 @@ class ConversationPanel(QWidget):
             account = self.scope.removeprefix('account:')
             self.project_work.host.task_runner.start(account, ident=self.task_choice.currentData(),
                 instructions=self.message.toPlainText(), model=self.model.currentData() or '',
-                effort=self.effort.currentData())
+                effort=self.effort.currentData(), attachments=self.composer.entries())
+            self.composer.clear()
             self.refresh()
         except (OSError, ValueError, RuntimeError) as error:
             self.status.setText(str(error))

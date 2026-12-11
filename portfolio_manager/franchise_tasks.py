@@ -76,7 +76,10 @@ class FranchiseTasks:
         self._check(account)
         if not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident):
             raise ValueError('Invalid task ID.')
-        return _ensure_private_dir(self.base / 'franchise-tasks' / account / ident, self.base)
+        old = self.base / 'franchise-tasks' / account / ident
+        if old.exists():
+            return _ensure_private_dir(old, self.base)
+        return _ensure_private_dir(self.base / 'franchises' / account / 'tasks' / ident, self.base)
 
     def folder(self, account, ident):
         self.get(account, ident)
@@ -118,8 +121,9 @@ class FranchiseTasks:
             result = []
             for row in db.execute('SELECT * FROM franchise_task_turns WHERE task_id=? ORDER BY rowid',
                                   (ident,)):
-                entries = load_attachments(db, 'franchise-task:' + ident, row['id'])
-                result.append(dict(row, attachment_names=[entry['name'] for entry in entries]))
+                entries = db.execute("SELECT json_extract(j.value,'$.name') FROM portfolio_chat_attachments a, json_each(a.payload) j WHERE a.owner=? AND a.turn_id=?",
+                                     ('franchise-task:' + ident, row['id'])).fetchall()
+                result.append(dict(row, attachment_names=[entry[0] for entry in entries]))
         return result
 
     def request(self, task, instructions, model, effort, attachments):
@@ -312,7 +316,7 @@ class FranchiseTasks:
                 raise ValueError('The verified files changed. Reverification is required.')
             payload = json.dumps(dict(task_id=row['id'], title=row['title'], manifest=manifest,
                                       verification=row['checkpoint'], delivery='local',
-                                      retained_directory='franchise-tasks/' + row['account_id'] + '/' + row['id']),
+                                      retained_directory=self._folder(row['account_id'], row['id']).relative_to(self.base).as_posix()),
                                  ensure_ascii=False, sort_keys=True)
             db.execute('INSERT INTO income_account_history VALUES (?,?,?,?,?)',
                        (row['account_id'], 'task:' + row['id'], 'task_completed', payload, now()))

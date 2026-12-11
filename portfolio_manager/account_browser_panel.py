@@ -24,6 +24,8 @@ class AccountBrowserPanel(QWidget):
         self.upload_targets = []
         self.submit_targets = []
         self.pending_upload = None
+        self.delivery_context = None
+        self.scoped_upload = None
         self.last_status = None
         self._seen_agent_prepared = False
         layout = QVBoxLayout(self)
@@ -66,6 +68,8 @@ class AccountBrowserPanel(QWidget):
         self.download_link = menu.addAction('Download attachment…', self._download)
         self.show_downloads = menu.addAction('Open account downloads folder', self._open_downloads)
         self.attach_file = menu.addAction('Choose file for upload…', self._stage_upload)
+        self.leave_delivery = menu.addAction('Leave verified delivery mode', self._leave_delivery)
+        self.leave_delivery.setVisible(False)
         self.approve_upload = menu.addAction('Review and upload…', self._approve_upload)
         self.show_uploads = menu.addAction('Upload history…', self._upload_history)
         self.review_form = menu.addAction('Review prepared form…', self._review_form)
@@ -116,6 +120,7 @@ class AccountBrowserPanel(QWidget):
     def set_account(self, account):
         if account == self.account:
             return
+        self._leave_delivery()
         self.account, self.future = account, None
         self.last_status = None
         self._seen_agent_prepared = False
@@ -125,12 +130,28 @@ class AccountBrowserPanel(QWidget):
         self._clear_page()
         self.refresh()
 
+    def set_delivery_context(self, provider):
+        scope = provider()
+        if scope['account'] != self.account:
+            raise ValueError('Open the owning account first.')
+        self.delivery_context = provider
+        self.scoped_upload = self.pending_upload = None
+        self.leave_delivery.setVisible(True)
+        self.attach_file.setText('Choose verified deliverable…')
+        self.status.setText('Verified delivery: ' + scope['title'] + ' · Open the approved upload page, then choose a verified deliverable.')
+        self.refresh()
+
+    def _leave_delivery(self):
+        self.delivery_context = self.scoped_upload = self.pending_upload = None
+        self.leave_delivery.setVisible(False)
+        self.attach_file.setText('Choose file for upload…')
+
     def _clear_page(self):
         self.observation = None
         self.download_links = []
         self.upload_targets = []
         self.submit_targets = []
-        self.pending_upload = None
+        self.pending_upload = self.scoped_upload = None
         self.fields.clear()
         self.page_text.clear()
         self.image.clear()
@@ -259,6 +280,27 @@ class AccountBrowserPanel(QWidget):
         targets = list(self.upload_targets)
         if not account or not observation or not targets:
             return
+        provider = self.delivery_context
+        scope = None
+        if provider:
+            from .delivery_verification import account_url
+            try:
+                scope = provider()
+                if scope['account'] != account:
+                    raise ValueError('The delivery belongs to another account.')
+                valid = []
+                for target in targets:
+                    try:
+                        account_url(target['destination'], scope['target'])
+                    except ValueError:
+                        continue
+                    valid.append(target)
+                targets = valid
+                if not targets:
+                    raise ValueError('Inspect an upload field on the approved delivery platform.')
+            except (ValueError, OSError, RuntimeError) as error:
+                self.status.setText(str(error))
+                return
         target = targets[0]
         if len(targets) > 1:
             labels = [f"{index}. {item['label'][:45] or 'File'} · {item['destination'][:105]}"
@@ -268,14 +310,40 @@ class AccountBrowserPanel(QWidget):
             if not accepted:
                 return
             target = targets[labels.index(label)]
-        path, _ = QFileDialog.getOpenFileName(self, 'Choose the file to review for upload')
-        if path and account == self.account and observation == self.observation:
+        chosen = None
+        if scope:
+            names = [item['name'] for item in scope['files']]
+            label, accepted = QInputDialog.getItem(self, 'Verified deliverables', 'Choose an independently verified file.', names, editable=False)
+            if not accepted:
+                return
+            chosen = scope['files'][names.index(label)]
+            path = chosen['path']
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, 'Choose the file to review for upload')
+        if path and account == self.account and observation == self.observation and provider is self.delivery_context:
+            self.scoped_upload = (provider, account, chosen) if chosen else None
             self._start(self.browsers.stage_upload, observation, target['element'], path)
 
     def _approve_upload(self):
         pending, account = self.pending_upload, self.account
         if not pending or not account:
             return
+        scoped = self.scoped_upload
+        authorize = None
+        if self.delivery_context:
+            from .delivery_context import verify_upload_scope
+            try:
+                if not scoped or scoped[0] is not self.delivery_context:
+                    raise ValueError('Prepare the verified deliverable again.')
+                verify_upload_scope(*scoped, pending)
+            except (ValueError, OSError, RuntimeError) as error:
+                self.pending_upload = self.scoped_upload = None
+                self.status.setText(str(error))
+                self.refresh()
+                return
+            # This callback runs on the browser worker, using immutable review
+            # data and host records, never Qt widgets or a model grant.
+            authorize = lambda: verify_upload_scope(*scoped, pending)
         dialog = QMessageBox(self)
         dialog.setWindowTitle('Approve account file upload')
         dialog.setTextFormat(Qt.TextFormat.PlainText)
@@ -290,7 +358,10 @@ class AccountBrowserPanel(QWidget):
         if self.account == account and self.pending_upload is pending:
             self.pending_upload = None
             if accepted:
-                self._start(self.browsers.send_upload, pending['upload_review'])
+                if authorize:
+                    self._start(self.browsers.send_upload, pending['upload_review'], authorize=authorize)
+                else:
+                    self._start(self.browsers.send_upload, pending['upload_review'])
             else:
                 self.status.setText('Upload cancelled.')
                 self.refresh()
@@ -376,6 +447,11 @@ class AccountBrowserPanel(QWidget):
                                 'The sign-in page did not load. Enter its address in the separate account browser.')
             return
         if 'upload_review' in result:
+            if self.delivery_context:
+                from .delivery_context import verify_upload_scope
+                if not self.scoped_upload or self.scoped_upload[0] is not self.delivery_context:
+                    raise ValueError('Prepare a verified deliverable for this scope.')
+                verify_upload_scope(*self.scoped_upload, result)
             self.pending_upload = result
             self.status.setText(f"{result['file']} is ready. Open the menu and choose Review and upload…")
             return

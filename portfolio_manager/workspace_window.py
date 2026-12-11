@@ -924,6 +924,7 @@ class WorkspaceWindow(QMainWindow):
             self.host.conversations, self.host.research.model_catalog, self.host.project_work,
             lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
             manage_franchise=self._manage_franchise_tasks)
+        self.conversation_panel.open_delivery_browser.connect(self._open_project_delivery_browser)
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel
@@ -1219,9 +1220,25 @@ class WorkspaceWindow(QMainWindow):
         evidence = build_evidence(self.host, account)
         return self._review_management_evidence(evidence)
 
-    def _open_task_delivery_browser(self, account):
-        if self.select(account.replace('-', ':', 1)):
-            self._open_detail_tab('browser')
+    def _open_delivery_browser(self, provider):
+        try:
+            scope = provider()
+            if self.select(scope['account'].replace('-', ':', 1)):
+                self.account_browser_panel.set_delivery_context(provider)
+                self._open_detail_tab('browser')
+        except (ValueError, OSError, RuntimeError) as error:
+            self.notice.setText(str(error))
+            self.notice.show()
+
+    def _open_task_delivery_browser(self, account, ident):
+        from functools import partial
+        from .delivery_context import task_delivery_context
+        self._open_delivery_browser(partial(task_delivery_context, self.host, account, ident))
+
+    def _open_project_delivery_browser(self, selection):
+        from functools import partial
+        from .delivery_context import project_delivery_context
+        self._open_delivery_browser(partial(project_delivery_context, self.host, selection))
 
     def _open_selected_folder(self):
         from .record_folders import record_folder
@@ -4078,6 +4095,7 @@ class WorkspaceWindow(QMainWindow):
         self.creation_panel.share_context = None
         self.conversation_panel.work_settings = None
         self.conversation_panel.manage_franchise = None
+        self.account_browser_panel._leave_delivery()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)

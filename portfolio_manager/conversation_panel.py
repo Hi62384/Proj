@@ -15,6 +15,7 @@ from .chat_transcript import ChatTranscript
 
 class ConversationPanel(QWidget):
     conversation_opened = Signal()
+    open_delivery_browser = Signal(str)
 
     def __init__(self, conversations, catalog=None, project_work=None, work_settings=None,
                  manage_franchise=None):
@@ -118,6 +119,10 @@ class ConversationPanel(QWidget):
         self.open_execution_files.clicked.connect(self._open_execution_files)
         work_actions.addWidget(self.open_execution_files, 1, 0, 1, 2)
         self.open_execution_files.hide()
+        self.open_delivery = QPushButton('Review verified delivery…')
+        self.open_delivery.clicked.connect(lambda: self.open_delivery_browser.emit(self.selection or ''))
+        work_actions.addWidget(self.open_delivery, 2, 0, 1, 2)
+        self.open_delivery.hide()
         content.addLayout(work_actions)
         self.run_work.hide()
         self.stop_work.hide()
@@ -163,6 +168,7 @@ class ConversationPanel(QWidget):
         self.model_options.setVisible(enabled or bool(self.scope and self.scope.startswith('account:')))
         self.run_work.setVisible(bool(enabled and self.project_work))
         self.open_execution_files.setVisible(bool(enabled and self.project_work))
+        self.open_delivery.setVisible(bool(enabled and self.project_work))
         self.stop_work.hide()
 
     def set_selection(self, selection):

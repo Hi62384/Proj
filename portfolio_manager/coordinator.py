@@ -566,7 +566,8 @@ class Coordinator:
 
     @staticmethod
     def _canonical_eligible(record):
-        return (record['work_state'] in _DISPATCH_STATES
+        from business_portfolio.tools.project_workflow import phase_of
+        return (phase_of(record) != 'complete' and record['work_state'] in _DISPATCH_STATES
                 and record['record_type'] not in _SKIP_TYPES
                 and record.get('planning_lane') != 'queued')
 
@@ -727,6 +728,8 @@ class Coordinator:
                             ('business_portfolio/' + record['path'],)).fetchone():
                         continue
                 rows = tasks_by_id.get(pid, [])
+                if record.get('phase_plan') and not rows:
+                    continue  # Only phase-aware Work may install an approved structured plan.
                 if not rows:
                     provisional = {'id': 'next-action', 'title': record['next_action'],
                                    'criteria': 'Record verified work and the next safe step for this project.',

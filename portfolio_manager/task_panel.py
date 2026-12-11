@@ -14,7 +14,7 @@ def task_progress(row):
     return 100 if row['status'] == 'absorbed' else 50 if row['phase'] == 'release' else 0
 
 class TaskPanel(QWidget):
-    open_delivery_browser = Signal(str)
+    open_delivery_browser = Signal(str, str)
 
     def __init__(self, host):
         super().__init__()
@@ -97,7 +97,8 @@ class TaskPanel(QWidget):
         external = plan['delivery'] == 'external'
         self.configure_delivery.setVisible(external and not plan.get('delivery_target'))
         self.configure_delivery.setEnabled(not running)
-        self.delivery_browser.setVisible(external and self.task['phase'] == 'release')
+        self.delivery_browser.setVisible(external and self.task['phase'] == 'release' and bool(plan.get('delivery_target')))
+        self.delivery_browser.setEnabled(not running)
         self.composer.editor.setPlaceholderText('Paste the actual public result URL or describe the delivery receipt; then Send.'
                                                 if external and self.task['phase'] == 'release' else 'Instructions for this task')
         detail = queue['detail'] if running and queue.get('current_task') == ident else self.task.get('detail', '')
@@ -116,7 +117,7 @@ class TaskPanel(QWidget):
 
     def _delivery_browser(self):
         if self.task:
-            self.open_delivery_browser.emit(self.task['account_id'])
+            self.open_delivery_browser.emit(self.task['account_id'], self.task['id'])
 
     def _configure_delivery(self):
         if not self.task:

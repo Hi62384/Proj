@@ -32,6 +32,7 @@ class VerifiedProject:
     deadline_rationale: str = ''
     estimated_effort_hours: float | None = None
     execution_targets: dict | None = None
+    phase_plan: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def cited_source_urls(text):
 
 def _validate_project(raw, niche, run_id, account_title, opened, request):
     allowed = {'title', 'body', 'deadline_days', 'cost_cad', 'priority', 'checks', 'platforms'}
-    if not isinstance(raw, dict) or not allowed <= set(raw) or set(raw) - allowed - {'deadline_rationale', 'estimated_effort_hours', 'execution_targets'}:
+    if not isinstance(raw, dict) or not allowed <= set(raw) or set(raw) - allowed - {'deadline_rationale', 'estimated_effort_hours', 'execution_targets', 'phase_plan'}:
         raise ValueError('Each verified project must contain exactly the requested plan fields.')
     title = _title(raw['title'])
     body = raw['body']
@@ -103,10 +104,13 @@ def _validate_project(raw, niche, run_id, account_title, opened, request):
     if raw.get('execution_targets') is not None:
         from .public_execution import validate_targets
         meta['execution_targets'] = validate_targets(raw['execution_targets'])
+    if raw.get('phase_plan') is not None:
+        from .adaptive_plan import validate_plan
+        meta['phase_plan'] = validate_plan(raw['phase_plan'], income_model(meta))
     validate_verified_research(meta, meta, body)
     key = hashlib.sha256(json.dumps([niche, account_title.casefold(), title.casefold()]).encode()).hexdigest()
     return VerifiedProject(key, run_id, niche, title, body, days, cost, raw['priority'],
-                           checks, tuple(normalize_platform_tags(raw['platforms'])), rationale.strip(), effort, meta.get('execution_targets'))
+                           checks, tuple(normalize_platform_tags(raw['platforms'])), rationale.strip(), effort, meta.get('execution_targets'), meta.get('phase_plan'))
 
 
 def validate_discovery(repo, report, run_id, request, opened, *, bound_account=None):

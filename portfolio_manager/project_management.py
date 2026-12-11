@@ -311,6 +311,8 @@ Completed: empty planning record created. Remaining: all research and execution.
             body = discovery.body
             if getattr(discovery, 'execution_targets', None) is not None:
                 meta['execution_targets'] = discovery.execution_targets
+            if getattr(discovery, 'phase_plan', None) is not None:
+                meta['phase_plan'] = discovery.phase_plan
             if discovery.estimated_effort_hours is not None:
                 meta['estimated_effort_hours'] = discovery.estimated_effort_hours
                 meta['effort_estimate_source'] = 'research'

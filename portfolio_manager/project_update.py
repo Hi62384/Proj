@@ -21,7 +21,7 @@ MAX_UPDATE_BYTES = 5_000_000
 EDITABLE_FIELDS = {
     'title', 'draft', 'record_type', 'priority', 'next_action', 'last_reviewed',
     'evidence_basis', 'source_ids', 'research_verification', 'research_verdict',
-    'delivery_window_days', 'platforms_proposed', 'execution_targets',
+    'delivery_window_days', 'platforms_proposed', 'execution_targets', 'phase_plan',
 }
 TRANSPORT_FIELD = 'project_update_base_sha256'
 VERIFIED_FIELD = 'project_update_phase_1b'
@@ -61,6 +61,11 @@ def validate_verified_research(old, updated, body):
     if updated.get('execution_targets') is not None:
         from .public_execution import validate_targets
         validate_targets(updated['execution_targets'])
+    if updated.get('phase_plan') is not None:
+        from .adaptive_plan import validate_plan, verify_coverage
+        plan = validate_plan(updated['phase_plan'], model)
+        if updated.get('execution_targets'):
+            verify_coverage(plan, updated['execution_targets'])
     required = research_patterns(old)
     headings = list(re.finditer(r'^#{1,6}[ \t]+[^\n]+', body, re.M))
     for pattern in required:

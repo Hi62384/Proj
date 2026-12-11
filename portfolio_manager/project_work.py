@@ -18,6 +18,7 @@ class ProjectWork:
     def start(self, selection, *, instructions='', model_choice='', effort='', attachments=(),
               budget='100', days=21):
         path, meta = self._project(selection)
+        selection = path.relative_to(self.host.repo).as_posix()
         phase = phase_of(meta)
         if phase == 'working_phase_1':
             prior = self.host.research.latest(selection)
@@ -34,12 +35,6 @@ class ProjectWork:
             # Finish a pending verified phase handoff, including recovery after a restart.
             if coordinator.advance_integrated_build(meta['id']):
                 return 'Phase 2 verified. Phase 3 is ready; click Resume Work to continue.'
-            if not meta.get('phase_plan') and phase in {'working_phase_3', 'working_phase_4'} and coordinator.advance_public_phase(meta['id']):
-                return 'All public phase targets verified. The project phase has advanced.'
-            if meta.get('phase_plan') and coordinator.advance_adaptive_phase(meta['id']):
-                return 'All approved adaptive milestones verified; project phase advanced.'
-            snapshot = coordinator.snapshot(project_niche_folder(path))
-            row = next((row for row in snapshot['projects'] if row['project_id'] == meta['id']), None)
             from business_portfolio.tools.income_models import PRODUCT, income_model
             adaptive = bool(meta.get('phase_plan'))
             # A migrated file may already contain its plan after a crash while
@@ -52,10 +47,13 @@ class ProjectWork:
                     return 'Reconciling the saved execution-plan migration.'
             # Old public Phase 4 records cannot finish without independently
             # verified release targets. Migrate rather than fabricating proof.
+            targets = meta.get('execution_targets') or {}
+            release = meta.get('verified_public_results', {}).get('release', [])
             missing_release = (phase == 'working_phase_4' and
-                               not meta.get('verified_public_results', {}).get('release'))
-            needs_plan = (income_model(meta) != PRODUCT or not meta.get('execution_targets')
-                          or missing_release)
+                               (not release or [r.get('platform') for r in release] !=
+                                [t['platform'] for t in targets.get('release', [])]))
+            needs_plan = (income_model(meta) != PRODUCT or not targets or missing_release
+                          or (phase == 'working_phase_2' and path.name != 'project.md'))
             if not adaptive and needs_plan:
                 import json
                 prior = self.host.research.latest(selection)
@@ -66,6 +64,12 @@ class ProjectWork:
                                                           model_choice=model_choice,effort=effort,attachments=attachments)
                 return ('Reconstructing and independently verifying the existing execution plan. '
                         'Legacy later phases reopen at Phase 2 only after verification; existing files and evidence are retained.')
+            if not adaptive and phase in {'working_phase_3', 'working_phase_4'} and coordinator.advance_public_phase(meta['id']):
+                return 'All public phase targets verified. The project phase has advanced.'
+            if adaptive and coordinator.advance_adaptive_phase(meta['id']):
+                return 'All approved adaptive milestones verified; project phase advanced.'
+            snapshot = coordinator.snapshot(project_niche_folder(path))
+            row = next((row for row in snapshot['projects'] if row['project_id'] == meta['id']), None)
             canonical_build = not adaptive and phase == 'working_phase_2' and path.name == 'project.md'
             public_targets = not adaptive and phase in {'working_phase_3', 'working_phase_4'} and income_model(meta) == PRODUCT
             if public_targets and not meta.get('execution_targets'):

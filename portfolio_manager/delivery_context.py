@@ -1,4 +1,5 @@
 """Owner-only, exact verified deliverables for the scoped upload review UI."""
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -102,7 +103,7 @@ def _public_delivery_scope(host, path, meta, phase, account, row, record):
     from .public_execution import PHASE_KEYS, validate_targets
     from .integrated_build import validate_review_receipt
     from .coordinator import _safe_path
-    from .task_files import inspect_file
+    from .task_files import BLOCKED, FILE_LIMIT
     coordinator = host.coordinator
     targets = validate_targets(meta.get('execution_targets'))[PHASE_KEYS[phase]]
     prefix = PHASE_KEYS[phase]
@@ -138,9 +139,19 @@ def _public_delivery_scope(host, path, meta, phase, account, row, record):
             if name == 'PROJECT.md':
                 continue
             file = _safe_path(work, host.repo / name)
-            if inspect_file(file) != sha:
+            if not file.is_file():
                 raise ValueError('The independently verified build has changed.')
-            expected.append(dict(name=file.relative_to(work).as_posix(), path=str(file), sha256=sha))
+            with file.open('rb') as stream:
+                actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if actual != sha:
+                raise ValueError('The independently verified build has changed.')
+            relative = file.relative_to(work)
+            # Empty source files (e.g. __init__.py) are legitimate parts of a
+            # tested build, but not individually useful upload deliverables.
+            if (not 0 < file.stat().st_size <= FILE_LIMIT or file.suffix.lower() in BLOCKED
+                    or any(part.startswith('.') for part in relative.parts)):
+                continue
+            expected.append(dict(name=relative.as_posix(), path=str(file), sha256=sha))
     control = coordinator.control()
     if control['stopped'] or control['emergency'] or not account:
         raise ValueError('Resume Portfolio Manager and select an active delivery browser.')

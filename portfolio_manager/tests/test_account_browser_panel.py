@@ -39,7 +39,7 @@ class AccountBrowserPanelTests(unittest.TestCase):
                       label='Publish', fields=[dict(name='title', value='Fixture')])
         try:
             with patch.object(panel, 'refresh'), patch.object(panel, '_start') as start:
-                panel.set_delivery_context(lambda: scope.copy())
+                panel.set_delivery_context(lambda: scope)
                 with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Accepted):
                     panel._confirm_form(dict(review, destination='https://other.test/publish'))
                     start.assert_not_called()
@@ -47,7 +47,7 @@ class AccountBrowserPanelTests(unittest.TestCase):
                     start.assert_called_once()
                     authorize = start.call_args.kwargs['authorize']
                     authorize()
-                    scope['binding'] = {'milestone': 'release-02'}
+                    scope['binding']['milestone'] = 'release-02'
                     with self.assertRaisesRegex(ValueError, 'delivery changed'):
                         authorize()
         finally:

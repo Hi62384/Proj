@@ -1,5 +1,6 @@
 """Owner controls for one account's background browser."""
 from concurrent.futures import CancelledError
+from copy import deepcopy
 import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
@@ -236,7 +237,7 @@ class AccountBrowserPanel(QWidget):
         if provider:
             from .delivery_context import verify_form_scope
             try:
-                expected = provider()
+                expected = deepcopy(provider())
                 verify_form_scope(provider, account, expected, review)
             except (ValueError, OSError, RuntimeError) as error:
                 self.status.setText(str(error)[:400])
@@ -304,7 +305,7 @@ class AccountBrowserPanel(QWidget):
         if provider:
             from .delivery_verification import account_url
             try:
-                scope = provider()
+                scope = deepcopy(provider())
                 if scope['account'] != account:
                     raise ValueError('The delivery belongs to another account.')
                 valid = []

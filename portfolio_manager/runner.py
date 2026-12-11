@@ -350,6 +350,12 @@ class OfficialExecutor:
                      'Read any listed interrupted drafts as unverified context before continuing. Save result.md and any permitted draft. Independently check the result of a reported manual step using '
                      'the evidence available in this workspace. Report an unmet criterion or owner dependency truthfully.',
         }, ensure_ascii=False)
+        if (task.get('verification') or {}).get('kind') == 'public_target':
+            prompt += '\nApproved public destination: ' + json.dumps(task['verification']['target'], ensure_ascii=False)
+            prompt += ('\nPrepare the actual required release or marketing material. Use only authorized owner-shared actions. '
+                       'If publication requires login, payment, submission or approval, report kind=owner and the exact dependency. '
+                       'Only after a real public result exists, return kind=result with summary JSON {"url":"exact public result URL"}. '
+                       'Never report a draft, upload acknowledgment, preview, homepage, or fabricated URL as published.')
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt += '\nAn owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
@@ -359,6 +365,34 @@ class OfficialExecutor:
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
         restricted.image_inputs = image_inputs(work.get('attachments', []))
         return self._turn(config, prompt, restricted, cancelled, emit, save_session)
+
+    def verify_public_result(self, claim, workspace, response, cancelled, emit, save_session):
+        from .public_execution import verify_result
+        # A fresh research-only runtime receives public context and the proposed
+        # URL, never the owner's attachments, private account data or browser token.
+        directory = _ensure_private_dir(workspace.run_dir / 'public-review', workspace.run_dir)
+        (directory / 'AGENTS.md').write_text('Independent public evidence review only.\n', encoding='utf-8')
+        staged = SimpleNamespace(root=directory, run_dir=directory, repo=workspace.repo)
+        # Use a unique runtime name for simultaneous independent reviews.
+        staged.run_dir = _ensure_private_dir(directory / uuid.uuid4().hex, directory)
+        (staged.run_dir / 'AGENTS.md').write_text('Independent public evidence review only.\n', encoding='utf-8')
+        work = claim.get('work_options', {})
+        meta, _ = parse_project((workspace.root / 'PROJECT.md').read_text(encoding='utf-8'), 'PROJECT.md')
+        claim = {**claim, 'public_project_title': meta['title']}
+
+        def turn(prompt, observe):
+            with self.session(staged, cancelled) as config:
+                if work.get('model_choice'):
+                    config.model = work['model_choice']
+                if work.get('effort'):
+                    config.reasoning_effort = work['effort']
+                codex = Codex(config, research=True)
+                def relay(event, value):
+                    observe(event, value)
+                    emit(event, value)
+                return codex.run({}, prompt, SimpleNamespace(paths=()), cancelled, relay, lambda _: None)
+
+        return verify_result(claim, response, turn, workspace.run_dir)
 
     def run_development(self, claim, workspace, verifier, cancelled, emit, save_session):
         """Run an explicitly host-scoped task and return private verification evidence."""
@@ -656,7 +690,8 @@ class Supervisor:
             if not verification and (task.get('provisional') or task.get('id') == 'next-action'):
                 verification = {'kind': 'artifact', 'name': 'result.md'}
             development = isinstance(verification, dict) and verification.get('kind') == 'development'
-            if not development and (not isinstance(verification, dict) or verification.get('kind') != 'artifact' or
+            public_target = isinstance(verification, dict) and verification.get('kind') == 'public_target'
+            if not development and not public_target and (not isinstance(verification, dict) or verification.get('kind') != 'artifact' or
                                     verification.get('name') not in DRAFTS):
                 raise VerificationRequired('This milestone needs a verification method the worker does not support.')
             handlers = {}
@@ -799,6 +834,16 @@ class Supervisor:
                     worker_id, lease, outcome='blocked', session_ref=session_ref, evidence=development_evidence,
                     summary='Verified development candidate awaiting review and integration: '
                             + development_evidence['path'] + ' SHA-256 ' + development_evidence['sha256'])
+                return True
+            if public_target:
+                self._describe(worker_id, 'working', 'Independently verifying the exact public result')
+                evidence = self.executor.verify_public_result(claim, workspace, response, cancelled, record_usage, save_session)
+                if cancelled.is_set() or stop.is_set():
+                    raise InterruptedError('Stopped before public result acceptance.')
+                self.coordinator.finish(worker_id, lease, outcome='completed', evidence=evidence,
+                                        summary='Independently verified the exact approved public result.', session_ref=session_ref)
+                if self.coordinator.advance_public_phase(claim['project_id']):
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
                 return True
             evidence = self.coordinator.guard_lease(
                 worker_id, lease, lambda _claim: workspace.evidence(verification['name']))

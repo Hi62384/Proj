@@ -275,6 +275,18 @@ class Coordinator:
             validate_model_settings(model, effort)
             attachments = prepare_attachments(self, work_options.get('attachments', []))
             integrated_build = work_options.get('canonical_build', False)
+            public_targets = work_options.get('public_targets', False)
+            if public_targets:
+                from .public_execution import validate_targets, PHASE_KEYS
+                from .project_lifecycle import project_phase
+                from .project_update import validate_verified_research
+                from business_portfolio.tools.income_models import PRODUCT, income_model
+                record_file = _safe_path(self.niches, self.portfolio / record['path'])
+                metadata, body = build_browser.parse_project(record_file.read_text(encoding='utf-8'), str(record_file))
+                if phase not in PHASE_KEYS or project_phase(metadata) != phase or income_model(metadata) != PRODUCT:
+                    raise CoordinatorError('Public target work requires the approved product execution phase.')
+                validate_verified_research(metadata, metadata, body)
+                targets = validate_targets(metadata.get('execution_targets'))[PHASE_KEYS[phase]]
             if integrated_build:
                 from .development import DevelopmentScope, DevelopmentError, project_work_owner
                 from .project_lifecycle import project_phase
@@ -334,6 +346,32 @@ class Coordinator:
                 elif not any(row['status'] == 'queued' and row['verification']
                              and json.loads(row['verification']).get('kind') == 'development' for row in previous):
                     raise CoordinatorError('The existing project plan requires review before another executable build.')
+            if work_options is not None and public_targets:
+                if _digest(record_file) != record['content_sha256'] or self._unreconciled_effect(db, project_id):
+                    raise CoordinatorError('Reconcile the changed project or external action before continuing.')
+                previous = self._tasks(db, project_id)
+                plans = []
+                for index, target in enumerate(targets, 1):
+                    ident = f'{PHASE_KEYS[phase]}-{index:02d}'
+                    plans.append(dict(id=ident, title=f"{PHASE_KEYS[phase].title()}: {target['platform']}",
+                                      criteria=target['criteria'], weight=1, depends_on=[],
+                                      verification=dict(kind='public_target', phase=phase, target=target,
+                                                        record_sha256=record['content_sha256'])))
+                if previous and all(row['provisional'] and row['status'] in {'queued', 'blocked', 'completed'} for row in previous):
+                    for row in previous:
+                        self._log(db, 'prior_checkpoint', _json(self._task(row)), project_id=project_id)
+                    db.execute('DELETE FROM tasks WHERE project_id=?', (project_id,))
+                    previous = []
+                if not previous:
+                    for position, plan in enumerate(plans):
+                        self._insert_task(db, project_id, position, plan)
+                elif ({row['id']: self._task(row)['verification'] for row in previous}
+                      != {plan['id']: plan['verification'] for plan in plans}):
+                    raise CoordinatorError('Existing milestones do not match the approved public target plan. Reconcile them first.')
+                elif any(row['status'] in {'working', 'waiting', 'reconcile'} for row in previous):
+                    raise CoordinatorError('Resolve the pending owner action or reconciliation first.')
+                else:
+                    db.execute("UPDATE tasks SET status='queued',updated_at=? WHERE project_id=? AND status='blocked'", (time.time(), project_id))
             worker_id = uuid4().hex
             db.execute('INSERT INTO workers VALUES (?,?,?,?,?,?,?,NULL)',
                        (worker_id, folder, kind, label, 'running', session_ref, time.time()))
@@ -778,7 +816,7 @@ class Coordinator:
             return {'record_path': lease['record_path'], 'record_sha256': digest}
 
     def _verify_evidence(self, project_id, evidence, task=None):
-        if not isinstance(evidence, dict) or evidence.get('kind') not in {'verified_artifact', 'passed_test'}:
+        if not isinstance(evidence, dict) or evidence.get('kind') not in {'verified_artifact', 'passed_test', 'verified_public_target'}:
             raise CoordinatorError('Completion requires an artifact or test result verified by the host')
         name = _text(evidence.get('path'), 'evidence path', 600)
         expected = evidence.get('sha256')
@@ -800,8 +838,19 @@ class Coordinator:
                 raise CoordinatorError('Completion evidence is missing or has changed')
         except OSError as exc:
             raise CoordinatorError('Completion evidence is unavailable') from exc
+        if evidence['kind'] == 'verified_public_target' and (not task or (task.get('verification') or {}).get('kind') != 'public_target'):
+            raise CoordinatorError('Public evidence is restricted to an approved public milestone.')
         if task and task.get('verification'):
             rule = task['verification']
+            if rule.get('kind') == 'public_target':
+                from .public_execution import read_receipt
+                if evidence['kind'] != 'verified_public_target' or resolved.name != 'verified-public-target.json' or scope != self.db_path.parent / 'worker-runs' / project_id:
+                    raise CoordinatorError('Public completion needs independent host-generated evidence.')
+                read_receipt(resolved, project_id, task)
+                records, _ = self._catalog()
+                if not records.get(project_id) or records[project_id]['content_sha256'] != rule['record_sha256']:
+                    raise CoordinatorError('The approved project changed after public verification.')
+                return dict(kind=evidence['kind'], path=name, sha256=expected, verified_at=time.time())
             if rule.get('kind') == 'development':
                 if evidence.get('kind') != 'passed_test' or type(evidence.get('tests_run')) is not int or evidence['tests_run'] < 1:
                     raise CoordinatorError('Development completion requires a successful sandbox check')
@@ -950,6 +999,8 @@ class Coordinator:
                 if isinstance(evidence, dict) and evidence.get('independent_review'):
                     if current['work_options'].get('phase') != 'working_phase_2' or task_id != 'integrated-build':
                         raise CoordinatorError('Automated build acceptance requires an integrated Phase 2 lease.')
+                if isinstance(evidence, dict) and evidence.get('kind') == 'verified_public_target' and current['work_options'].get('phase') != (current['task']['verification'] or {}).get('phase'):
+                    raise CoordinatorError('The public milestone is outside this worker’s approved phase.')
                 verified = self._verify_evidence(pid, evidence, current['task'])
             elif outcome == 'blocked' and evidence is not None:
                 task = self._claim_info(db, lease)['task']
@@ -1019,6 +1070,74 @@ class Coordinator:
             db.execute('DELETE FROM tasks WHERE project_id=? AND id=?', (project_id, task['id']))
             db.execute('DELETE FROM task_timeout_retries WHERE project_id=? AND task_id=?', (project_id, task['id']))
             return True
+
+    def advance_public_phase(self, project_id):
+        """Advance only when every exact approved public target has valid evidence."""
+        from .public_execution import PHASE_KEYS, validate_targets, read_receipt
+        from .project_lifecycle import set_phase, project_phase
+        from business_portfolio.tools.income_models import PRODUCT, income_model
+        records, _ = self._catalog()
+        record = records.get(project_id)
+        if not record:
+            return False
+        path = _safe_path(self.niches, self.portfolio / record['path'])
+        meta, _ = build_browser.parse_project(path.read_text(encoding='utf-8'), str(path))
+        phase = project_phase(meta)
+        if phase not in PHASE_KEYS or income_model(meta) != PRODUCT or not meta.get('execution_targets'):
+            return False
+        targets = validate_targets(meta['execution_targets'])
+        with self._database(write=True) as db:
+            control = self._control(db)
+            if control['stopped'] or control['emergency'] or self._unreconciled_effect(db, project_id):
+                return False
+            if db.execute('SELECT 1 FROM leases WHERE project_id=?', (project_id,)).fetchone():
+                return False
+            rows = self._tasks(db, project_id)
+            tasks = [self._task(row) for row in rows]
+            # Recover an interrupted Phase 3 archive from the exact canonical evidence marker.
+            if phase == 'working_phase_4' and tasks and all(
+                    (t.get('verification') or {}).get('phase') == 'working_phase_3' for t in tasks):
+                old = meta.get('verified_public_results', {}).get('release', [])
+                if old and [t['evidence']['sha256'] for t in tasks if t['evidence']] == [r['sha256'] for r in old]:
+                    for task in tasks:
+                        self._log(db, 'prior_checkpoint', _json(task), project_id=project_id)
+                    db.execute('DELETE FROM tasks WHERE project_id=?', (project_id,))
+                    return True
+                return False
+            expected = targets[PHASE_KEYS[phase]]
+            if len(tasks) != len(expected) or any(row['status'] != 'completed' for row in rows):
+                return False
+            evidence = []
+            for row, task, target in zip(rows, tasks, expected):
+                rule = task.get('verification') or {}
+                if rule.get('kind') != 'public_target' or rule.get('target') != target or rule.get('phase') != phase:
+                    return False
+                if not self._evidence_valid(project_id, row):
+                    return False
+                receipt = read_receipt(task['evidence']['path'], project_id, task)
+                evidence.append(dict(platform=target['platform'], url=receipt['url'],
+                                     sha256=task['evidence']['sha256'], checked_at=receipt['checked_at']))
+            marker = 'Independently verified all ' + PHASE_KEYS[phase] + ' targets: ' + '; '.join(
+                r['platform'] + ' ' + r['url'] for r in evidence)
+            if phase == 'working_phase_3':
+                set_phase(self.repo, path, 'working_phase_4', actor='codex', evidence=marker,
+                          expected_sha256=record['content_sha256'], verified_public_results=evidence)
+                for task in tasks:
+                    self._log(db, 'prior_checkpoint', _json(task), project_id=project_id)
+                db.execute('DELETE FROM tasks WHERE project_id=?', (project_id,))
+                return True
+            release = meta.get('verified_public_results', {}).get('release', [])
+            if [r.get('platform') for r in release] != [t['platform'] for t in targets['release']]:
+                raise CoordinatorError('Complete independently verified release targets before finishing marketing.')
+        # Account-owned completion writes the account database. Never hold a
+        # second SQLite write transaction across that operation. All tasks are
+        # completed, so no claim can run; the canonical record CAS prevents replay.
+        from .accounts import Accounts
+        set_phase(self.repo, path, 'complete', actor='codex', evidence=marker,
+                  description=meta['title'], sale_urls=[r['url'] for r in release],
+                  marketing_urls=[r['url'] for r in evidence], accounts=Accounts(self),
+                  expected_sha256=record['content_sha256'], verified_public_results=evidence)
+        return True
 
     @staticmethod
     def _request(row):

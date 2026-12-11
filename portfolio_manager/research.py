@@ -268,6 +268,12 @@ class ResearchJobs:
                                 items.append('Franchise: ' + item['title'] + ref + parent + ' · ' + item['purpose'])
                                 for project in item['projects']:
                                     items.append('  Starter project: ' + project['title'] + ' · CAD ' + project['cost_cad'])
+                        for candidate in parsed.get('candidates', []):
+                            projects = [candidate.get('project', {})] if candidate.get('kind') == 'project' else candidate.get('projects', [])
+                            for project in projects:
+                                for phase, targets in (project.get('execution_targets') or {}).items():
+                                    for target in targets:
+                                        items.append(f"{project['title']} · {phase}: {target['platform']} ({target['host']}) — {target['criteria']}")
                         for update in parsed.get('priority_updates', []):
                             items.append('Priority: ' + update['project_id'] + ' · ' + update['before'] + ' → ' + update['after'])
                         if items:
@@ -581,6 +587,8 @@ class ResearchJobs:
                     'estimated_effort_hours (positive number or null when unknown; total initial effort, not calendar time), '
                     'cost_cad (decimal string), priority (P1/P2/P3), '
                     'platforms (string list), checks (phase_1, phase_2 and phase_3 all approved after verification). '
+                    'For public products include execution_targets: {release: [{platform, host, criteria}], marketing: [{platform, host, criteria}]}. '
+                    'Enumerate every independently accepted public destination in its appropriate phase. Use exact public DNS domains and measurable acceptance criteria; never invent published links. '
                     'In each project body explain the deadline basis, estimated effort, external dates, dependencies, '
                     'resource availability, priority, and existing commitments where known. Clearly identify unknowns '
                     'and treat the date as a planning estimate, not a verified external deadline. '
@@ -641,6 +649,7 @@ class ResearchJobs:
             'For the structured response, set kind=result and put the complete Markdown record in summary. '
             'For a no-go or unavailable research, set kind=owner and provide the detailed findings in summary. '
             'For a GO verification include the verified transport marker and the exact original hash. '
+            'For public products include metadata execution_targets with release and marketing arrays of {platform, host, criteria}; enumerate every accepted destination, exact DNS domain, concrete criteria. '
             'Only public facts and approved record information belong in the output.'
         )
         return text + '\n\n' + directive + '\n\n' + json.dumps(context, ensure_ascii=False)

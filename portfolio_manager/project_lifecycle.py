@@ -225,7 +225,7 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
               marketing_urls=(), other_urls=(), actor: str = "user",
               evidence: str | None = None, title: str | None = None,
               outcome_evidence: str | None = None, accounts=None,
-              expected_sha256: str | None = None) -> dict:
+              expected_sha256: str | None = None, verified_public_results=None) -> dict:
     """Apply one handoff; execution transitions belong to the Codex work prompt.
 
     ``actor`` identifies the caller for the audit trail, not an authorization
@@ -283,6 +283,18 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 str(meta.get("title", "")).strip().lower() == "empty project"):
             raise ValueError("Phase 2 must assign an appropriate product name before release." if model == PRODUCT else
                              "Phase 2 must assign an appropriate opportunity name before execution.")
+        if verified_public_results is not None:
+            from .public_execution import validate_targets, PHASE_KEYS, public_url
+            if actor != 'codex' or not advancing or old not in PHASE_KEYS:
+                raise ValueError('Public result records require a verified execution handoff.')
+            targets = validate_targets(meta.get('execution_targets'))[PHASE_KEYS[old]]
+            if len(targets) != len(verified_public_results):
+                raise ValueError('Every accepted target requires a verified result.')
+            for target, result in zip(targets, verified_public_results):
+                if result.get('platform') != target['platform'] or not re.fullmatch(r'[0-9a-f]{64}', result.get('sha256', '')):
+                    raise ValueError('Public result does not match the approved target.')
+                public_url(result['url'], target)
+            meta.setdefault('verified_public_results', {})[PHASE_KEYS[old]] = verified_public_results
         completion = repo / "business_portfolio" / "completed_projects" / (meta["id"] + ".json")
         if completion.parent.exists() and (not completion.parent.is_dir() or linked_input(completion.parent)):
             raise ValueError('Completion storage is unsafe.')

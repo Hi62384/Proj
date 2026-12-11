@@ -1223,7 +1223,13 @@ class WorkspaceWindow(QMainWindow):
     def _open_delivery_browser(self, provider):
         try:
             scope = provider()
-            if self.select(scope['account'].replace('-', ':', 1)):
+            if scope['account'].startswith('project-'):
+                # Keep the standalone project selected and isolate its browser
+                # profile from all franchise accounts.
+                self.account_browser_panel.set_account(scope['account'])
+                self.account_browser_panel.set_delivery_context(provider)
+                self._open_detail_tab('browser')
+            elif self.select(scope['account'].replace('-', ':', 1)):
                 self.account_browser_panel.set_delivery_context(provider)
                 self._open_detail_tab('browser')
         except (ValueError, OSError, RuntimeError) as error:
@@ -2084,7 +2090,14 @@ class WorkspaceWindow(QMainWindow):
         self.conversation_panel.set_single_project(bool(self._current_project(selection)))
         self.conversation_panel.set_selection(selection)
         self.communications_panel.set_account(account_selection_id(selection))
-        self.account_browser_panel.set_account(account_selection_id(selection))
+        browser_account = account_selection_id(selection)
+        current = self._current_project(selection)
+        if not browser_account and current and current[3] in {'working_phase_3', 'working_phase_4'}:
+            from .delivery_context import delivery_profile
+            candidate = delivery_profile(self.host.coordinator, current[2]['id'])
+            if candidate and candidate.startswith('project-'):
+                browser_account = candidate
+        self.account_browser_panel.set_account(browser_account)
         self.private_project_panel.set_project(private_project_id(selection))
         self._focus_tree(selection)
         self._preview(selection)

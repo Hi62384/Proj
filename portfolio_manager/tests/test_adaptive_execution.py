@@ -148,6 +148,32 @@ class AdaptiveExecutionTests(unittest.TestCase):
         self.run_phase()
         self.assertEqual(self.phase(),PHASES[1])
 
+    def test_standalone_delivery_profile_is_project_scoped(self):
+        from portfolio_manager.accounts import Accounts
+        from portfolio_manager.account_browsers import AccountBrowsers
+        from portfolio_manager.delivery_context import delivery_profile, project_delivery_context
+        browsers = AccountBrowsers(Accounts(self.manager))
+        self.addCleanup(browsers.close)
+        self.assertIsNone(delivery_profile(self.manager, self.pid))
+        self.run_phase()
+        profile = 'project-' + self.pid
+        self.assertEqual(delivery_profile(self.manager, self.pid), profile)
+        self.assertTrue(browsers._valid_profile(profile))
+        self.assertFalse(browsers._valid_profile('project-NOT-999'))
+        host = SimpleNamespace(coordinator=self.manager, repo=self.repo,
+                               project_work=SimpleNamespace(_project=lambda _: (
+                                   self.path, parse_project(self.path.read_text(encoding='utf-8'))[0])))
+        scope = project_delivery_context(host, str(self.path))
+        self.assertEqual(scope['account'], profile)
+        self.assertEqual([f['name'] for f in scope['files']], ['deliverables/sample.md'])
+        with self.assertRaisesRegex(ValueError, 'approved project delivery'):
+            browsers.send_form(profile, 'a'*32)
+        with self.assertRaisesRegex(ValueError, 'approved project delivery'):
+            browsers.send_upload(profile, 'a'*32)
+        (artifact_root(self.manager,self.pid)/'deliverables/sample.md').write_text('Changed', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            project_delivery_context(host, str(self.path))
+
     def test_changed_prior_output_blocks_later_delivery(self):
         self.run_phase()
         root=artifact_root(self.manager,self.pid)

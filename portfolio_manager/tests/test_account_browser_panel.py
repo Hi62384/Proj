@@ -27,6 +27,33 @@ class AccountBrowserPanelTests(unittest.TestCase):
             app.processEvents()
 
 
+    def test_scoped_form_review_revalidates_scope_and_destination(self):
+        app = QApplication.instance() or QApplication([])
+        browsers = Mock()
+        panel = AccountBrowserPanel(browsers)
+        panel.account = 'project-DEMO-001'
+        scope = dict(account=panel.account, title='Release', binding={'milestone': 'release-01'},
+                     target=dict(mode='public', platform='Example', host='example.test', criteria='Published'),
+                     files=[])
+        review = dict(form_review='a'*32, destination='https://example.test/publish',
+                      label='Publish', fields=[dict(name='title', value='Fixture')])
+        try:
+            with patch.object(panel, 'refresh'), patch.object(panel, '_start') as start:
+                panel.set_delivery_context(lambda: scope.copy())
+                with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Accepted):
+                    panel._confirm_form(dict(review, destination='https://other.test/publish'))
+                    start.assert_not_called()
+                    panel._confirm_form(review)
+                    start.assert_called_once()
+                    authorize = start.call_args.kwargs['authorize']
+                    authorize()
+                    scope['binding'] = {'milestone': 'release-02'}
+                    with self.assertRaisesRegex(ValueError, 'delivery changed'):
+                        authorize()
+        finally:
+            panel.deleteLater()
+            app.processEvents()
+
     def test_scoped_delivery_uses_verified_file_and_rejects_changed_review(self):
         app = QApplication.instance() or QApplication([])
         browsers = Mock()

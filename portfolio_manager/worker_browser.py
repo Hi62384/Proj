@@ -5,7 +5,6 @@ from collections import OrderedDict
 from threading import Lock
 from uuid import uuid4
 
-from business_portfolio.tools.project_ownership import account_owner
 
 
 TOOL_NAME = 'portfolio_account_browser'
@@ -37,9 +36,8 @@ class WorkerBrowser:
         self._downloads_lock = Lock()
 
     def owner(self, project):
-        records, _ = self.coordinator._catalog()
-        record = records.get(project)
-        return account_owner(record, records) if record else None
+        from .delivery_context import delivery_profile
+        return delivery_profile(self.coordinator, project)
 
     def available(self, project):
         if self.coordinator.db_path.is_relative_to(self.coordinator.repo):

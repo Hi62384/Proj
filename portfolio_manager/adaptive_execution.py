@@ -83,7 +83,7 @@ class AdaptiveExecutor:
     def run(self, claim, stop, emit, save_session):
         from .runner import _ensure_private_dir, _text, SENSITIVE_TEXT
         from business_portfolio.tools.build_browser import parse_project
-        from business_portfolio.tools.project_ownership import account_owner
+        from .delivery_context import delivery_profile
         project_id, task = claim['project_id'], claim['task']
         rule, work = task['verification'], claim['work_options']
         spec = rule['spec']
@@ -107,7 +107,7 @@ class AdaptiveExecutor:
                         record_sha256=rule['record_sha256'], spec=spec, inputs=inputs, outputs={})
         if spec['kind'] == 'delivery':
             records, _ = self.coordinator._catalog()
-            owner = account_owner(records[project_id], records)
+            owner = delivery_profile(self.coordinator, project_id, records=records)
             if not self.delivery_verifier:
                 raise ValueError('An independent delivery verifier is unavailable.')
             evidence['delivery'] = self.delivery_verifier.verify(

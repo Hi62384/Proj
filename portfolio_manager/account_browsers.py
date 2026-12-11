@@ -100,7 +100,7 @@ class ReadOnlyNetworkBrowser(Browser):
             raise Denied('The form changed. Inspect and review it again.')
         self.observation = None
         return staged.send(command['coordinator'], command['account'], self.permissions,
-                           self.context.cookies([staged.target['url']]))
+                           self.context.cookies([staged.target['url']]), authorize=command.get('authorize'))
 
     def save_link(self, command):
         if self.preparing or not self.page or not self.observation:
@@ -242,6 +242,16 @@ class AccountBrowsers:
         self._lock = RLock()
         self._sessions = {}
         self._closed = False
+
+    def _valid_profile(self, account):
+        if not isinstance(account, str):
+            return False
+        if re.fullmatch(r'account-[a-f0-9]{32}', account):
+            return self.accounts.get(account) is not None
+        if account.startswith('project-'):
+            from .delivery_context import delivery_profile
+            return delivery_profile(self.coordinator, account[len('project-'):]) == account
+        return False
 
     def _collect_closed(self):
         for key, session in list(self._sessions.items()):
@@ -459,8 +469,7 @@ class AccountBrowsers:
             return bool(session and session.agent_preparing and session.browser.preparing)
 
     def download_folder(self, account):
-        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                or self.accounts.get(account) is None):
+        if not self._valid_profile(account):
             raise ValueError('Select an ongoing account to see its downloads.')
         root = self.coordinator.db_path.parent
         if root.is_relative_to(self.coordinator.repo):
@@ -482,15 +491,19 @@ class AccountBrowsers:
             raise ValueError('Choose a submit control from the inspected form.')
         return self._submit(account, {'operation': 'stage_form', 'observation': observation, 'element': element})
 
-    def send_form(self, account, review):
+    def send_form(self, account, review, *, authorize=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the form before submitting it.')
+        if isinstance(account, str) and account.startswith('project-') and authorize is None:
+            raise ValueError('Review the approved project delivery before submitting.')
         return self._submit(account, {'operation': 'send_form', 'review': review, 'account': account,
-                                      'coordinator': self.coordinator})
+                                      'coordinator': self.coordinator, 'authorize': authorize})
 
     def send_upload(self, account, review, *, authorize=None, retry_of=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the attachment before sending it.')
+        if isinstance(account, str) and account.startswith('project-') and authorize is None:
+            raise ValueError('Review the approved project delivery before uploading.')
         return self._submit(account, {'operation': 'send_upload', 'review': review, 'account': account,
                                       'coordinator': self.coordinator, 'authorize': authorize, 'retry_of': retry_of})
 
@@ -504,16 +517,14 @@ class AccountBrowsers:
             return session.upload_targets if session and self.status(account) == 'open' else ()
 
     def upload_history(self, account):
-        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                or self.accounts.get(account) is None):
+        if not self._valid_profile(account):
             raise ValueError('Select an ongoing account to see its upload history.')
         if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
             raise ValueError('Account upload history requires private controller state.')
         return upload_history(self.coordinator, account)
 
     def form_history(self, account):
-        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                or self.accounts.get(account) is None):
+        if not self._valid_profile(account):
             raise ValueError('Select an ongoing account to see its form history.')
         if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
             raise ValueError('Account form history requires private controller state.')
@@ -539,6 +550,8 @@ class AccountBrowsers:
                 raise ValueError('Resume Portfolio Manager before opening account browser work.')
             self._collect_closed()
             session = self._sessions.get(account)
+            if isinstance(account, str) and account.startswith('project-') and not self._valid_profile(account):
+                raise ValueError('The standalone project delivery scope is no longer active.')
             if session is not None:
                 if agent_token is not None and self.agent_share_token(account) != agent_token:
                     raise ValueError('This account browser is no longer shared with its project worker.')
@@ -553,9 +566,8 @@ class AccountBrowsers:
             if session is None:
                 if url is None:
                     raise ValueError('Open a page in this account browser first.')
-                if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                        or self.accounts.get(account) is None):
-                    raise ValueError('Select an ongoing account to open its browser.')
+                if not self._valid_profile(account):
+                    raise ValueError('Select an active delivery project or ongoing account to open its browser.')
                 maximum = self.resources.snapshot()['effective_browsers'] if self.resources else self.maximum
                 if len(self._sessions) >= maximum:
                     raise ValueError(f'The account browser limit is {maximum}. Close an account browser to free a slot.')

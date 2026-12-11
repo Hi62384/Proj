@@ -231,6 +231,17 @@ class AccountBrowserPanel(QWidget):
 
     def _confirm_form(self, review):
         account = self.account
+        provider = self.delivery_context
+        authorize = None
+        if provider:
+            from .delivery_context import verify_form_scope
+            try:
+                expected = provider()
+                verify_form_scope(provider, account, expected, review)
+            except (ValueError, OSError, RuntimeError) as error:
+                self.status.setText(str(error)[:400])
+                return
+            authorize = lambda: verify_form_scope(provider, account, expected, review)
         dialog = QDialog(self)
         dialog.setWindowTitle('Review form submission')
         dialog.resize(620, 480)
@@ -253,8 +264,16 @@ class AccountBrowserPanel(QWidget):
         layout.addWidget(buttons)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         dialog.deleteLater()
-        if accepted and self.account == account:
-            self._start(self.browsers.send_form, review['form_review'])
+        if accepted and self.account == account and self.delivery_context is provider:
+            if authorize:
+                try:
+                    authorize()
+                except (ValueError, OSError, RuntimeError) as error:
+                    self.status.setText(str(error)[:400])
+                    return
+                self._start(self.browsers.send_form, review['form_review'], authorize=authorize)
+            else:
+                self._start(self.browsers.send_form, review['form_review'])
         else:
             self.status.setText('Form submission cancelled.')
 
@@ -313,6 +332,9 @@ class AccountBrowserPanel(QWidget):
         chosen = None
         if scope:
             names = [item['name'] for item in scope['files']]
+            if not names:
+                self.status.setText('No independently verified uploadable files are available for this target.')
+                return
             label, accepted = QInputDialog.getItem(self, 'Verified deliverables', 'Choose an independently verified file.', names, editable=False)
             if not accepted:
                 return
@@ -321,7 +343,7 @@ class AccountBrowserPanel(QWidget):
         else:
             path, _ = QFileDialog.getOpenFileName(self, 'Choose the file to review for upload')
         if path and account == self.account and observation == self.observation and provider is self.delivery_context:
-            self.scoped_upload = (provider, account, chosen) if chosen else None
+            self.scoped_upload = (provider, account, chosen, scope) if chosen else None
             self._start(self.browsers.stage_upload, observation, target['element'], path)
 
     def _approve_upload(self):
@@ -335,7 +357,7 @@ class AccountBrowserPanel(QWidget):
             try:
                 if not scoped or scoped[0] is not self.delivery_context:
                     raise ValueError('Prepare the verified deliverable again.')
-                verify_upload_scope(*scoped, pending)
+                verify_upload_scope(*scoped[:3], pending, expected=scoped[3])
             except (ValueError, OSError, RuntimeError) as error:
                 self.pending_upload = self.scoped_upload = None
                 self.status.setText(str(error))
@@ -343,7 +365,7 @@ class AccountBrowserPanel(QWidget):
                 return
             # This callback runs on the browser worker, using immutable review
             # data and host records, never Qt widgets or a model grant.
-            authorize = lambda: verify_upload_scope(*scoped, pending)
+            authorize = lambda: verify_upload_scope(*scoped[:3], pending, expected=scoped[3])
         dialog = QMessageBox(self)
         dialog.setWindowTitle('Approve account file upload')
         dialog.setTextFormat(Qt.TextFormat.PlainText)
@@ -451,7 +473,7 @@ class AccountBrowserPanel(QWidget):
                 from .delivery_context import verify_upload_scope
                 if not self.scoped_upload or self.scoped_upload[0] is not self.delivery_context:
                     raise ValueError('Prepare a verified deliverable for this scope.')
-                verify_upload_scope(*self.scoped_upload, result)
+                verify_upload_scope(*self.scoped_upload[:3], result, expected=self.scoped_upload[3])
             self.pending_upload = result
             self.status.setText(f"{result['file']} is ready. Open the menu and choose Review and upload…")
             return

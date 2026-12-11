@@ -55,7 +55,7 @@ def verify_delivery(*, identity, target, title, manifest, criteria, instructions
     observed = None
     if target['mode'] == 'account':
         if inspect is None:
-            raise ValueError('Open the owning franchise browser at the actual delivery receipt and share that page.')
+            raise ValueError('Open the project or owning franchise browser at the actual delivery receipt and share that page.')
         page = inspect()
         if not isinstance(page, dict) or not page.get('observation') or not isinstance(page.get('text'), str):
             raise ValueError('The shared account page has no inspectable delivery evidence.')
@@ -150,7 +150,7 @@ class DeliveryVerifier:
         if target['mode'] == 'account':
             token = self.browsers.agent_share_token(account) if account else None
             if not token:
-                raise ValueError('Open the owning franchise browser at the delivery result, enable sharing, then Resume Work.')
+                raise ValueError('Open the project or owning franchise browser at the delivery result, enable sharing, then Resume Work.')
             def inspected():
                 if stop.is_set() or self.browsers.agent_share_token(account) != token:
                     raise InterruptedError('Account page sharing stopped.')
@@ -158,7 +158,7 @@ class DeliveryVerifier:
                 if stop.is_set() or self.browsers.agent_share_token(account) != token:
                     raise InterruptedError('Account page sharing stopped.')
                 return page
-        usage = self.finances.usage_recorder(account.replace('-', ':', 1)) if self.finances and account else None
+        usage = self.finances.usage_recorder(account.replace('-', ':', 1)) if self.finances and account and account.startswith('account-') else None
         def turn(prompt, observe, private):
             def emit(event, value):
                 observe(event, value)

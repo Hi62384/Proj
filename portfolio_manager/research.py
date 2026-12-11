@@ -152,7 +152,7 @@ class ResearchJobs:
         validate_verified_research(meta, meta, body)
         if len(raw) > 350000 or SENSITIVE_TEXT.search(raw.decode('utf-8')):
             raise ValueError('Project research exceeds public review limits or contains protected data.')
-        request = dict(plan_upgrade=True, raw=raw.decode('utf-8'), hash=hashlib.sha256(raw).hexdigest(),
+        request = dict(plan_upgrade=True, project_id=meta['id'], raw=raw.decode('utf-8'), hash=hashlib.sha256(raw).hexdigest(),
                        budget=budget, days=days, instructions=instructions.strip(),
                        model=income_model(meta), niche=meta['niche_path'], model_choice=model_choice, effort=effort)
         return self._start(path.relative_to(self.repo).as_posix(), request, attachments=attachments)
@@ -314,6 +314,17 @@ class ResearchJobs:
                                 attachment_names=request.get('attachment_names', [])))
         return history
 
+    def full_proposal(self, selection, ident):
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT request,report,draft,evidence_a,evidence_b FROM portfolio_research WHERE id=? AND scope=?',
+                             (ident,selection)).fetchone()
+        if not row or not json.loads(row['request']).get('approval_required'):
+            raise ValueError('This is not an available creation proposal.')
+        sections = ['## Independent verification\n\n' + (row['report'] or ''),
+                    '## Initial research\n\n' + (row['draft'] or ''),
+                    '## Opened evidence\n\n' + (row['evidence_a'] or '[]') + '\n' + (row['evidence_b'] or '[]')]
+        return '\n\n'.join(sections)
+
     def decide_creation(self, selection, ident, approve):
         """Approve or reject exactly the verified proposal shown to the owner."""
         if approve and _stopped(self.coordinator):
@@ -361,6 +372,12 @@ class ResearchJobs:
                                    OR (stage='apply' AND status IN ('interrupted','failed')))""", (selection,)).fetchone()
             if active:
                 raise ValueError('Research is already running for this workspace.')
+            if request.get('plan_upgrade'):
+                project_id = request['project_id']
+                if (db.execute('SELECT 1 FROM leases WHERE project_id=?',(project_id,)).fetchone()
+                        or db.execute("""SELECT 1 FROM worker_targets t JOIN workers w ON w.id=t.worker_id
+                            WHERE t.project_id=? AND w.state='running'""",(project_id,)).fetchone()):
+                    raise ValueError('Stop active project work before migrating its plan.')
             db.execute("""INSERT INTO portfolio_research(id,scope,request,status,stage,detail,updated_at)
                           VALUES (?,?,?,'queued','1a',?,?)""",
                        (ident, selection, json.dumps(request), 'Waiting for research capacity.', _now()))
@@ -898,8 +915,11 @@ class ResearchJobs:
         if row['stage'] == 'apply':
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Stopped before plan installation.')
-            install_migrated_plan(self.repo, row['scope'], row['report'],
-                                  expected_sha256=request['hash'], run_id=ident)
+            with self.coordinator._database(write=True) as db:
+                if db.execute('SELECT 1 FROM leases WHERE project_id=?',(meta['id'],)).fetchone():
+                    raise ValueError('Stop active work before migrating the execution plan.')
+                install_migrated_plan(self.repo, row['scope'], row['report'],
+                                      expected_sha256=request['hash'], run_id=ident)
             self._update(ident, status='complete', detail='Verified execution plan installed. Resume Work.')
             return
         draft = row['draft']

@@ -340,6 +340,7 @@ class OfficialExecutor:
             'owner_responses': responses,
             'current_project_phase': work.get('phase'),
             'owner_work_instructions': work.get('instructions', ''),
+            'prior_work': work.get('prior_work', []),
             'attachments': attachment_context(work.get('attachments', [])),
             'interrupted_drafts': sorted(name for name in workspace.paths if name.startswith('interrupted-')),
             'account_upload_forms': claim.get('account_upload_forms', []),
@@ -418,6 +419,7 @@ class OfficialExecutor:
         work = claim.get('work_options', {})
         prompt_data.update(current_project_phase=work.get('phase'),
                            owner_work_instructions=work.get('instructions', ''),
+                           prior_work=work.get('prior_work', []),
                            previous_checkpoint=sanitize(claim.get('checkpoint', ''))[:12000],
                            attachments=attachment_context(work.get('attachments', [])))
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
@@ -494,7 +496,9 @@ class OfficialExecutor:
                         review_config.model = work['model_choice']
                     if work.get('effort'):
                         review_config.reasoning_effort = work['effort']
-                    return self._turn(review_config, review_prompt, scope, cancelled, emit, lambda _: None)
+                    result = self._turn(review_config, review_prompt, scope, cancelled, emit, lambda _: None)
+                    emit('PROJECT_WORK_ACCEPTANCE', result.get('summary',''))
+                    return result
             evidence['independent_review'] = review_candidate(workspace, evidence, claim,
                                                                independently_review, cancelled)
             evidence['tests_run'] = json.loads(Path(evidence['path']).read_text(encoding='utf-8'))['tests_run']
@@ -683,6 +687,30 @@ class Supervisor:
 
         monitor = threading.Thread(target=watch, daemon=True, name='portfolio-lease-heartbeat')
         monitor.start()
+        integrated = bool(claim.get('work_options'))
+        finance_usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
+                         if self.finances else lambda *_: None)
+
+        def record_usage(event, value):
+            if integrated:
+                if event in {'CODEX_PROGRESS', 'CODEX_ACTIVITY'}:
+                    if isinstance(value,str):
+                        with self._lock:
+                            runtime = self._status.setdefault(worker_id, {'state':'working','detail':''})
+                            if event == 'CODEX_PROGRESS':
+                                runtime['progress'] = sanitize(value)[-16000:]
+                            else:
+                                runtime['detail'] = sanitize(value)[:900]
+                elif event in {'PROJECT_WORK_REPLY','PROJECT_WORK_ACCEPTANCE'}:
+                    try:
+                        self.coordinator.record_work_reply(worker_id,lease,
+                            'work_reply' if event == 'PROJECT_WORK_REPLY' else 'work_acceptance',str(value))
+                    except (RuntimeError,ValueError,KeyError):
+                        if not cancelled.is_set():
+                            raise
+                    return
+            finance_usage(event,value)
+
         try:
             if stop.is_set():
                 raise InterruptedError('Stopped before local worker execution.')
@@ -693,14 +721,12 @@ class Supervisor:
             if isinstance(verification, dict) and verification.get('kind') == 'adaptive':
                 if not self.adaptive_executor:
                     raise VerificationRequired('The scoped adaptive execution service is unavailable.')
-                usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
-                         if self.finances else lambda *_: None)
                 def save_adaptive_session(value):
                     nonlocal session_ref
                     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value):
                         raise ValueError('Invalid Codex session reference.')
                     session_ref = value
-                evidence = self.adaptive_executor.run(claim, cancelled, usage, save_adaptive_session)
+                evidence = self.adaptive_executor.run(claim, cancelled, record_usage, save_adaptive_session)
                 if cancelled.is_set() or stop.is_set():
                     raise InterruptedError('Stopped before accepting the verified milestone.')
                 self.coordinator.finish(worker_id, lease, outcome='completed', evidence=evidence,
@@ -778,8 +804,6 @@ class Supervisor:
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('Stopped before starting the task.')
             # Never persist raw reasoning or full tool/event transcripts in the coordinator.
-            record_usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
-                            if self.finances else lambda *_: None)
             if development:
                 response, development_evidence = self.executor.run_development(
                     claim, workspace, None, cancelled, record_usage, save_session)
@@ -787,6 +811,8 @@ class Supervisor:
                 response = self.executor.run(claim, workspace, cancelled, record_usage, save_session)
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('The task stopped before its output was verified.')
+            if integrated:
+                record_usage('PROJECT_WORK_REPLY', response.get('summary',''))
             if not development and workspace.upload_proposal:
                 scope, binding, reason = workspace.upload_proposal
                 self.coordinator.request_human(

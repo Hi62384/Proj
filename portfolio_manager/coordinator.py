@@ -323,6 +323,11 @@ class Coordinator:
                     or db.execute("SELECT 1 FROM worker_targets JOIN workers ON workers.id=worker_id "
                                   "WHERE project_id=? AND state='running'", (project_id,)).fetchone()):
                 raise CoordinatorError('This project already has an active worker.')
+            if work_options is not None and db.execute("SELECT 1 FROM sqlite_master WHERE name='portfolio_research'").fetchone():
+                selection = 'business_portfolio/' + record['path']
+                if db.execute("""SELECT 1 FROM portfolio_research WHERE scope=? AND status IN ('queued','running')
+                        AND COALESCE(json_extract(request,'$.discovery'),0)=0""",(selection,)).fetchone():
+                    raise CoordinatorError('The project is still researching or verifying its execution plan.')
             if work_options is not None and integrated_build:
                 if _digest(record_file) != record['content_sha256']:
                     raise CoordinatorError('Project record changed. Reload before starting work.')
@@ -433,7 +438,33 @@ class Coordinator:
             rows = db.execute("""SELECT o.*,w.state,w.last_error,w.session_ref
                 FROM worker_work_options o JOIN workers w ON w.id=o.worker_id
                 WHERE o.project_id=? ORDER BY o.created_at,o.worker_id""", (project_id,)).fetchall()
-            return [dict(row) for row in rows]
+            events = {}
+            for event in db.execute("""SELECT worker_id,kind,detail FROM history WHERE project_id=?
+                    AND kind IN ('work_reply','work_acceptance') ORDER BY sequence""", (project_id,)):
+                events.setdefault(event['worker_id'], []).append(dict(kind=event['kind'], detail=event['detail']))
+            result = []
+            for row in rows:
+                names = db.execute("""SELECT json_extract(j.value,'$.name') FROM portfolio_chat_attachments a,
+                    json_each(a.payload) j WHERE a.owner='project-work' AND a.turn_id=?""",
+                                   (row['worker_id'],)).fetchall()
+                result.append(dict(row, events=events.get(row['worker_id'], []),
+                                   attachment_names=[value[0] for value in names]))
+            return result
+
+    def record_work_reply(self, worker_id, lease_token, kind, summary):
+        from portfolio_autopilot.codex_relay.diagnostics import sanitize
+        from .runner import SENSITIVE_TEXT
+        if kind not in {'work_reply','work_acceptance'}:
+            raise CoordinatorError('Invalid Work conversation event.')
+        value = sanitize(summary)[:24000]
+        if not value.strip():
+            return
+        if SENSITIVE_TEXT.search(value):
+            value = 'The response contained protected material and was not retained.'
+        with self._database(write=True) as db:
+            lease = self._lease(db,worker_id,lease_token)
+            if db.execute('SELECT 1 FROM worker_work_options WHERE worker_id=?',(worker_id,)).fetchone():
+                self._log(db,kind,value,project_id=lease['project_id'],worker_id=worker_id)
 
     def verify_manual_worker(self, worker_id, worker_key):
         if not isinstance(worker_key, str) or not re.fullmatch(r'[a-f0-9]{64}', worker_key):
@@ -690,6 +721,11 @@ class Coordinator:
                     or not self._project_dependencies(record, records, verified)
                     or self._unreconciled_effect(db, pid)):
                     continue
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='portfolio_research'").fetchone():
+                    if db.execute("""SELECT 1 FROM portfolio_research WHERE scope=? AND status IN ('queued','running')
+                            AND COALESCE(json_extract(request,'$.discovery'),0)=0""",
+                            ('business_portfolio/' + record['path'],)).fetchone():
+                        continue
                 rows = tasks_by_id.get(pid, [])
                 if not rows:
                     provisional = {'id': 'next-action', 'title': record['next_action'],
@@ -747,6 +783,23 @@ class Coordinator:
             from .chat_attachments import load_attachments
             work = dict(options)
             work['attachments'] = load_attachments(db, 'project-work', lease['worker_id'])
+            # Resume from the same project's earlier owner instructions and
+            # attachments in the same phase, without treating them as new grants.
+            prior = db.execute("""SELECT worker_id,instructions FROM worker_work_options
+                WHERE project_id=? AND phase=? AND worker_id!=? ORDER BY created_at DESC LIMIT 12""",
+                (lease['project_id'], work['phase'], lease['worker_id'])).fetchall()
+            if not work['instructions']:
+                work['instructions'] = next((r['instructions'] for r in prior if r['instructions']), '')
+            if not work['attachments']:
+                for row in prior:
+                    entries = load_attachments(db, 'project-work', row['worker_id'])
+                    if entries:
+                        work['attachments'] = entries
+                        break
+            history = db.execute("""SELECT kind,detail FROM history WHERE project_id=?
+                AND kind IN ('work_reply','work_acceptance') ORDER BY sequence DESC LIMIT 12""",
+                (lease['project_id'],)).fetchall()
+            work['prior_work'] = [dict(kind=r['kind'],detail=r['detail'][:3000]) for r in reversed(history)]
         adaptive_inputs = {}
         rule = task.get('verification') or {}
         if rule.get('kind') == 'adaptive':

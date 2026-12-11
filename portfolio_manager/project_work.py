@@ -34,7 +34,7 @@ class ProjectWork:
             # Finish a pending verified phase handoff, including recovery after a restart.
             if coordinator.advance_integrated_build(meta['id']):
                 return 'Phase 2 verified. Phase 3 is ready; click Resume Work to continue.'
-            if phase in {'working_phase_3', 'working_phase_4'} and coordinator.advance_public_phase(meta['id']):
+            if not meta.get('phase_plan') and phase in {'working_phase_3', 'working_phase_4'} and coordinator.advance_public_phase(meta['id']):
                 return 'All public phase targets verified. The project phase has advanced.'
             if meta.get('phase_plan') and coordinator.advance_adaptive_phase(meta['id']):
                 return 'All approved adaptive milestones verified; project phase advanced.'
@@ -52,6 +52,8 @@ class ProjectWork:
                     self.host.research.start_plan_upgrade(selection,instructions=instructions,budget=budget,days=days,
                                                           model_choice=model_choice,effort=effort,attachments=attachments)
                 return 'Reconstructing and independently verifying the existing execution plan.'
+            if not adaptive and income_model(meta) != PRODUCT:
+                raise ValueError('This older non-product record has no verified execution plan. Reopen Phase 2 for independent plan migration and evidence reconciliation.')
             canonical_build = not adaptive and phase == 'working_phase_2' and path.name == 'project.md'
             public_targets = not adaptive and phase in {'working_phase_3', 'working_phase_4'} and income_model(meta) == PRODUCT
             if public_targets and not meta.get('execution_targets'):

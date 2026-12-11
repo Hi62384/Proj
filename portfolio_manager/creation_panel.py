@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -91,6 +91,8 @@ class CreationPanel(QWidget):
         self.approve = QPushButton('Approve & create')
         primary(self.approve)
         self.approve.clicked.connect(lambda: self._decide(True))
+        self.full_report = QPushButton('Full research & plan')
+        self.full_report.clicked.connect(self._show_full_report)
         self.revise = QPushButton('Revise')
         self.revise.clicked.connect(self._revise)
         self.reject = QPushButton('Reject proposal')
@@ -103,6 +105,7 @@ class CreationPanel(QWidget):
         for index, button in enumerate((self.send, self.approve, self.revise, self.reject,
                                         self.resume, self.stop)):
             actions.addWidget(button, index // 2, index % 2)
+        actions.addWidget(self.full_report, 3, 0, 1, 2)
         layout.addLayout(actions)
         self.set_scope(None)
 
@@ -140,6 +143,7 @@ class CreationPanel(QWidget):
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
         self.revise.setVisible(bool(self.pending))
+        self.full_report.setVisible(bool(self.pending))
         self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
         self.stop.setVisible(active)
         chunks = []
@@ -165,7 +169,7 @@ class CreationPanel(QWidget):
     def _send(self):
         self._submit(self.message.toPlainText(), use_attachments=True)
 
-    def _submit(self, instructions, *, use_attachments=False):
+    def _submit(self, instructions, *, use_attachments=False, mode=None):
         selection = self.selection
         attachments = self.composer.entries() if use_attachments else []
         if attachments and not instructions.strip():
@@ -176,7 +180,7 @@ class CreationPanel(QWidget):
         try:
             settings = self.settings()
             settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData(),
-                            creation_mode=self.creation_type.currentData())
+                            creation_mode=mode or self.creation_type.currentData())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:
@@ -194,14 +198,36 @@ class CreationPanel(QWidget):
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error))
 
+    def _show_full_report(self):
+        if not self.pending or not self.selection:
+            return
+        try:
+            report = self.research.full_proposal(self.selection,self.pending)
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Full independently reviewed proposal')
+            dialog.resize(760,560)
+            layout = QVBoxLayout(dialog)
+            content = QPlainTextEdit(report)
+            content.setReadOnly(True)
+            layout.addWidget(content)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.exec()
+        except (OSError,ValueError,sqlite3.Error) as error:
+            self.status.setText(str(error))
+
     def _revise(self):
         instructions = self.message.toPlainText().strip()
         if not instructions and not self.composer.entries():
             self.status.setText('Describe the changes you want before revising.')
             return
+        prior = self.research.latest(self.selection)
+        import json
+        mode = json.loads(prior['request']).get('creation_mode','auto') if prior else 'auto'
         self._decide(False)
         if self.pending is None:
-            self._submit('Revise the previous proposal: ' + instructions, use_attachments=True)
+            self._submit('Revise the previous proposal: ' + instructions, use_attachments=True, mode=mode)
 
     def _decide(self, approve):
         if not self.pending or not self.selection:

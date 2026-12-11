@@ -247,19 +247,24 @@ class ConversationPanel(QWidget):
                 live_work = False
                 states = self.project_work.host.supervisor.status()
                 for work in work_rows:
-                    if work['instructions']:
-                        chunks.append(('You · Work', work['instructions'], False))
+                    chunks.append(('You · Work', (work['instructions'] or 'Resume Work') +
+                                   attachment_label(work.get('attachment_names', [])), False))
+                    for event in work.get('events', []):
+                        chunks.append(('Codex · Acceptance' if event['kind']=='work_acceptance' else 'Codex · Work',
+                                       event['detail'], True))
                     runtime = states.get(work['worker_id'], {})
                     state = runtime.get('state', work['state'])
                     if work['state'] == 'running' and state not in {'blocked', 'stopped'}:
                         live_work = True
+                        if runtime.get('progress'):
+                            chunks.append(('Codex is responding',runtime['progress'],False))
                     chunks.append(('Work · ' + state.capitalize(),
                                    runtime.get('detail') or work.get('last_error') or
                                    'Saved execution checkpoint; inspect Progress for verified results.', False))
                 research = self.project_work.research_activity(self.selection)
                 if research:
                     live_work |= research['status'] in {'queued', 'running'}
-                    chunks.append(('Phase 1 · ' + research['status'], research.get('detail', ''), False))
+                    chunks.append(('Research / verification · ' + research['status'], research.get('detail', ''), False))
                     if research.get('report'):
                         chunks.append(('Research report', research['report'], True))
                     elif research.get('progress'):

@@ -115,6 +115,7 @@ class AdaptiveExecutor:
                 target=spec['target'], title=meta['title'] + ' — ' + spec['title'],
                 manifest=inputs, criteria=spec['criteria'], instructions=work.get('instructions', ''),
                 model=work.get('model_choice', ''), effort=work.get('effort', ''), stop=stop)
+            emit('PROJECT_WORK_ACCEPTANCE', evidence['delivery']['report'])
         else:
             evidence.update(self._local(claim, root, run, record, inputs, stop, emit, save_session))
         if stop.is_set() or manifest(root, spec['inputs']) != inputs:
@@ -173,7 +174,8 @@ class AdaptiveExecutor:
                 'No external action or arbitrary shell is authorized. Host will execute declared tests. '
                 'Return kind=result only when actual outputs are ready for independent review.',
                 spec=spec, prior_inputs=inputs, owner_instructions=work.get('instructions',''),
-                attachments=attachment_context(attachments), repair_feedback=feedback), ensure_ascii=False)
+                attachments=attachment_context(attachments), prior_work=work.get('prior_work',[]),
+                repair_feedback=feedback), ensure_ascii=False)
             try:
                 with self.executor.session(staged, stop) as config:
                     if work.get('model_choice'):
@@ -185,6 +187,7 @@ class AdaptiveExecutor:
                 files.close()
             if stop.is_set():
                 raise InterruptedError('Stopped before local acceptance.')
+            emit('PROJECT_WORK_REPLY', result.get('summary',''))
             if result['kind'] != 'result':
                 raise ValueError('Local milestone needs attention: ' + str(result.get('summary',''))[:500])
             result_manifest = manifest(root, outputs)
@@ -259,4 +262,5 @@ class AdaptiveExecutor:
                 raise ValueError('Acceptance not confirmed.')
         except (ValueError, KeyError, TypeError) as exc:
             raise ValueError('Independent milestone acceptance failed.') from exc
+        emit('PROJECT_WORK_ACCEPTANCE', report.strip())
         return dict(outputs=result_manifest, tests_run=count, review=report.strip())

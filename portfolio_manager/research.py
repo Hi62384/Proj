@@ -180,14 +180,15 @@ class ResearchJobs:
         raw = path.read_bytes()
         meta, body = parse_project(raw.decode('utf-8'), str(path))
         from .project_update import validate_verified_research
-        if project_phase(meta) != 'working_phase_2' or meta.get('phase_plan') or meta.get('privacy') != 'public':
-            raise ValueError('Only an already verified Phase 2 project without a structured plan can be migrated.')
+        if project_phase(meta) not in {'working_phase_2', 'working_phase_3', 'working_phase_4'} or meta.get('phase_plan') or meta.get('privacy') != 'public':
+            raise ValueError('Only an already researched active project without a structured plan can be migrated.')
         validate_verified_research(meta, meta, body)
         if len(raw) > 350000 or SENSITIVE_TEXT.search(raw.decode('utf-8')):
             raise ValueError('Project research exceeds public review limits or contains protected data.')
         request = dict(plan_upgrade=True, project_id=meta['id'], raw=raw.decode('utf-8'), hash=hashlib.sha256(raw).hexdigest(),
                        budget=budget, days=days, instructions=instructions.strip(),
-                       model=income_model(meta), niche=meta['niche_path'], model_choice=model_choice, effort=effort)
+                       model=income_model(meta), niche=meta['niche_path'], model_choice=model_choice, effort=effort,
+                       previous_phase=project_phase(meta))
         return self._start(path.relative_to(self.repo).as_posix(), request, attachments=attachments)
 
     def start_discovery(self, selection, *, instructions='', budget='100', days=21):
@@ -548,7 +549,9 @@ class ResearchJobs:
             context = dict(approved_record=request['raw'], previous_draft=draft, income_model=request['model'],
                            owner_instructions=request['instructions'], budget=request['budget'], days=request['days'])
             return ('Reconstruct an exact executable milestone plan from the existing independently verified project. '
-                    'Do not change the opportunity, phase, scope, permissions, accepted destinations, budget or commercial claims. '
+                    'Do not change the opportunity, scope, permissions, accepted destinations, budget or commercial claims. '
+                    'For later legacy records, preserve previous work as historical context; reconstruct all prerequisites '
+                    'from Phase 2 and independently verify actual results rather than treating prior phase labels as proof. '
                     'Inspect fresh direct public evidence. If original scope is ambiguous or would materially change, report NO_GO. '
                     'Return kind=result with summary JSON {verdict, report (with inspected source URLs), phase_plan}. '
                     'phase_plan has scope (local or external), reason, phases keyed working_phase_2, working_phase_3, working_phase_4. '
@@ -943,14 +946,59 @@ class ResearchJobs:
                     self.progress.pop(ident, None)
                     self.activity.pop(ident, None)
 
+    def _install_plan_upgrade(self, ident, row, request, stop):
+        """Archive only idle legacy tasks; recover a file-written/DB-rollback handoff."""
+        import time
+        from .adaptive_plan import install_migrated_plan, plans_for
+        path = record_path(self.repo, row['scope'])
+        with self.coordinator._database(write=True) as db:
+            control = self.coordinator._control(db)
+            if stop.is_set() or control['stopped'] or control['emergency']:
+                raise InterruptedError('Stopped before plan installation.')
+            raw = path.read_bytes()
+            meta, _ = parse_project(raw.decode('utf-8'), str(path))
+            pid = meta['id']
+            installed = meta.get('phase_plan_research_run') == ident and bool(meta.get('phase_plan'))
+            if (db.execute('SELECT 1 FROM leases WHERE project_id=?', (pid,)).fetchone()
+                    or db.execute("SELECT 1 FROM worker_targets JOIN workers ON workers.id=worker_id "
+                                  "WHERE project_id=? AND state='running'", (pid,)).fetchone()
+                    or self.coordinator._unreconciled_effect(db, pid)
+                    or db.execute("SELECT 1 FROM requests WHERE project_id=? AND expires_at>? "
+                                  "AND status IN ('pending','deferred','approved','manual_completed')",
+                                  (pid, time.time())).fetchone()):
+                raise ValueError('Resolve active work, owner approvals and uncertain effects before migrating.')
+            tasks = self.coordinator._tasks(db, pid)
+            if installed:
+                if project_phase(meta) != 'working_phase_2':
+                    return  # A recovered run must not touch work in a later verified phase.
+                from hashlib import sha256
+                expected = {p['id']: p['verification'] for p in plans_for(
+                    meta, 'working_phase_2', sha256(raw).hexdigest())}
+                if tasks and {t['id']: self.coordinator._task(t)['verification'] for t in tasks} == expected:
+                    return  # A restarted controller may already have installed the new task list.
+            for task in tasks:
+                evidence = self.coordinator._task(task).get('evidence') or {}
+                if (task['status'] not in {'queued', 'blocked', 'completed'} or
+                        (task['status'] == 'blocked' and evidence.get('kind') == 'passed_test')):
+                    raise ValueError('Review the retained milestone or tested candidate before migrating.')
+            for task in tasks:
+                self.coordinator._log(db, 'prior_checkpoint',
+                                      json.dumps(self.coordinator._task(task), ensure_ascii=False),
+                                      project_id=pid)
+            db.execute('DELETE FROM tasks WHERE project_id=?', (pid,))
+            db.execute('DELETE FROM task_timeout_retries WHERE project_id=?', (pid,))
+            if not installed:
+                install_migrated_plan(self.repo, row['scope'], row['report'],
+                                      expected_sha256=request['hash'], run_id=ident)
+
     def _run_plan_upgrade(self, ident, row, request, stop):
-        from .adaptive_plan import install_migrated_plan
         from .discovery import cited_source_urls
         import hashlib
         path = record_path(self.repo, row['scope'])
         raw = path.read_bytes()
         meta, _ = parse_project(raw.decode('utf-8'), str(path))
         if meta.get('phase_plan_research_run') == ident and meta.get('phase_plan'):
+            self._install_plan_upgrade(ident, row, request, stop)
             self._update(ident, status='complete', detail='Verified execution plan already installed. Resume Work.')
             return
         if hashlib.sha256(raw).hexdigest() != request['hash']:
@@ -958,11 +1006,7 @@ class ResearchJobs:
         if row['stage'] == 'apply':
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError('Stopped before plan installation.')
-            with self.coordinator._database(write=True) as db:
-                if db.execute('SELECT 1 FROM leases WHERE project_id=?',(meta['id'],)).fetchone():
-                    raise ValueError('Stop active work before migrating the execution plan.')
-                install_migrated_plan(self.repo, row['scope'], row['report'],
-                                      expected_sha256=request['hash'], run_id=ident)
+            self._install_plan_upgrade(ident, row, request, stop)
             self._update(ident, status='complete', detail='Verified execution plan installed. Resume Work.')
             return
         draft = row['draft']
@@ -978,20 +1022,21 @@ class ResearchJobs:
             self._update(ident,draft=draft,evidence_a=json.dumps(first))
         result, opened = self._pass(ident, '1b', request, stop, row['scope'], draft)
         report = result['summary']
+        if SENSITIVE_TEXT.search(report):
+            raise ValueError('Protected material in plan verification report.')
         self._update(ident,report=report,evidence_b=json.dumps(opened))
-        if result['kind'] != 'result' or json.loads(report).get('verdict') != 'GO':
+        try:
+            data = json.loads(report)
+        except (TypeError, ValueError):
+            data = None
+        if result['kind'] != 'result' or not isinstance(data, dict) or data.get('verdict') != 'GO':
             self._update(ident,status='needs review',detail='Independent plan migration did not pass.')
             return
         if SENSITIVE_TEXT.search(report) or not set(opened).difference(first) or not cited_source_urls(report).intersection(opened):
             raise ValueError('Independent plan migration needs fresh directly inspected evidence.')
         self._update(ident,stage='apply',detail='Installing verified milestones.')
-        with self.coordinator._database(write=True) as db:
-            if db.execute('SELECT 1 FROM leases WHERE project_id=?',(meta['id'],)).fetchone():
-                raise ValueError('Stop active work before migrating the execution plan.')
-            if stop.is_set():
-                raise InterruptedError('Stopped before plan installation.')
-            install_migrated_plan(self.repo,row['scope'],report,expected_sha256=request['hash'],run_id=ident)
-        self._update(ident,status='complete',detail='Verified execution plan installed. Resume Work.')
+        self._install_plan_upgrade(ident, {**row, 'report': report}, request, stop)
+        self._update(ident,status='complete',detail='Verified execution plan installed. Resume Work from Phase 2; earlier evidence is retained.')
 
     def _apply_project(self, ident, selection, request, report, stop):
         if stop.is_set() or _stopped(self.coordinator):

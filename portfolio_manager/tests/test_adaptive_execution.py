@@ -148,6 +148,60 @@ class AdaptiveExecutionTests(unittest.TestCase):
         self.run_phase()
         self.assertEqual(self.phase(),PHASES[1])
 
+    def test_legacy_later_phase_migrates_through_work_without_losing_history(self):
+        from portfolio_manager.research import ResearchJobs
+        from portfolio_manager.project_work import ProjectWork
+        from hashlib import sha256
+        import time
+        meta, body = parse_project(self.path.read_text(encoding='utf-8'))
+        meta.pop('phase_plan')
+        meta['project_phase'] = PHASES[2]
+        meta['phase_history'] = [dict(**{'from': PHASES[1], 'to': PHASES[2]},
+                                     actor='user', evidence='Historical release claim')]
+        self.path.write_text('---\n'+json.dumps(meta)+'\n---\n'+body, encoding='utf-8')
+        old_hash = sha256(self.path.read_bytes()).hexdigest()
+        retained = self.path.parent/'work'/'legacy.txt'
+        retained.write_text('Historical work retained.', encoding='utf-8')
+        with self.manager._database(write=True) as db:
+            self.manager._insert_task(db, self.pid, 0, dict(
+                id='legacy-action', title='Legacy action', criteria='Old criteria',
+                weight=1, depends_on=[], verification=None), provisional=True)
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            source = 'https://example.org/migration-' + stage
+            emit('RESEARCH_SOURCE_OPENED', source)
+            return dict(kind='result', summary=json.dumps(dict(
+                verdict='GO', report='Independent migration evidence ' + source,
+                phase_plan=self.plan)))
+        jobs = ResearchJobs(self.manager, turn)
+        self.addCleanup(jobs.close)
+        self.addCleanup(lambda: jobs.executor.shutdown(wait=True))
+        host = SimpleNamespace(repo=self.repo, coordinator=self.manager, research=jobs,
+                               workspace_lock=threading.RLock())
+        work = ProjectWork(host)
+        selection = self.path.relative_to(self.repo).as_posix()
+        self.assertIn('Legacy later phases', work.start(selection))
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            row = jobs.latest(selection)
+            if row and row['status'] not in {'queued', 'running'}:
+                break
+            time.sleep(.03)
+        self.assertEqual(row['status'], 'complete', row['detail'])
+        self.assertEqual(stages, ['1a', '1b'])
+        updated, _ = parse_project(self.path.read_text(encoding='utf-8'))
+        self.assertEqual(project_phase(updated), PHASES[0])
+        self.assertEqual(updated['phase_plan'], self.plan)
+        self.assertEqual(updated['phase_history'][0]['evidence'], 'Historical release claim')
+        self.assertEqual(updated['execution_reconciliation_history'][0]['previous_record_sha256'], old_hash)
+        self.assertEqual(retained.read_text(encoding='utf-8'), 'Historical work retained.')
+        with self.manager._database() as db:
+            self.assertFalse(self.manager._tasks(db, self.pid))
+            archived = db.execute("SELECT detail FROM history WHERE project_id=? AND kind='prior_checkpoint'",
+                                  (self.pid,)).fetchall()
+        self.assertTrue(any('legacy-action' in item['detail'] for item in archived))
+
     def test_standalone_delivery_profile_is_project_scoped(self):
         from portfolio_manager.accounts import Accounts
         from portfolio_manager.account_browsers import AccountBrowsers

@@ -14,7 +14,7 @@ Use Work → Resume Work for the selected record, or Send for additional instruc
 - Phase 4: complete the approved optimization or marketing milestones. Public products require independently verified release and marketing destinations; financial execution must be confirmed from actual account evidence.
 - Finished: all required verified results are retained and a durable completion receipt is created. Progress and revenue are different; finishing work does not establish future income.
 
-Existing verified Phase 2 records without structured plans can be independently migrated through Work. Legacy later-phase records without sufficient evidence must be reconciled or reopened at Phase 2; the app does not fabricate historical proof.
+Existing independently researched Phase 2–4 records without structured plans can be migrated through Work. A later legacy phase is reopened at Phase 2 only after a successful independent migration; historical results and files remain, idle incompatible tasks are archived, and active work, pending approvals, or uncertain external effects block the migration. No historical proof is fabricated.
 
 ## Franchise tasks
 

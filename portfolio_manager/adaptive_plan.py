@@ -126,13 +126,16 @@ def plans_for(meta, phase, record_sha256):
 
 
 def install_migrated_plan(repo, selection, report, *, expected_sha256, run_id):
-    """Install only a separately reviewed plan on an existing verified Phase 2 record.
+    """Install a separately reviewed plan on an already researched active record.
 
-    No historic phase/evidence is erased and no external authorization changes.
+    Later legacy phases are reopened at Phase 2 rather than inventing missing
+    receipts. Historic evidence and files are retained; permissions never expand.
     The caller holds a verified source-backed research result.
     """
     import hashlib
     from .project_lifecycle import record_path, project_phase, _single_writer, _atomic_text
+    from business_portfolio.tools.project_workflow import VERSION, upgrade_record
+    from datetime import datetime, timezone
     from .project_update import validate_verified_research
     from business_portfolio.tools.build_browser import parse_project
     from business_portfolio.tools.income_models import income_model
@@ -142,7 +145,8 @@ def install_migrated_plan(repo, selection, report, *, expected_sha256, run_id):
         meta, body = parse_project(raw.decode('utf-8'), str(path))
         if meta.get('phase_plan_research_run') == run_id and meta.get('phase_plan'):
             return
-        if hashlib.sha256(raw).hexdigest() != expected_sha256 or project_phase(meta) != PHASES[0]:
+        old_phase = project_phase(meta)
+        if hashlib.sha256(raw).hexdigest() != expected_sha256 or old_phase not in PHASES:
             raise ValueError('The project changed; verify its current plan instead.')
         if meta.get('phase_plan'):
             raise ValueError('An approved execution plan already exists.')
@@ -153,9 +157,30 @@ def install_migrated_plan(repo, selection, report, *, expected_sha256, run_id):
         plan = validate_plan(data['phase_plan'], income_model(meta))
         if meta.get('execution_targets'):
             verify_coverage(plan, meta['execution_targets'])
+        findings = clean(data['report'], 30000)
+        meta, body = upgrade_record(meta, body)
+        if old_phase != PHASES[0]:
+            # Earlier progress may have been valid in its own workflow, but
+            # cannot satisfy the new plan's exact acceptance criteria.
+            history = meta.setdefault('phase_history', [])
+            if not isinstance(history, list):
+                raise ValueError('Invalid phase history; reconcile before migrating.')
+            previous = dict(run_id=run_id, previous_phase=old_phase,
+                            previous_record_sha256=expected_sha256)
+            for key in ('verified_public_results', 'verified_adaptive_results'):
+                if key in meta:
+                    previous[key] = meta.pop(key)
+            archive = meta.setdefault('execution_reconciliation_history', [])
+            if not isinstance(archive, list):
+                raise ValueError('Invalid execution reconciliation history.')
+            archive.append(previous)
+            history.append(dict(actor='codex', workflow_version=VERSION, 
+                                **{'from': old_phase, 'to': PHASES[0]},
+                                at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                                evidence='Independently reviewed legacy execution plan installed; prior evidence preserved, Phase 2 reopened for actual verification.'))
+            meta['project_phase'] = PHASES[0]
         meta['phase_plan'] = plan
         meta['phase_plan_research_run'] = run_id
-        findings = clean(data['report'], 30000)
         updated = '---\n' + json.dumps(meta,ensure_ascii=False,indent=2) + '\n---\n\n' + body.rstrip() + (
             '\n\n## Verified execution plan migration\n\n' + findings + '\n')
         if path.read_bytes() != raw:

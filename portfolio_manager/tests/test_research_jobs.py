@@ -17,6 +17,41 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class ResearchJobTests(unittest.TestCase):
+    def test_management_routes_larger_opportunities_to_approval_and_imports_tasks_once(self):
+        from portfolio_manager.franchise_tasks import FranchiseTasks
+        accounts = Accounts(self.coordinator)
+        owner = accounts.create('N-demo', 'Parent operation')
+        selection = owner.replace('-', ':', 1)
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            plan = dict(title='Larger project', body=VERIFIED_BODY + '\n' + url,
+                        deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                        checks=verified_fields()['research_verification'])
+            task = dict(title='Routine report', description='Prepare an update', acceptance=['Check the report'],
+                        outputs=['deliverables/report.md'], deadline_days=2, delivery='local')
+            return {'kind': 'result', 'summary': json.dumps(dict(report='Verified review ' + url,
+                tasks=[task], opportunities=[dict(kind='project', niche='demo', project=plan)]))}
+        jobs = self.jobs(turn)
+        ident = jobs.start_account(selection, 'business_portfolio/niches/demo',
+                                   review_only=True, report_kind='franchise_tasks')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'awaiting approval', row['detail'])
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertEqual(len(FranchiseTasks(self.coordinator).list(owner)), 1)
+        self.assertIn('Larger project', jobs.creation_history(selection)[0]['reply'])
+        self.assertFalse(any(r['title'] == 'Larger project' for r in
+                             load_portfolio(self.repo / 'business_portfolio')['records']))
+        jobs.decide_creation(selection, ident, True)
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        child, = [r for r in load_portfolio(self.repo / 'business_portfolio')['records']
+                  if r['title'] == 'Larger project']
+        self.assertEqual(child['account_id'], owner)
+        self.assertEqual(len(FranchiseTasks(self.coordinator).list(owner)), 1)
+        self.assertEqual(stages, ['1a', '1b'])
+
     def test_creation_waits_for_approval_and_preserves_parent_and_history(self):
         selection = self.project['path']
         stages = []

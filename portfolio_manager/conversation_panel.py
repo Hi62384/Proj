@@ -288,7 +288,8 @@ class ConversationPanel(QWidget):
                         if choice:
                             self.task_choice.setCurrentIndex(max(0, self.task_choice.findData(choice)))
                 self.open_task.setEnabled(bool(self.task_choice.currentData()))
-                self.manage.setEnabled(not running and not researching)
+                awaiting_proposal = bool(research and research['status'] == 'awaiting approval')
+                self.manage.setEnabled(not running and not researching and not awaiting_proposal)
                 self.run_tasks.setEnabled(bool(task_rows) and not running and not researching)
                 self.stop_tasks.setVisible(running or bool(management and researching))
                 self.task_status.setText(f"{len(task_rows)} outstanding tasks · {queue['status']}\n{queue['detail']}")

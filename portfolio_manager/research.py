@@ -311,7 +311,8 @@ class ResearchJobs:
                            (json.dumps(request), 'Owner approved; saving verified local records.', _now(), ident))
             else:
                 db.execute("""UPDATE portfolio_research SET status='rejected',detail=?,updated_at=? WHERE id=?""",
-                           ('Owner rejected this proposal. No records created.', _now(), ident))
+                           ('Owner rejected the larger opportunities. Existing routine tasks are retained.'
+                            if request.get('management_review') else 'Owner rejected this proposal. No records created.', _now(), ident))
         if approve:
             self._enqueue(ident)
 
@@ -619,9 +620,17 @@ class ResearchJobs:
                 )
             if request.get('report_kind') == 'franchise_tasks':
                 context['existing_tasks'] = request.get('task_context', [])
-                directive += (' Propose finite actionable tasks for this franchise, not new portfolio projects. '
-                              'Avoid duplicate existing or completed tasks. Return summary as a JSON object '
-                              'with exactly report (Markdown with inspected source URLs) and tasks (array, maximum 12). '
+                directive += (' Propose finite actionable tasks for this franchise and distinguish genuinely larger opportunities. '
+                              'Avoid duplicate existing or completed work. Return summary as a JSON object '
+                              'with report (Markdown with inspected source URLs), tasks (array, maximum 12), '
+                              'and optional opportunities (array, maximum 8, of fully independently verified creation candidates). '
+                              'An opportunity is not a routine task; use kind=project, niche, project (complete plan) or '
+                              'kind=franchise, niche, title, purpose, platforms, projects (complete starter plans). '
+                              'Every project plan has title, body (full verified research headings and inspected URLs), '
+                              'deadline_days, cost_cad, priority, platforms, checks with all three research stages approved, '
+                              'and execution_targets where applicable. Do not omit release and marketing research. '
+                              'Stay in this franchise’s exact niche and combined budget; exclude duplicates across both lists. '
+                              'Routine tasks will be imported automatically; larger opportunities require owner approval. '
                               'Every task must have title, description, acceptance (array of measurable criteria), '
                               'outputs (array of exact relative legitimate deliverables/ file paths, including source code and binary document/media formats; no native executables or secret files), '
                               'deadline (actual YYYY-MM-DD when known), deadline_days (estimated integer within the owner day limit, '
@@ -842,8 +851,56 @@ class ResearchJobs:
         kind = request.get('report_kind')
         if kind == 'franchise_tasks':
             from .franchise_tasks import FranchiseTasks
-            created = FranchiseTasks(self.coordinator).import_report(request['account_id'], ident, report, request['days'])
-            self._update(ident, status='complete', detail=f'Independent review saved; {len(created)} new finite tasks.')
+            from .accounts import Accounts
+            from .discovery import validate_discovery
+            data = json.loads(report)
+            if not isinstance(data, dict) or set(data) - {'opportunities'} != {'report', 'tasks'}:
+                raise ValueError('Management must return a report, tasks and optional opportunities.')
+            opportunities = data.get('opportunities', [])
+            if not isinstance(opportunities, list):
+                raise ValueError('Larger opportunities must be a list of verified creation candidates.')
+            # Validate the entire proposed creation batch before importing tasks.
+            # Preserve the raw review and inspected sources until task import is
+            # durable; a restart may safely retry the idempotent task import.
+            if opportunities:
+                with self.coordinator._database() as db:
+                    run = db.execute('SELECT evidence_b FROM portfolio_research WHERE id=?', (ident,)).fetchone()
+                opened = json.loads(run['evidence_b'] or '[]')
+                bound = Accounts(self.coordinator).get(request['account_id'])
+                if not bound:
+                    raise ValueError('The original franchise is unavailable.')
+                proposal = json.dumps(dict(verdict='GO', report=data['report'], candidates=opportunities),
+                                      ensure_ascii=False)
+                staged = dict(request, creation_mode='auto', approval_required=True,
+                              management_review=True)
+                staged.pop('review_only', None)
+                staged.pop('owner_approved', None)
+                validate_discovery(self.repo, proposal, ident, staged, opened, bound_account=bound)
+                candidate_titles = []
+                for candidate in opportunities:
+                    if candidate['kind'] == 'project':
+                        candidate_titles.append(candidate['project']['title'])
+                    else:
+                        candidate_titles.append(candidate['title'])
+                        candidate_titles.extend(project['title'] for project in candidate['projects'])
+                normalize = lambda title: ' '.join(title.casefold().split())
+                names = {normalize(title) for title in candidate_titles}
+                if isinstance(data['tasks'], list) and any(isinstance(task, dict) and
+                        isinstance(task.get('title'), str) and normalize(task['title']) in names for task in data['tasks']):
+                    raise ValueError('The same work cannot be both a routine task and a larger opportunity.')
+            tasks = FranchiseTasks(self.coordinator)
+            tasks.import_report(request['account_id'], ident,
+                                json.dumps(dict(report=data['report'], tasks=data['tasks'])), request['days'])
+            with self.coordinator._database() as db:
+                count = db.execute('SELECT COUNT(*) FROM franchise_tasks WHERE account_id=? AND origin=?',
+                                   (request['account_id'], ident)).fetchone()[0]
+            if opportunities:
+                # The same research operation becomes an approval-gated creation
+                # proposal. No child project/franchise exists before approval.
+                self._update(ident, request=json.dumps(staged), report=proposal, status='awaiting approval',
+                             stage='approval', detail=f'{count} routine tasks saved; larger verified opportunities await review in Create New.')
+            else:
+                self._update(ident, status='complete', detail=f'Independent review saved; {count} new finite tasks.')
             return
         if kind not in {'job_openings', 'contract_opportunities'}:
             self._update(ident, status='complete', detail='Independent account review saved.')

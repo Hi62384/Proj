@@ -529,6 +529,7 @@ class Supervisor:
                  resources=None, finances=None, account_browsers=None, graphical=None):
         self.coordinator = coordinator
         self.executor = executor if executor is not None else OfficialExecutor()
+        self.adaptive_executor = None
         self.poll_seconds = poll_seconds
         self.turn_timeout = turn_timeout
         self.resources = resources
@@ -689,6 +690,25 @@ class Supervisor:
             verification = task.get('verification')
             if not verification and (task.get('provisional') or task.get('id') == 'next-action'):
                 verification = {'kind': 'artifact', 'name': 'result.md'}
+            if isinstance(verification, dict) and verification.get('kind') == 'adaptive':
+                if not self.adaptive_executor:
+                    raise VerificationRequired('The scoped adaptive execution service is unavailable.')
+                usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
+                         if self.finances else lambda *_: None)
+                def save_adaptive_session(value):
+                    nonlocal session_ref
+                    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value):
+                        raise ValueError('Invalid Codex session reference.')
+                    session_ref = value
+                evidence = self.adaptive_executor.run(claim, cancelled, usage, save_adaptive_session)
+                if cancelled.is_set() or stop.is_set():
+                    raise InterruptedError('Stopped before accepting the verified milestone.')
+                self.coordinator.finish(worker_id, lease, outcome='completed', evidence=evidence,
+                                        summary='Independent adaptive milestone acceptance passed.',
+                                        session_ref=session_ref)
+                if self.coordinator.advance_adaptive_phase(claim['project_id']):
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
+                return True
             development = isinstance(verification, dict) and verification.get('kind') == 'development'
             public_target = isinstance(verification, dict) and verification.get('kind') == 'public_target'
             if not development and not public_target and (not isinstance(verification, dict) or verification.get('kind') != 'artifact' or

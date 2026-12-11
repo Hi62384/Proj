@@ -23,7 +23,8 @@ class AdaptivePlanTests(unittest.TestCase):
 
     def test_refuses_missing_external_delivery_and_untrusted_paths(self):
         plan = fixture()
-        plan['phases'][PHASES[1]] = plan['phases'][PHASES[2]]
+        plan['phases'][PHASES[1]] = [dict(kind='local',title='Only a draft',criteria=['Check'],
+                                         outputs=['deliverables/draft.md'],inputs=[],tests=[])]
         with self.assertRaisesRegex(ValueError,'external execution'):
             validate_plan(plan,SERVICE)
         plan = fixture()

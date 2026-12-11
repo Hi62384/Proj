@@ -36,21 +36,27 @@ class ProjectWork:
                 return 'Phase 2 verified. Phase 3 is ready; click Resume Work to continue.'
             if phase in {'working_phase_3', 'working_phase_4'} and coordinator.advance_public_phase(meta['id']):
                 return 'All public phase targets verified. The project phase has advanced.'
+            if meta.get('phase_plan') and coordinator.advance_adaptive_phase(meta['id']):
+                return 'All approved adaptive milestones verified; project phase advanced.'
             snapshot = coordinator.snapshot(project_niche_folder(path))
             row = next((row for row in snapshot['projects'] if row['project_id'] == meta['id']), None)
-            canonical_build = phase == 'working_phase_2' and path.name == 'project.md'
             from business_portfolio.tools.income_models import PRODUCT, income_model
-            public_targets = phase in {'working_phase_3', 'working_phase_4'} and income_model(meta) == PRODUCT
+            adaptive = bool(meta.get('phase_plan'))
+            if income_model(meta) != PRODUCT and not adaptive:
+                raise ValueError('This legacy opportunity needs a verified adaptive execution plan before automatic execution.')
+            canonical_build = not adaptive and phase == 'working_phase_2' and path.name == 'project.md'
+            public_targets = not adaptive and phase in {'working_phase_3', 'working_phase_4'} and income_model(meta) == PRODUCT
             if public_targets and not meta.get('execution_targets'):
                 raise ValueError('The approved research has no explicit release/marketing targets. Verify the target plan before publishing.')
-            if not row or (not row['eligible'] and not canonical_build and not public_targets):
+            if not row or (not row['eligible'] and not canonical_build and not public_targets and not adaptive):
                 raise ValueError('No eligible milestone. Review the saved checkpoint, blockers or pending approvals.')
             if canonical_build:
                 from .project_update import validate_verified_research
                 _, body = parse_project(path.read_text(encoding='utf-8'), str(path))
                 validate_verified_research(meta, meta, body)
             options = dict(phase=phase, instructions=instructions, model_choice=model_choice,
-                           effort=effort, attachments=attachments, canonical_build=canonical_build, public_targets=public_targets)
+                           effort=effort, attachments=attachments, canonical_build=canonical_build, public_targets=public_targets,
+                           adaptive_plan=adaptive)
             worker = coordinator.register(project_niche_folder(path), kind='background',
                                           project_id=meta['id'], label=meta['title'][:120], work_options=options)
             try:

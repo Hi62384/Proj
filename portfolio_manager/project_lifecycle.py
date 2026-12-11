@@ -225,7 +225,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
               marketing_urls=(), other_urls=(), actor: str = "user",
               evidence: str | None = None, title: str | None = None,
               outcome_evidence: str | None = None, accounts=None,
-              expected_sha256: str | None = None, verified_public_results=None) -> dict:
+              expected_sha256: str | None = None, verified_public_results=None,
+              verified_adaptive_results=None) -> dict:
     """Apply one handoff; execution transitions belong to the Codex work prompt.
 
     ``actor`` identifies the caller for the audit trail, not an authorization
@@ -295,6 +296,26 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                     raise ValueError('Public result does not match the approved target.')
                 public_url(result['url'], target)
             meta.setdefault('verified_public_results', {})[PHASE_KEYS[old]] = verified_public_results
+        if verified_adaptive_results is not None:
+            from .adaptive_plan import plans_for, PHASES as ADAPTIVE_PHASES
+            from .public_execution import public_url
+            if actor != 'codex' or not advancing or old not in ADAPTIVE_PHASES:
+                raise ValueError('Adaptive receipts require a verified execution phase handoff.')
+            plans = plans_for(meta, old, hashlib.sha256(original_bytes).hexdigest())
+            if len(plans) != len(verified_adaptive_results):
+                raise ValueError('Every approved milestone needs a verified result.')
+            for plan, result in zip(plans, verified_adaptive_results):
+                spec = plan['verification']['spec']
+                if (result.get('id') != plan['id'] or result.get('kind') != spec['kind']
+                        or not re.fullmatch(r'[0-9a-f]{64}',result.get('sha256',''))
+                        or set(result.get('manifest',{})) != set(spec.get('outputs',[]))
+                        or any(not re.fullmatch(r'[0-9a-f]{64}',sha) for sha in result['manifest'].values())):
+                    raise ValueError('Adaptive result does not match the approved milestone.')
+                if spec['kind'] == 'delivery' and spec['target']['mode'] == 'public':
+                    public_url(result.get('url'), spec['target'])
+                elif 'url' in result:
+                    raise ValueError('Private delivery URLs must remain outside public records.')
+            meta.setdefault('verified_adaptive_results', {})[old] = verified_adaptive_results
         completion = repo / "business_portfolio" / "completed_projects" / (meta["id"] + ".json")
         if completion.parent.exists() and (not completion.parent.is_dir() or linked_input(completion.parent)):
             raise ValueError('Completion storage is unsafe.')

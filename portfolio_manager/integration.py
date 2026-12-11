@@ -80,6 +80,8 @@ class ManagerHost:
         self.franchise_tasks.recover()
         from .delivery_verification import DeliveryVerifier
         self.delivery_verifier = DeliveryVerifier(self.research, self.account_browsers, self.finances)
+        from .adaptive_execution import AdaptiveExecutor
+        self.supervisor.adaptive_executor = AdaptiveExecutor(self.coordinator, self.delivery_verifier)
         self.task_runner = FranchiseTaskRunner(self.franchise_tasks, resources=self.resources,
                                                delivery_verifier=self.delivery_verifier)
 

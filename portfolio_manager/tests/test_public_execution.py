@@ -1,3 +1,4 @@
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import sqlite3
@@ -74,14 +75,15 @@ class PublicTargetTests(unittest.TestCase):
             review = run / 'independent-review.json'
             review.write_text(json.dumps(dict(project_id='P-001', record_sha256='record',
                 candidate_sha256=candidate_sha, files=files, report='Verified fixture.')), encoding='utf-8')
-            with sqlite3.connect(db_path) as db:
+            with closing(sqlite3.connect(db_path)) as db, db:
                 db.execute('CREATE TABLE history (project_id TEXT, kind TEXT, detail TEXT)')
                 db.execute('INSERT INTO history VALUES (?, ?, ?)', ('P-001', 'verified_phase_2', json.dumps(dict(
                     evidence=dict(path=str(candidate), sha256=candidate_sha, independent_review=sha(review.read_bytes()))))))
+            @contextmanager
             def database():
-                db = sqlite3.connect(db_path)
-                db.row_factory = sqlite3.Row
-                return db
+                with closing(sqlite3.connect(db_path)) as db:
+                    db.row_factory = sqlite3.Row
+                    yield db
             coordinator = SimpleNamespace(db_path=db_path, _database=database,
                                           control=lambda: {'stopped': False, 'emergency': False})
             host = SimpleNamespace(repo=root, coordinator=coordinator)

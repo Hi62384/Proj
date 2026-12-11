@@ -43,8 +43,8 @@ def activity_snapshot(host):
         for row in db.execute("""SELECT DISTINCT project_id FROM requests
                 WHERE status='pending' AND expires_at>?""", (time(),)):
             put('project:'+row['project_id'], 'approval')
-        for row in db.execute("""SELECT id,account_id,status,phase FROM franchise_tasks WHERE status!='absorbed'"""):
-            put('franchise-task:'+row['id'], states.get(row['status']))
+        for row in db.execute("""SELECT id,account_id,status,phase,detail FROM franchise_tasks WHERE status!='absorbed'"""):
+            put('franchise-task:'+row['id'], 'queued' if row['status'] == 'running' and 'Waiting' in row['detail'] else states.get(row['status']))
         for row in db.execute("SELECT account_id,status,current_task FROM franchise_task_queue"):
             if row['status']=='running':
                 put(row['account_id'].replace('-',':',1), 'running' if row['current_task'] else 'queued')

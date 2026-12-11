@@ -1159,6 +1159,12 @@ class WorkspaceWindow(QMainWindow):
             overview = (plan['description'] + '\n\nAcceptance criteria\n' + '\n'.join('• ' + x for x in plan['acceptance']) +
                         '\n\nExpected files\n' + '\n'.join(plan['outputs']) + '\n\nDelivery: ' + plan['delivery'] +
                         '\nCreated: ' + task['created_at'][:10])
+            if plan.get('requirements'):
+                overview += '\n\nRequirements\n' + '\n'.join('• ' + x for x in plan['requirements'])
+            if plan.get('notes'):
+                overview += '\n\nNotes\n' + plan['notes']
+            if plan.get('dependencies'):
+                overview += '\n\nDependencies\n' + '\n'.join(plan['dependencies'])
             for widget, value in ((self.task_progress_view, progress), (self.task_overview, overview)):
                 if widget.toPlainText() != value:
                     widget.setPlainText(value)

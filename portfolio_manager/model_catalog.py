@@ -7,7 +7,12 @@ from portfolio_autopilot.codex_relay.diagnostics import sanitize
 
 
 class ModelCatalog:
-    def __init__(self, discover, *, ttl=900):
+    def __init__(self, discover, *, ttl=900, coordinator=None):
+        self.coordinator = coordinator
+        self.preferences = {}
+        if coordinator is not None:
+            with coordinator._database(write=True) as db:
+                db.execute('CREATE TABLE IF NOT EXISTS model_preferences(scope TEXT PRIMARY KEY, model TEXT NOT NULL, effort TEXT NOT NULL)')
         self.discover = discover
         self.ttl = ttl
         self.lock = Lock()
@@ -18,6 +23,25 @@ class ModelCatalog:
         self.error = ""
         self.updated = None
         self.generation = 0
+
+    def preference(self, scope):
+        if scope is None:
+            return '', ''
+        if self.coordinator is None:
+            return self.preferences.get(scope, ('', ''))
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT model,effort FROM model_preferences WHERE scope=?', (str(scope),)).fetchone()
+        return (row['model'], row['effort']) if row else ('', '')
+
+    def save_preference(self, scope, model, effort):
+        if scope is None:
+            return
+        if self.coordinator is None:
+            self.preferences[scope] = (model, effort)
+            return
+        with self.coordinator._database(write=True) as db:
+            db.execute('INSERT INTO model_preferences VALUES (?,?,?) ON CONFLICT(scope) DO UPDATE SET model=excluded.model,effort=excluded.effort',
+                       (str(scope), model, effort))
 
     def snapshot(self):
         with self.lock:

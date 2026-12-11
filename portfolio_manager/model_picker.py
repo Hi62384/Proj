@@ -12,6 +12,7 @@ class ModelPicker:
         self.generation = None
         self.models = {}
         self.preferences = {}
+        self.restoring = False
         self.scope = None
         model.setEditable(False)
         model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -24,18 +25,32 @@ class ModelPicker:
         self.retry.setToolTip('Refresh available Codex models')
         self.retry.clicked.connect(lambda: catalog.refresh(force=True))
         model.currentIndexChanged.connect(self._efforts)
+        model.activated.connect(self._save)
+        effort.activated.connect(self._save)
         self._efforts()
 
     def set_scope(self, scope):
         if scope == self.scope:
             return
-        if self.scope is not None:
-            self.preferences[self.scope] = (self.model.currentData(), self.effort.currentData())
         self.scope = scope
-        model, effort = self.preferences.get(scope, ("", ""))
-        self.model.setCurrentIndex(max(0, self.model.findData(model)))
+        self._restore()
+
+    def _save(self, *_):
+        value = (self.model.currentData() or '', self.effort.currentData() or '')
+        self.preferences[self.scope] = value
+        if hasattr(self.catalog, 'save_preference'):
+            self.catalog.save_preference(self.scope, *value)
+
+    def _restore(self):
+        model, effort = self.preferences.get(self.scope, ('', ''))
+        if hasattr(self.catalog, 'preference'):
+            model, effort = self.catalog.preference(self.scope)
+        # Do not overwrite a saved choice simply because discovery is pending.
+        with QSignalBlocker(self.model):
+            self.model.setCurrentIndex(max(0, self.model.findData(model)))
         self._efforts()
-        self.effort.setCurrentIndex(max(0, self.effort.findData(effort)))
+        with QSignalBlocker(self.effort):
+            self.effort.setCurrentIndex(max(0, self.effort.findData(effort)))
 
     def _efforts(self, *_):
         previous = self.effort.currentData()
@@ -53,14 +68,12 @@ class ModelPicker:
             return
         self.generation = generation
         self.models = models
-        previous = self.model.currentData()
         with QSignalBlocker(self.model):
             self.model.clear()
             self.model.addItem("Codex default", "")
             for model in models:
                 self.model.addItem(model, model)
-            self.model.setCurrentIndex(max(0, self.model.findData(previous)))
-        self._efforts()
+        self._restore()
         self.retry.setEnabled(state != "loading")
         self.status.setText({"idle": "", "loading": "Loading Codex models…",
                              "failed": "Model discovery failed: " + error,

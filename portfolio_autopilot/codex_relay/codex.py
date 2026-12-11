@@ -386,6 +386,11 @@ class Codex:
             if extra_tools and not self.research:
                 policy += ("\nThe host may expose a task-specific proposal tool. Use it within its schema only "
                            "to prepare an exact owner review. A proposal grants no external permissions.\n")
+            if 'portfolio_task_file' in extra_tools and not self.research:
+                policy = policy.replace('No shell execution, tools outside relay_workspace,',
+                                        'No shell execution, tools outside relay_workspace and portfolio_task_file,')
+                policy += ('\nThe host authorizes portfolio_task_file only for the exact declared task deliverables; '
+                           'this permits bounded file chunks, not execution or external actions.\n')
             if 'portfolio_graphical_display' in extra_tools and not self.research:
                 policy = policy.replace('No shell execution, tools outside relay_workspace,',
                                         'No shell execution, tools outside relay_workspace and portfolio_graphical_display,')

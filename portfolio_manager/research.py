@@ -56,7 +56,7 @@ class ResearchJobs:
         self.progress = {}
         self.activity = {}
         self.available_models = []
-        self.model_catalog = ModelCatalog(self._discover_models)
+        self.model_catalog = ModelCatalog(self._discover_models, coordinator=coordinator)
         self.closed = False
         with coordinator._database(write=True) as db:
             initialize_attachments(db)
@@ -623,7 +623,7 @@ class ResearchJobs:
                               'Avoid duplicate existing or completed tasks. Return summary as a JSON object '
                               'with exactly report (Markdown with inspected source URLs) and tasks (array, maximum 12). '
                               'Every task must have title, description, acceptance (array of measurable criteria), '
-                              'outputs (array of exact relative deliverables/*.md, .txt, .json or .csv paths), '
+                              'outputs (array of exact relative legitimate deliverables/ file paths, including source code and binary document/media formats; no native executables or secret files), '
                               'deadline (actual YYYY-MM-DD when known), deadline_days (estimated integer within the owner day limit, '
                               'or null to use the fallback), delivery (local or external). '
                               'Include requirements, notes and dependencies (same-franchise task IDs or titles) when useful. '

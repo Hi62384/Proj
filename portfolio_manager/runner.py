@@ -418,7 +418,33 @@ class OfficialExecutor:
             response = self._turn(config, prompt, restricted, cancelled, emit, save_session)
         if cancelled.is_set():
             raise InterruptedError('Stopped before verifying development.')
-        return response, workspace.verify(verifier) if response['kind'] == 'result' else None
+        evidence = workspace.verify(verifier) if response['kind'] == 'result' else None
+        if evidence and claim['task'].get('id') == 'integrated-build' and work.get('phase') == 'working_phase_2':
+            from .integrated_build import review_candidate
+            def independently_review(expected, manifest, read_only):
+                scope = SimpleNamespace(paths=tuple(sorted(expected)), call=read_only,
+                                        extra_tools={}, call_extra=None)
+                review_prompt = json.dumps({
+                    'task': 'Independently audit the full approved Phase 2 plan and actual implementation. '
+                            'Read PROJECT.md and every exact candidate file. Check functional acceptance, security, '
+                            'completeness and meaningful tests against the plan, not the author’s summary. '
+                            'Host tests ran, but may be candidate-authored; do not confuse passing tests with complete scope. '
+                            'Return kind=result with summary containing JSON {verdict, report}. Use GO only when '
+                            'all Phase 2 requirements are genuinely met; otherwise return NO_GO and explain gaps. '
+                            'No modifications or external actions are allowed.',
+                    'test_count': manifest['tests_run'], 'test_provenance': manifest['test_provenance'],
+                    'files': sorted(expected), 'owner_work_instructions': work.get('instructions', '')},
+                    ensure_ascii=False)
+                with self.session(workspace, cancelled) as review_config:
+                    if work.get('model_choice'):
+                        review_config.model = work['model_choice']
+                    if work.get('effort'):
+                        review_config.reasoning_effort = work['effort']
+                    return self._turn(review_config, review_prompt, scope, cancelled, emit, lambda _: None)
+            evidence['independent_review'] = review_candidate(workspace, evidence, claim,
+                                                               independently_review, cancelled)
+            evidence['tests_run'] = json.loads(Path(evidence['path']).read_text(encoding='utf-8'))['tests_run']
+        return response, evidence
 
     def _turn(self, config, prompt, restricted, cancelled, emit, save_session, *, thread_id=None):
         codex = self._codex_factory(config)
@@ -711,6 +737,44 @@ class Supervisor:
                 if not development_evidence:
                     raise VerificationRequired('The development candidate has no verified test evidence.')
                 self.coordinator.guard_lease(worker_id, lease, lambda _: development_evidence)
+                if task['id'] == 'integrated-build' and claim.get('work_options', {}).get('phase') == 'working_phase_2':
+                    from .integrated_build import validate_review_receipt
+                    from .development import apply_reviewed_candidate
+                    from .applied_verification import validate_applied
+                    validate_review_receipt(Path(development_evidence['path']), development_evidence['sha256'],
+                                            claim['project_id'], development_evidence.get('independent_review'))
+                    self._describe(worker_id, 'working', 'Applying independently reviewed and tested project files')
+                    def integrate(current):
+                        # Only this owner's canonical work folder may be auto-applied.
+                        record_path = safe_path(self.coordinator.repo, current['record_path'])
+                        if verification['folder'] != (record_path.parent / 'work').relative_to(self.coordinator.repo).as_posix():
+                            raise VerificationRequired('Automatic integration is limited to the selected project work folder.')
+                        if cancelled.is_set() or stop.is_set():
+                            raise InterruptedError('Stopped before integration.')
+                        result = apply_reviewed_candidate(self.coordinator.repo, self.coordinator.db_path.parent,
+                                                         development_evidence['path'], development_evidence['sha256'])
+                        validate_applied(self.coordinator.repo, self.coordinator.db_path.parent,
+                                         development_evidence['path'], development_evidence['sha256'])
+                        return result
+                    try:
+                        self.coordinator.guard_lease(worker_id, lease, integrate)
+                        self.coordinator.finish(worker_id, lease, outcome='completed', session_ref=session_ref,
+                                                evidence=development_evidence,
+                                                summary='Integrated exact tested files after independent Phase 2 acceptance.')
+                    except Exception:
+                        # Do not reapply a possibly integrated candidate. Preserve it for reconciliation.
+                        try:
+                            self.coordinator.finish(worker_id, lease, outcome='blocked', session_ref=session_ref,
+                                                    evidence=development_evidence,
+                                                    summary='Independent candidate retained; integration needs reconciliation.')
+                        except (RuntimeError, ValueError, KeyError):
+                            pass
+                        raise
+                    self.coordinator.advance_integrated_build(claim['project_id'])
+                    self._describe(worker_id, 'working', 'Phase 2 verified; Phase 3 ready')
+                    # Do not accidentally claim a release task under the old build authorization.
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
+                    return True
                 self.coordinator.finish(
                     worker_id, lease, outcome='blocked', session_ref=session_ref, evidence=development_evidence,
                     summary='Verified development candidate awaiting review and integration: '

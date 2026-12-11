@@ -564,6 +564,45 @@ if not result.wasSuccessful() or result.testsRun != 1:
         executor.run_development.assert_called_once()
         self.assertTrue(executor.run_development.call_args.args[1].scope.bootstrap)
 
+    def test_integrated_phase_two_binds_the_canonical_work_folder(self):
+        old = _record(self.repo, 'FAKE-001')
+        project = old.parent.parent / 'fake-001-fixture'
+        project.mkdir()
+        old.rename(project / 'project.md')
+        work = project / 'work'
+        work.mkdir()
+        manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
+        worker = manager.register('demo', kind='background', project_id='FAKE-001',
+                                  work_options={'phase': 'working_phase_2', 'canonical_build': True})
+        claim = manager.claim(worker['id'])
+        self.assertEqual(claim['task_id'], 'integrated-build')
+        self.assertEqual(claim['task']['verification'], {
+            'kind': 'development', 'folder': work.relative_to(self.repo).as_posix()})
+        self.assertFalse(claim['task']['provisional'])
+
+    def test_independent_build_review_requires_exact_reads_and_receipt(self):
+        from portfolio_manager.integrated_build import review_candidate, validate_review_receipt
+        workspace = DevelopmentWorkspace(self.repo, self.private, self.scope, self.cancelled,
+                                         project_context=b'Approved fixture scope')
+        self.implement(workspace)
+        evidence = workspace.verify(Mock(run=Mock(return_value=1)))
+        claim = {'project_id': 'FAKE-001',
+                 'record_sha256': hashlib.sha256(b'Approved fixture scope').hexdigest()}
+        result = {'kind': 'result', 'summary': json.dumps({'verdict': 'GO', 'report': 'Checked fixture'})}
+        with self.assertRaisesRegex(DevelopmentError, 'every tested source'):
+            review_candidate(workspace, evidence, claim, lambda *_: result, self.cancelled)
+        def review(expected, manifest, call):
+            with self.assertRaises(ValueError):
+                call(dict(operation='write', path='demo/app.py', content='bad', sha256='new'))
+            for name in expected:
+                call(dict(operation='read', path=name, content='', sha256=''))
+            return result
+        sha = review_candidate(workspace, evidence, claim, review, self.cancelled)
+        receipt = validate_review_receipt(Path(evidence['path']), evidence['sha256'], 'FAKE-001', sha)
+        self.assertEqual(receipt['report'], 'Checked fixture')
+        with self.assertRaises(ValueError):
+            validate_review_receipt(Path(evidence['path']), evidence['sha256'], 'FAKE-002', sha)
+
     def test_worker_rejects_other_project_work_at_dispatch(self):
         _record(self.repo, 'FAKE-001')
         other = self.repo / 'business_portfolio/niches/example/other/work'

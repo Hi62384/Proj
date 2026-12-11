@@ -274,6 +274,21 @@ class Coordinator:
             model, effort = work_options.get('model_choice', ''), work_options.get('effort', '')
             validate_model_settings(model, effort)
             attachments = prepare_attachments(self, work_options.get('attachments', []))
+            integrated_build = work_options.get('canonical_build', False)
+            if integrated_build:
+                from .development import DevelopmentScope, DevelopmentError, project_work_owner
+                from .project_lifecycle import project_phase
+                record_file = _safe_path(self.niches, self.portfolio / record['path'])
+                metadata, _ = build_browser.parse_project(record_file.read_text(encoding='utf-8'), str(record_file))
+                build_folder = (record_file.parent / 'work').relative_to(self.repo).as_posix()
+                if (phase != 'working_phase_2' or project_phase(metadata) != phase
+                        or record_file.name != 'project.md'
+                        or project_work_owner(self.repo, build_folder) != record_file.parent):
+                    raise CoordinatorError('Integrated development requires this project’s canonical work folder.')
+                try:
+                    DevelopmentScope.discover(self.repo, build_folder)
+                except (DevelopmentError, OSError, ValueError) as error:
+                    raise CoordinatorError('Cannot start an executable build: ' + str(error)) from error
         with self._database(write=True) as db:
             self._expire(db)
             control = self._control(db)
@@ -285,6 +300,40 @@ class Coordinator:
                     or db.execute("SELECT 1 FROM worker_targets JOIN workers ON workers.id=worker_id "
                                   "WHERE project_id=? AND state='running'", (project_id,)).fetchone()):
                 raise CoordinatorError('This project already has an active worker.')
+            if work_options is not None and integrated_build:
+                if _digest(record_file) != record['content_sha256']:
+                    raise CoordinatorError('Project record changed. Reload before starting work.')
+                if self._unreconciled_effect(db, project_id):
+                    raise CoordinatorError('Reconcile the external effect before starting local development.')
+                previous = self._tasks(db, project_id)
+                if previous and all(row['provisional'] and row['status'] in {'queued', 'blocked', 'completed'}
+                                    for row in previous):
+                    if any(row['evidence'] and json.loads(row['evidence']).get('kind') == 'passed_test'
+                           for row in previous):
+                        raise CoordinatorError('Review the existing tested development candidate first.')
+                    for row in previous:
+                        self._log(db, 'prior_checkpoint', _json(self._task(row)), project_id=project_id)
+                    db.execute('DELETE FROM tasks WHERE project_id=?', (project_id,))
+                    db.execute('DELETE FROM task_timeout_retries WHERE project_id=?', (project_id,))
+                    previous = []
+                if not previous:
+                    self._insert_task(db, project_id, 0, {
+                        'id': 'integrated-build', 'title': 'Implement and verify the approved Phase 2 plan',
+                        'criteria': 'Implement the complete Phase 2 scope in PROJECT.md, execute meaningful tests, '
+                                    'and independently verify all acceptance criteria. No release or marketing actions.',
+                        'weight': 1, 'depends_on': [],
+                        'verification': {'kind': 'development', 'folder': build_folder}})
+                elif (len(previous) == 1 and previous[0]['id'] == 'integrated-build'
+                      and previous[0]['status'] == 'blocked' and not previous[0]['evidence']):
+                    db.execute("UPDATE tasks SET status='queued',updated_at=? WHERE project_id=? AND id='integrated-build'",
+                               (time.time(), project_id))
+                    db.execute("DELETE FROM task_timeout_retries WHERE project_id=? AND task_id='integrated-build'",
+                               (project_id,))
+                elif any(row['status'] in {'waiting', 'reconcile', 'working'} for row in previous):
+                    raise CoordinatorError('Resolve the existing milestone dependency before resuming.')
+                elif not any(row['status'] == 'queued' and row['verification']
+                             and json.loads(row['verification']).get('kind') == 'development' for row in previous):
+                    raise CoordinatorError('The existing project plan requires review before another executable build.')
             worker_id = uuid4().hex
             db.execute('INSERT INTO workers VALUES (?,?,?,?,?,?,?,NULL)',
                        (worker_id, folder, kind, label, 'running', session_ref, time.time()))
@@ -756,7 +805,15 @@ class Coordinator:
             if rule.get('kind') == 'development':
                 if evidence.get('kind') != 'passed_test' or type(evidence.get('tests_run')) is not int or evidence['tests_run'] < 1:
                     raise CoordinatorError('Development completion requires a successful sandbox check')
-                note = _text(evidence.get('owner_review'), 'owner acceptance review', 6000)
+                automated = evidence.get('independent_review')
+                if automated:
+                    from .integrated_build import validate_review_receipt
+                    if task['id'] != 'integrated-build':
+                        raise CoordinatorError('Automated acceptance is limited to the integrated build milestone.')
+                    review = validate_review_receipt(resolved, expected, project_id, automated)
+                    note = None
+                else:
+                    note = _text(evidence.get('owner_review'), 'owner acceptance review', 6000)
                 from .applied_verification import validate_applied
                 from .development import DevelopmentError
                 try:
@@ -766,9 +823,17 @@ class Coordinator:
                 records, _ = self._catalog()
                 if not records.get(project_id) or records[project_id]['content_sha256'] != report['record_sha256']:
                     raise CoordinatorError('The project record changed after the candidate was verified')
-                return {'kind': evidence['kind'], 'path': name, 'sha256': expected,
-                        'verified_at': evidence.get('verified_at', time.time()),
-                        'tests_run': evidence['tests_run'], 'owner_review': note}
+                accepted = {'kind': evidence['kind'], 'path': name, 'sha256': expected,
+                            'verified_at': evidence.get('verified_at', time.time()),
+                            'tests_run': evidence['tests_run']}
+                if automated:
+                    accepted['independent_review'] = automated
+                    if (review['record_sha256'] != report['record_sha256']
+                            or Path(rule['folder']) != Path(self.portfolio / records[project_id]['path']).parent.relative_to(self.repo) / 'work'):
+                        raise CoordinatorError('Independent review is not bound to the canonical project scope.')
+                else:
+                    accepted['owner_review'] = note
+                return accepted
             if resolved.name != rule['name']:
                 raise CoordinatorError('Completion evidence does not match the milestone verification rule')
         return {'kind': evidence['kind'], 'path': name, 'sha256': expected, 'verified_at': time.time()}
@@ -881,7 +946,11 @@ class Coordinator:
                                   ON CONFLICT(project_id,task_id) DO UPDATE SET attempts=attempts+1''', (pid, task_id))
             elif outcome == 'completed':
                 self._record_path(lease)
-                verified = self._verify_evidence(pid, evidence, self._claim_info(db, lease)['task'])
+                current = self._claim_info(db, lease)
+                if isinstance(evidence, dict) and evidence.get('independent_review'):
+                    if current['work_options'].get('phase') != 'working_phase_2' or task_id != 'integrated-build':
+                        raise CoordinatorError('Automated build acceptance requires an integrated Phase 2 lease.')
+                verified = self._verify_evidence(pid, evidence, current['task'])
             elif outcome == 'blocked' and evidence is not None:
                 task = self._claim_info(db, lease)['task']
                 if not task.get('verification') or task['verification'].get('kind') != 'development':
@@ -901,6 +970,55 @@ class Coordinator:
                 db.execute("UPDATE workers SET state='paused' WHERE id=?", (worker_id,))
             self._log(db, status, summary, project_id=pid, worker_id=worker_id)
             return self._task(db.execute('SELECT * FROM tasks WHERE project_id=? AND id=?', (pid, task_id)).fetchone())
+
+    def advance_integrated_build(self, project_id):
+        """Reconcile a verified local build into Phase 3 exactly once.
+
+        The canonical phase receipt is also the recovery marker if the process
+        exits after writing project.md but before committing the SQLite archive.
+        """
+        from .project_lifecycle import set_phase, project_phase
+        from .project_update import validate_verified_research
+        from .integrated_build import validate_review_receipt
+        records, _ = self._catalog()
+        record = records.get(project_id)
+        if not record:
+            raise CoordinatorError('The project no longer exists.')
+        path = _safe_path(self.niches, self.portfolio / record['path'])
+        with self._database(write=True) as db:
+            control = self._control(db)
+            if control['stopped'] or control['emergency']:
+                return False
+            if db.execute('SELECT 1 FROM leases WHERE project_id=?', (project_id,)).fetchone() or self._unreconciled_effect(db, project_id):
+                return False
+            rows = self._tasks(db, project_id)
+            if len(rows) != 1 or rows[0]['id'] != 'integrated-build' or rows[0]['status'] != 'completed':
+                return False
+            task = self._task(rows[0])
+            evidence = task['evidence'] or {}
+            if not evidence.get('independent_review'):
+                return False
+            review = validate_review_receipt(Path(evidence['path']), evidence['sha256'], project_id,
+                                             evidence['independent_review'])
+            marker = 'Integrated Phase 2: independently reviewed, executable tests passed, candidate SHA-256 ' + evidence['sha256']
+            raw = path.read_bytes()
+            meta, body = build_browser.parse_project(raw.decode('utf-8'), str(path))
+            phase = project_phase(meta)
+            if phase == 'working_phase_2':
+                validate_verified_research(meta, meta, body)
+                if not self._evidence_valid(project_id, rows[0]):
+                    raise CoordinatorError('The integrated build changed after verification.')
+                set_phase(self.repo, path, 'working_phase_3', actor='codex', evidence=marker,
+                          expected_sha256=review['record_sha256'])
+            elif not (phase == 'working_phase_3' and any(
+                    isinstance(item, dict) and item.get('from') == 'working_phase_2'
+                    and item.get('to') == 'working_phase_3' and item.get('evidence') == marker
+                    for item in meta.get('phase_history', []))):
+                return False
+            self._log(db, 'verified_phase_2', _json(task), project_id=project_id)
+            db.execute('DELETE FROM tasks WHERE project_id=? AND id=?', (project_id, task['id']))
+            db.execute('DELETE FROM task_timeout_retries WHERE project_id=? AND task_id=?', (project_id, task['id']))
+            return True
 
     @staticmethod
     def _request(row):

@@ -224,7 +224,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
               description: str | None = None, sale_urls=(),
               marketing_urls=(), other_urls=(), actor: str = "user",
               evidence: str | None = None, title: str | None = None,
-              outcome_evidence: str | None = None, accounts=None) -> dict:
+              outcome_evidence: str | None = None, accounts=None,
+              expected_sha256: str | None = None) -> dict:
     """Apply one handoff; execution transitions belong to the Codex work prompt.
 
     ``actor`` identifies the caller for the audit trail, not an authorization
@@ -239,6 +240,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
     path = record_path(repo, selection)
     with _single_writer(repo / "business_portfolio"):
         original_bytes = path.read_bytes()
+        if expected_sha256 is not None and hashlib.sha256(original_bytes).hexdigest() != expected_sha256:
+            raise ValueError("Project record changed before the verified phase handoff.")
         raw = original_bytes.decode("utf-8").replace("\r\n", "\n")
         meta, body = parse_project(raw, str(path))
         ident = meta.get("id")

@@ -31,12 +31,20 @@ class ProjectWork:
             return 'Research and independent verification queued.'
         coordinator = self.host.coordinator
         with self.host.workspace_lock:
+            # Finish a pending verified phase handoff, including recovery after a restart.
+            if coordinator.advance_integrated_build(meta['id']):
+                return 'Phase 2 verified. Phase 3 is ready; click Resume Work to continue.'
             snapshot = coordinator.snapshot(project_niche_folder(path))
             row = next((row for row in snapshot['projects'] if row['project_id'] == meta['id']), None)
-            if not row or not row['eligible']:
+            canonical_build = phase == 'working_phase_2' and path.name == 'project.md'
+            if not row or (not row['eligible'] and not canonical_build):
                 raise ValueError('No eligible milestone. Review the saved checkpoint, blockers or pending approvals.')
+            if canonical_build:
+                from .project_update import validate_verified_research
+                _, body = parse_project(path.read_text(encoding='utf-8'), str(path))
+                validate_verified_research(meta, meta, body)
             options = dict(phase=phase, instructions=instructions, model_choice=model_choice,
-                           effort=effort, attachments=attachments)
+                           effort=effort, attachments=attachments, canonical_build=canonical_build)
             worker = coordinator.register(project_niche_folder(path), kind='background',
                                           project_id=meta['id'], label=meta['title'][:120], work_options=options)
             try:

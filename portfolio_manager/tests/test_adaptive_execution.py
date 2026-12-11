@@ -156,3 +156,17 @@ class AdaptiveExecutionTests(unittest.TestCase):
         self.run_phase()
         self.assertEqual(self.phase(),PHASES[1])
         self.assertFalse(read_completions(self.repo))
+
+
+    def test_completed_project_cannot_be_reclaimed(self):
+        self.run_phase()
+        self.delivery.passed = True
+        self.run_phase()
+        self.run_phase()
+        self.assertEqual(self.phase(), 'complete')
+        worker = self.manager.register('paid-work/remote-employment', kind='background')
+        self.assertIsNone(self.manager.claim(worker['id']))
+        view = next(r for r in self.manager.snapshot()['projects'] if r['id']==self.pid)
+        self.assertEqual(view['status'],'completed')
+        self.assertEqual(view['progress_pct'],100)
+        self.assertFalse(view['eligible'])

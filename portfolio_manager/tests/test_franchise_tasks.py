@@ -178,3 +178,44 @@ class FranchiseTaskTests(unittest.TestCase):
         self.assertEqual(workspaces.get(space['id'])['selection'], self.account.replace('-', ':', 1))
         self.assertEqual(self.tasks.list_all(), [])
         self.assertTrue(path.is_file())
+
+
+    def test_code_task_runs_host_tests_before_independent_acceptance(self):
+        from unittest.mock import Mock
+        data = json.loads(self.report('Code'))
+        data['tasks'][0]['outputs'] = ['deliverables/actual.py', 'deliverables/test_actual.py']
+        data['tasks'][0]['tests'] = []
+        with self.assertRaisesRegex(ValueError, 'require declared executable tests'):
+            self.tasks.import_report(self.account, 'bad', json.dumps(data), 21)
+        data['tasks'][0]['tests'] = ['deliverables/test_actual.py']
+        ident, = self.tasks.import_report(self.account, 'good', json.dumps(data), 21)
+        stages = []
+        def turn(task, stage, instructions, model, effort, stop, manifest=None):
+            stages.append(stage)
+            if stage == 'work':
+                root = self.tasks.folder(self.account, ident) / 'deliverables'
+                root.mkdir(exist_ok=True)
+                (root/'actual.py').write_text('def value(): return 42\n', encoding='utf-8')
+                (root/'test_actual.py').write_text('import unittest\n', encoding='utf-8')
+                return dict(kind='result', summary='Prepared actual test fixture')
+            self.assertIn('Host ran 1 successful executable checks', instructions)
+            return dict(kind='result', summary=json.dumps(dict(
+                verdict='GO', checked=['Provide the actual summary'], report='Independent fixture review')))
+        verifier = Mock()
+        verifier.run.return_value = 0
+        runner = FranchiseTaskRunner(self.tasks, turn=turn, verifier=verifier)
+        self.addCleanup(runner.close)
+        def execute():
+            runner.start(self.account, ident=ident)
+            with runner.lock:
+                active = runner.active.get(self.account)
+            if active:
+                active[0].join(5)
+        execute()
+        self.assertEqual(self.tasks.get(self.account, ident)['status'], 'blocked')
+        self.assertEqual(stages, ['work'])
+        verifier.run.return_value = 1
+        execute()
+        self.assertEqual(self.tasks.get(self.account, ident)['status'], 'absorbed')
+        self.assertEqual(stages, ['work','work','verify'])
+        self.assertEqual(verifier.run.call_count, 2)

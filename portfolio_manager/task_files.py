@@ -11,7 +11,7 @@ NAME = 'portfolio_task_file'
 CHUNK = 64 * 1024
 FILE_LIMIT = 32 * 1024 * 1024
 TOTAL_LIMIT = 128 * 1024 * 1024
-TEXT = {'.md', '.txt', '.json', '.csv', '.py', '.js', '.ts', '.html', '.css', '.xml', '.svg',
+TEXT = {'.md', '.txt', '.json', '.csv', '.py', '.js', '.mjs', '.cjs', '.ts', '.html', '.css', '.xml', '.svg',
         '.gd', '.cs', '.yaml', '.yml', '.toml', '.sql', '.ini', '.cfg', '.sh'}
 BLOCKED = {'.exe', '.dll', '.com', '.msi', '.bat', '.cmd', '.scr', '.lnk', '.ps1', '.key', '.pem',
            '.pfx', '.p12', '.env', '.sqlite', '.db'}
@@ -79,8 +79,18 @@ class TaskFiles:
         if name not in self.paths or type(offset) is not int or offset < 0:
             raise ValueError('File is outside declared task scope or offset is invalid.')
         path = output_path(self.root, name)
-        current = digest(path) if path.exists() else 'new'
-        size = path.stat().st_size if path.exists() else 0
+        # A sequential read hashes the actual bytes delivered to the reviewer.
+        # Avoid rehashing a large file for every 64 KiB chunk.
+        existing = path.stat() if path.exists() else None
+        size = existing.st_size if existing else 0
+        stamp = (existing.st_size, existing.st_mtime_ns, existing.st_ctime_ns, existing.st_ino) if existing else None
+        previous = self.reads.get(name) if op == 'read' else None
+        if op == 'read' and offset and previous and previous[1] == offset and previous[3] == stamp:
+            current = previous[0]
+        elif op == 'write' and offset and name in self.pending and self.pending[name][3] == stamp:
+            current = self.pending[name][1]
+        else:
+            current = digest(path) if existing else 'new'
         if op == 'info':
             return dict(exists=path.exists(), size=size, sha256=current)
         if args['sha256'] != current:
@@ -92,9 +102,17 @@ class TaskFiles:
                 f.seek(offset)
                 raw = f.read(CHUNK)
             end = offset + len(raw)
-            if offset == 0 or self.reads.get(name) == (current, offset):
-                self.reads[name] = (current, end)
-                if end == size and digest(path) == current:
+            if offset == 0:
+                self.reviewed.pop(name, None)
+                previous = (current, 0, hashlib.sha256(), stamp)
+            if previous and previous[0] == current and previous[1] == offset and previous[3] == stamp:
+                hasher = previous[2]
+                hasher.update(raw)
+                self.reads[name] = (current, end, hasher, stamp)
+                if end == size:
+                    if hasher.hexdigest() != current or digest(path) != current:
+                        self.reads.pop(name, None)
+                        raise ValueError('Deliverable changed during independent reading.')
                     self.reviewed[name] = current
             return dict(data=base64.b64encode(raw).decode('ascii'), next_offset=end,
                         eof=end == size, sha256=current)
@@ -110,16 +128,16 @@ class TaskFiles:
                 self.pending.pop(name)[0].unlink(missing_ok=True)
             temporary = self.staging / (uuid4().hex + path.suffix)
             temporary.touch(exist_ok=False)
-            self.pending[name] = (temporary, current, 0)
+            self.pending[name] = (temporary, current, 0, stamp)
         if name not in self.pending:
             raise ValueError('Start writing at offset zero.')
-        temporary, expected, written = self.pending[name]
-        if expected != current or offset != written:
+        temporary, expected, written, original_stamp = self.pending[name]
+        if expected != current or original_stamp != stamp or offset != written:
             raise ValueError('Write chunks in sequential order using the original hash.')
         with temporary.open('ab') as f:
             f.write(raw)
         end = offset + len(raw)
-        self.pending[name] = (temporary, expected, end)
+        self.pending[name] = (temporary, expected, end, original_stamp)
         if args['final']:
             combined = end + sum(output_path(self.root, p).stat().st_size for p in self.paths
                                  if p != name and output_path(self.root, p).is_file())
@@ -136,6 +154,6 @@ class TaskFiles:
         return dict(next_offset=end)
 
     def close(self):
-        for temporary, _, _ in self.pending.values():
+        for temporary, _, _, _ in self.pending.values():
             temporary.unlink(missing_ok=True)
         self.pending.clear()

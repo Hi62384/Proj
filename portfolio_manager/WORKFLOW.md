@@ -1,0 +1,33 @@
+# Integrated Portfolio Manager workflow
+
+## Create New and Work
+
+Select a niche, project or franchise in the file tree. Create New has three modes: Project, Franchise, and None (conversation only). The model, reasoning effort, cost ceiling and day limit are saved preferences. A creation request is researched and independently verified against the selected context. A failed opportunity can be revised; no record is created until its reviewed proposal is accepted. Inspect the full research and plan before approving. Routine tasks and larger opportunities are treated separately when managing a franchise.
+
+Use Work → Resume Work for the selected record, or Send for additional instructions and attachments. Work preserves previous replies, checkpoint evidence and execution context. Stop interrupts active work without deleting artifacts. The app does not interpret its cost ceiling as permission to spend.
+
+## Project phases and evidence
+
+- Phase 1a: research a feasible opportunity; Phase 1b: independently validate the research and requirements. Approval creates or updates the verified record.
+- Phase 2: produce the actual deliverable. Software uses exact scoped development and executable verification. Structured adaptive plans use measurable local deliverables and explicitly declared Python/Node executable tests where applicable.
+- Phase 3: perform the approved release or execution milestones. An external delivery needs actual observed evidence, not a draft, simulated result or HTTP acknowledgement.
+- Phase 4: complete the approved optimization or marketing milestones. Public products require independently verified release and marketing destinations; financial execution must be confirmed from actual account evidence.
+- Finished: all required verified results are retained and a durable completion receipt is created. Progress and revenue are different; finishing work does not establish future income.
+
+Existing verified Phase 2 records without structured plans can be independently migrated through Work. Legacy later-phase records without sufficient evidence must be reconciled or reopened at Phase 2; the app does not fabricate historical proof.
+
+## Franchise tasks
+
+Manage Franchise researches and independently reviews the next actions. Finite tasks are saved automatically with deadlines, dependencies and acceptance criteria. Larger opportunities are staged in Create New for owner approval. Work on Tasks processes ready tasks sequentially by deadline. Select an individual task to work on it separately, inspect its history and open its deliverables. Work verifies actual files and declared executable checks; Release requires either the approved local handoff or an independently observed external result. Absorption into franchise history is transactional and preserves files, manifest and receipt.
+
+## External action approval
+
+Open the owning franchise browser from a task awaiting delivery or an adaptive project's delivery milestone. Navigate to the approved platform and inspect its upload form. The scoped upload menu selects only verified deliverables, binds exact file hashes and the approved domain, and requires owner confirmation before sending. The existing browser protects against replay of identical upload attempts. Inspect the real result after delivery, then resume Work; for private account receipts explicitly enable sharing of the relevant page. Public results require direct source observation. A supported upload acknowledgement alone never advances a phase.
+
+Account credentials, payment, publishing, irreversible form submissions, unsupported interfaces and financial transactions must use their existing explicit owner-approval/manual boundaries. There is no generic unattended platform publishing, arbitrary shell, trade execution or permission bypass.
+
+## Isolation and diagnostics
+
+Adaptive project deliverables live in the private controller directory under project-execution/<stable project ID>; franchise task files are retained in their private task folders. Open Work files or the task folder from the selected record. Git-tracked records contain public requirements and safe verification references, not private attachments or account receipts. Binary relay access is bounded, path-scoped and chunked. Supported executable tests use the isolated Linux/WSL sandbox; an unavailable sandbox is a blocker, not a passing test. Models are selected from the authenticated model catalog. The scheduler enforces resource limits and the emergency stop.
+
+The automated regression suite uses deterministic protocol, browser and execution fixtures, real file validation and sandbox tests where supported. It does not prove live authentication, current third-party platform eligibility, or live delivery. Those require a connected owner runtime and relevant site authorization.

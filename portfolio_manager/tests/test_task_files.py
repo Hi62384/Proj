@@ -41,3 +41,21 @@ class TaskFileTests(unittest.TestCase):
             self.assertFalse((root/name).exists())
             work.close()
             self.assertFalse(list((root/'staging').iterdir()))
+
+
+    def test_read_hash_covers_actual_returned_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = 'deliverables/raw.bin'
+            path = root/name
+            path.parent.mkdir()
+            raw = b'a' * (CHUNK+17)
+            path.write_bytes(raw)
+            sha = hashlib.sha256(raw).hexdigest()
+            review = TaskFiles(root, [name], root/'review', lambda: True, readonly=True)
+            args = dict(operation='read', path=name, offset=0, sha256=sha, data='', final=False)
+            first = review.call(args)
+            path.write_bytes(b'b'+raw[1:])
+            with self.assertRaises(ValueError):
+                review.call(dict(args, offset=first['next_offset']))
+            self.assertFalse(review.reviewed)

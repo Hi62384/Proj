@@ -83,7 +83,7 @@ class ManagerHost:
         from .adaptive_execution import AdaptiveExecutor
         self.supervisor.adaptive_executor = AdaptiveExecutor(self.coordinator, self.delivery_verifier)
         self.task_runner = FranchiseTaskRunner(self.franchise_tasks, resources=self.resources,
-                                               delivery_verifier=self.delivery_verifier)
+                                               delivery_verifier=self.delivery_verifier, finances=self.finances)
 
     def get_workspace(self, ident):
         return self.workspaces.get(ident)

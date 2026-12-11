@@ -113,6 +113,11 @@ class TaskPanel(QWidget):
                 chunks.append(('Codex · ' + row['stage'].title(), row['response'], True))
         if self.task['checkpoint']:
             chunks.append(('Checkpoint', self.task['checkpoint'], False))
+        if running and queue.get('current_task') == ident:
+            progress = self.host.task_runner.activity_snapshot(ident)
+            if progress.get('progress') or progress.get('activity'):
+                chunks.append(('Codex · ' + progress.get('stage','work').title(),
+                               progress.get('progress') or progress.get('activity'), False))
         self.transcript.render_messages(chunks)
 
     def _delivery_browser(self):

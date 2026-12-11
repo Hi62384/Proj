@@ -694,6 +694,7 @@ class ResearchJobs:
                               'Public means an actual public result; account means an owner-shared private account receipt. '
                               'Choose exact DNS domain and concrete delivery acceptance criteria. '
                               'Include requirements, notes and dependencies (same-franchise task IDs or titles) when useful. '
+                              'For Python or JavaScript source outputs, include tests as exact declared executable unittest or Node test output paths. Host executes these before acceptance. '
                               'Prioritize real deadlines and avoid contradictory commitments. '
                               'Only include worthwhile work that can actually be done within that scope. '
                               'Return an empty array if none. External delivery will remain blocked pending verified owner action. '

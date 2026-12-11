@@ -10,11 +10,13 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import shutil
+from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
-from portfolio_autopilot.codex_relay.config import safe_path, validate_model_settings
+from portfolio_autopilot.codex_relay.config import Config, safe_path, validate_model_settings
 from portfolio_autopilot.codex_relay.diagnostics import sanitize
 from portfolio_autopilot.codex_relay.workspace import Workspace
 from .runner import OfficialExecutor, SENSITIVE_TEXT, _ensure_private_dir, _text
@@ -31,6 +33,21 @@ def clean(value, maximum):
     if not isinstance(value, str) or not value.strip() or len(value) > maximum or SENSITIVE_TEXT.search(value):
         raise ValueError('Invalid or protected task content.')
     return value.strip()
+
+
+def declared_tests(plan):
+    from .development import _test_kind
+    outputs = plan['outputs']
+    tests = plan.get('tests')
+    if tests is None:  # Earlier records can use an already-declared test path.
+        tests = [name for name in outputs if _test_kind(name)]
+    if (not isinstance(tests, list) or any(not isinstance(name, str) for name in tests)
+            or len(set(tests)) != len(tests) or not set(tests) <= set(outputs)
+            or any(not _test_kind(name) for name in tests)):
+        raise ValueError('Declare exact Python unittest or Node test output paths.')
+    if any(Path(name).suffix.lower() in {'.py','.js','.mjs','.cjs'} for name in outputs) and not tests:
+        raise ValueError('Executable task deliverables require declared executable tests.')
+    return tests
 
 
 def selection_id(selection):
@@ -177,7 +194,7 @@ class FranchiseTasks:
         seen = set()
         for plan in plans:
             required = {'title', 'description', 'acceptance', 'outputs', 'delivery'}
-            optional = {'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes', 'delivery_target'}
+            optional = {'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes', 'delivery_target', 'tests'}
             if not isinstance(plan, dict) or not required <= set(plan) or set(plan) - required - optional:
                 raise ValueError('Invalid finite task proposal.')
             title = clean(plan['title'], 180)
@@ -197,6 +214,7 @@ class FranchiseTasks:
                 output_path(self.base, output)
             if len({p.casefold() for p in outputs}) != len(outputs):
                 raise ValueError('Duplicate output paths.')
+            tests = declared_tests(plan)
             # Retain actual deadlines, including overdue commitments. Use the
             # configured limit only when no more specific estimate is available.
             if plan.get('deadline') is not None:
@@ -231,7 +249,7 @@ class FranchiseTasks:
                 target = validate_delivery_target(target)
             validated.append((title, title_key, dict(description=description, acceptance=acceptance,
                               requirements=requirements, notes=notes, dependencies=deps,
-                              outputs=outputs, delivery=delivery, delivery_target=target), due.isoformat()))
+                              outputs=outputs, tests=tests, delivery=delivery, delivery_target=target), due.isoformat()))
         created = []
         with self.coordinator._database(write=True) as db:
             if not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account,)).fetchone():
@@ -423,8 +441,11 @@ class FranchiseTasks:
 
 class FranchiseTaskRunner:
     """Sequential task execution and independent review using restricted Codex."""
-    def __init__(self, tasks, *, resources=None, turn=None, delivery_verifier=None):
+    def __init__(self, tasks, *, resources=None, turn=None, delivery_verifier=None, verifier=None, finances=None):
         self.delivery_verifier = delivery_verifier
+        self.verifier = verifier
+        self.finances = finances
+        self.progress = {}
         self.tasks = tasks
         self.resources = resources
         self.turn = turn or self._official_turn
@@ -481,6 +502,37 @@ class FranchiseTaskRunner:
         state = self.tasks.coordinator.control()
         return stop.is_set() or state['stopped'] or state['emergency']
 
+    def activity_snapshot(self, ident):
+        with self.lock:
+            return dict(self.progress.get(ident, {}))
+
+    def _run_declared_tests(self, task, expected, stop):
+        from .development import BubblewrapVerifier
+        import os
+        plan = json.loads(task['plan'])
+        tests = declared_tests(plan)
+        if not tests:
+            return 0
+        source_root = self.tasks.folder(task['account_id'], task['id'])
+        # Test only the declared bytes in a read-only, networkless sandbox.
+        with TemporaryDirectory(prefix='task-tests-', dir=self.tasks.base) as temp:
+            root = Path(temp)
+            for name, sha in expected.items():
+                source = output_path(source_root, name)
+                destination = output_path(root, name)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+                if inspect_file(destination) != sha:
+                    raise ValueError('Task deliverable changed before testing.')
+            workspace = SimpleNamespace(root=root, scope=SimpleNamespace(
+                folder='deliverables', test_paths=tuple(tests)))
+            verifier = self.verifier or BubblewrapVerifier(
+                Config().wsl_distribution if os.name == 'nt' else None, capture_failure=True)
+            count = verifier.run(workspace, stop)
+        if type(count) is not int or count < 1 or self.tasks.manifest(task) != expected:
+            raise ValueError('Executable tests did not pass or deliverables changed during testing.')
+        return count
+
     def _official_turn(self, task, stage, instructions, model, effort, stop, manifest=None):
         root = self.tasks.folder(task['account_id'], task['id'])
         private = self.tasks.base
@@ -496,6 +548,8 @@ class FranchiseTaskRunner:
                               lambda *_: None, run / 'backups')
 
         def scoped_call(args):
+            if stage != 'work' and args.get('operation') not in {'read','list','check'}:
+                raise ValueError('Independent verification is read-only.')
             if args.get('operation') == 'write':
                 if stage != 'work':
                     raise ValueError('Independent verification is read-only.')
@@ -520,6 +574,14 @@ class FranchiseTaskRunner:
                    'criteria are met, and checked must exactly list the supplied acceptance criteria. '
                    'Otherwise return kind=owner with unmet criteria. Do not modify files.') + '\n\n' + prompt)
         runner = OfficialExecutor()
+        usage = self.finances.usage_recorder(task['account_id'].replace('-', ':', 1)) if self.finances else lambda *_: None
+        def emit(event, value):
+            if event in {'CODEX_PROGRESS','CODEX_ACTIVITY'} and isinstance(value, str):
+                with self.lock:
+                    self.progress.setdefault(task['id'], {})['progress' if event == 'CODEX_PROGRESS' else 'activity'] = sanitize(value)[-16000:]
+            usage(event, value)
+        with self.lock:
+            self.progress[task['id']] = {'stage':stage}
         staged = SimpleNamespace(root=root, run_dir=run, repo=self.tasks.coordinator.repo)
         restricted = SimpleNamespace(paths=tuple(plan['outputs']), call=scoped_call,
                                      extra_tools={FILE_TOOL_NAME: FILE_TOOL}, call_extra=lambda name, args: files.call(args))
@@ -530,10 +592,12 @@ class FranchiseTaskRunner:
                     config.model = model
                 if effort:
                     config.reasoning_effort = effort
-                result = runner._turn(config, prompt, restricted, stop, lambda *_: None, lambda *_: None)
+                result = runner._turn(config, prompt, restricted, stop, emit, lambda *_: None)
             reviewed.update(files.reviewed)
         finally:
             files.close()
+            with self.lock:
+                self.progress.pop(task['id'], None)
         if stage == 'verify' and result['kind'] == 'result' and any(reviewed.get(name) != digest for name, digest in (manifest or {}).items()):
             raise ValueError('Independent verification did not read every exact deliverable.')
         return result
@@ -552,16 +616,32 @@ class FranchiseTaskRunner:
                     with slot as granted:
                         if not granted or self._stopped(stop):
                             raise InterruptedError('Stopped before task execution.')
-                        self.tasks.activity(task, 'Working on ' + task['title'])
-                        result = self.turn(task, 'work', instructions, model, effort, stop)
-                        if self._stopped(stop):
-                            raise InterruptedError('Task interrupted.')
-                        self.tasks.save_turn(task, 'work', model, effort, instructions, clean(result['summary'], 24000))
-                        if result['kind'] != 'result':
-                            raise ValueError('Work requires review: ' + result['summary'])
-                        manifest = self.tasks.manifest(task)
+                        from .development import CandidateTestFailure
+                        declared_tests(json.loads(task['plan']))
+                        feedback = ''
+                        for attempt in range(3):
+                            self.tasks.activity(task, 'Working on ' + task['title'])
+                            prompt = instructions + ('\n\nRepair these actual sandbox test failures:\n' + feedback if feedback else '')
+                            result = self.turn(task, 'work', prompt, model, effort, stop)
+                            if self._stopped(stop):
+                                raise InterruptedError('Task interrupted.')
+                            self.tasks.save_turn(task, 'work', model, effort, prompt, clean(result['summary'], 24000))
+                            if result['kind'] != 'result':
+                                raise ValueError('Work requires review: ' + result['summary'])
+                            manifest = self.tasks.manifest(task)
+                            self.tasks.activity(task, 'Checking declared executable tests')
+                            try:
+                                count = self._run_declared_tests(task, manifest, stop)
+                            except CandidateTestFailure as error:
+                                if attempt == 2:
+                                    raise
+                                feedback = sanitize(error.output)[:6000]
+                                continue
+                            break
                         self.tasks.activity(task, 'Independently verifying task deliverables')
-                        review = self.turn(task, 'verify', '', model, effort, stop, manifest)
+                        review = self.turn(task, 'verify',
+                            ('Host ran ' + str(count) + ' successful executable checks; independently assess actual criteria.'
+                             if count else ''), model, effort, stop, manifest)
                         if self._stopped(stop):
                             raise InterruptedError('Verification interrupted.')
                         self.tasks.save_turn(task, 'verify', model, effort, '', clean(review['summary'], 24000))
@@ -571,7 +651,8 @@ class FranchiseTaskRunner:
                         if (not isinstance(data, dict) or data.get('verdict') != 'GO' or
                                 data.get('checked') != json.loads(task['plan'])['acceptance']):
                             raise ValueError('Independent acceptance criteria were not confirmed.')
-                        task = self.tasks.advance(task, manifest, data['report'])
+                        task = self.tasks.advance(task, manifest, data['report'] +
+                            ('\nHost executable checks passed: ' + str(count) if count else ''))
                 if self._stopped(stop):
                     raise InterruptedError('Stopped before delivery.')
                 self.tasks.activity(task, 'Verifying delivery and retaining files')

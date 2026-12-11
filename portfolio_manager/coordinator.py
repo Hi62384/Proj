@@ -157,6 +157,8 @@ class Coordinator:
             db.execute('INSERT OR IGNORE INTO settings(id,mode,stopped,emergency,max_workers) VALUES (1,?,0,0,?)',
                        ('human', max_workers))
         with self._database(write=True) as db:
+            from .chat_attachments import initialize_attachments
+            initialize_attachments(db)
             if not db.execute('SELECT 1 FROM project_worker_start_migration WHERE id=1').fetchone():
                 db.execute('''INSERT OR IGNORE INTO project_worker_starts(project_id,first_claimed_at)
                               SELECT history.project_id, MIN(history.created_at) FROM history
@@ -1613,8 +1615,11 @@ class Coordinator:
             achieved = sum(task['weight'] for task in tasks if task['verified'])
             progress = round(100 * achieved / sum(row['weight'] for row in rows), 1)
         checkpoint = max((row for row in rows if row['checkpoint']), key=lambda row: row['updated_at'], default=None)
+        from business_portfolio.tools.project_workflow import phase_of
         status = record['work_state']
-        if lease:
+        if phase_of(record) == 'complete':
+            status, progress = 'completed', 100.0
+        elif lease:
             status = 'working'
         elif uncertain or any(row['status'] == 'reconcile' for row in rows):
             status = 'blocked'

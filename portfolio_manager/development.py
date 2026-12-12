@@ -101,7 +101,10 @@ def _scoped_name(name):
 
 
 def _test_kind(name):
-    filename = PurePosixPath(name).name
+    # Classification accepts native paths as well as repository-relative
+    # POSIX paths. This does not grant access: _scoped_name still rejects
+    # noncanonical separators, absolute paths, and traversal.
+    filename = PurePosixPath(os.fspath(name).replace('\\', '/')).name
     if re.fullmatch(r'(?:test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test)\.py', filename):
         return 'python'
     if re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.doctest\.(?:txt|md)', filename):
@@ -115,7 +118,7 @@ def _test_kind(name):
 
 def _looks_like_test(name):
     """Keep common unsupported test formats read-only as well."""
-    path = PurePosixPath(name)
+    path = PurePosixPath(os.fspath(name).replace('\\', '/'))
     filename = path.name
     return bool(any(part.casefold() in {'tests', '__tests__'} for part in path.parts[:-1]) or
                 _test_kind(name) or re.fullmatch(

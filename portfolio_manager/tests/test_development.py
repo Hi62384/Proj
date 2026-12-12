@@ -571,6 +571,27 @@ print(json.dumps({'tests_run':run_python_checks(sys.argv[2:], sys.argv[1])}))
                 if expected:
                     self.assertGreater(json.loads(result.stdout)['tests_run'], 0)
 
+    def test_test_file_classification_accepts_both_separator_styles_without_expanding_scope(self):
+        from portfolio_manager.development import _looks_like_test, _scoped_name
+        for filename, expected in (
+                ('test_fixture.py', 'python'), ('fixture_test.py', 'python'),
+                ('fixture.test.ts', 'node'), ('fixture.spec.mts', 'node'),
+                ('fixture.test.cts', 'node'), ('fixture.spec.js', 'node'),
+                ('examples.doctest.md', 'doctest'), ('compile.test.sh', 'tap'),
+                ('view.test.tsx', None), ('ordinary.ts', None)):
+            for prefix in ('demo/', '/tmp/demo/', 'demo\\', 'C:\\work\\demo\\'):
+                with self.subTest(filename=filename, prefix=prefix):
+                    self.assertEqual(_test_kind(prefix + filename), expected)
+            self.assertEqual(_test_kind(Path('demo') / filename), expected)
+        self.assertTrue(_looks_like_test(r'demo\tests\helper.ts'))
+        self.assertTrue(_looks_like_test(r'C:\work\demo\view.test.tsx'))
+        self.assertFalse(_looks_like_test(r'demo\ordinary.ts'))
+        for unsafe in (r'demo\fixture.test.ts', r'C:\work\demo\fixture.test.ts',
+                       '/tmp/demo/fixture.test.ts', 'demo/../fixture.test.ts'):
+            with self.subTest(unsafe=unsafe), self.assertRaises(DevelopmentError):
+                _scoped_name(unsafe)
+        self.assertEqual(_scoped_name('demo/fixture.test.ts').as_posix(), 'demo/fixture.test.ts')
+
     @unittest.skipUnless(shutil.which('node'), 'Node is required for TypeScript checks')
     def test_typescript_test_driver_runs_actual_typed_assertions(self):
         fixture = self.repo / 'demo' / 'example.test.ts'

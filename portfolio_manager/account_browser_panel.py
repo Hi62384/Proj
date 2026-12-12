@@ -23,6 +23,7 @@ class AccountBrowserPanel(QWidget):
         self.observation = None
         self.download_links = []
         self.upload_targets = []
+        self.extended_upload_targets = []
         self.submit_targets = []
         self.pending_upload = None
         self.delivery_context = None
@@ -151,6 +152,7 @@ class AccountBrowserPanel(QWidget):
         self.observation = None
         self.download_links = []
         self.upload_targets = []
+        self.extended_upload_targets = []
         self.submit_targets = []
         self.pending_upload = self.scoped_upload = None
         self.fields.clear()
@@ -297,10 +299,14 @@ class AccountBrowserPanel(QWidget):
 
     def _stage_upload(self):
         account, observation = self.account, self.observation
+        provider = self.delivery_context
         targets = list(self.upload_targets)
+        if provider:
+            by_element = {target['element']: target for target in targets}
+            by_element.update({target['element']: target for target in self.extended_upload_targets})
+            targets = list(by_element.values())
         if not account or not observation or not targets:
             return
-        provider = self.delivery_context
         scope = None
         if provider:
             from .delivery_verification import account_url
@@ -345,7 +351,10 @@ class AccountBrowserPanel(QWidget):
             path, _ = QFileDialog.getOpenFileName(self, 'Choose the file to review for upload')
         if path and account == self.account and observation == self.observation and provider is self.delivery_context:
             self.scoped_upload = (provider, account, chosen, scope) if chosen else None
-            self._start(self.browsers.stage_upload, observation, target['element'], path)
+            if target.get('scoped'):
+                self._start(self.browsers.stage_upload, observation, target['element'], path, scoped=True)
+            else:
+                self._start(self.browsers.stage_upload, observation, target['element'], path)
 
     def _approve_upload(self):
         pending, account = self.pending_upload, self.account
@@ -367,6 +376,41 @@ class AccountBrowserPanel(QWidget):
             # This callback runs on the browser worker, using immutable review
             # data and host records, never Qt widgets or a model grant.
             authorize = lambda: verify_upload_scope(*scoped[:3], pending, expected=scoped[3])
+        if pending.get('scoped'):
+            if not authorize:
+                self.status.setText('Open an approved delivery before reviewing publication metadata.')
+                return
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Approve publication or upload')
+            dialog.resize(620, 480)
+            layout = QVBoxLayout(dialog)
+            warning = QLabel('Review the exact destination, file, and all visible form values. This may publish or communicate externally. No automatic retry is allowed.')
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
+            detail = QPlainTextEdit()
+            detail.setReadOnly(True)
+            detail.setPlainText(f"POST {pending['destination']}\nControl: {pending['label']}\n"
+                                f"File: {pending['file']} ({pending['bytes']:,} bytes)\n"
+                                f"SHA-256: {pending['sha256']}\nFile field: {pending['field']}\n"
+                                f"Verification fields: {pending['csrf']}\n\n" +
+                                '\n\n'.join(field['name'] + ':\n' + field['value'] for field in pending['fields']))
+            layout.addWidget(detail, 1)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Submit once')
+            buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if self.account == account and self.pending_upload is pending:
+                self.pending_upload = None
+                if accepted:
+                    self._start(self.browsers.send_upload, pending['upload_review'], authorize=authorize)
+                else:
+                    self.status.setText('Publication cancelled.')
+                    self.refresh()
+            return
         dialog = QMessageBox(self)
         dialog.setWindowTitle('Approve account file upload')
         dialog.setTextFormat(Qt.TextFormat.PlainText)
@@ -494,6 +538,7 @@ class AccountBrowserPanel(QWidget):
         self.observation = result.get('observation')
         self.download_links = result.get('download_links') or []
         self.upload_targets = result.get('upload_targets') or []
+        self.extended_upload_targets = result.get('scoped_upload_targets') or []
         self.submit_targets = result.get('submit_targets') or []
         self.page_text.setPlainText(result.get('text') or '')
         self.status.setText(f'{result.get("title") or "Page"} · {result.get("url") or ""}')
@@ -540,7 +585,8 @@ class AccountBrowserPanel(QWidget):
         self.review_page.setEnabled(status == 'open' and self.page_text.document().characterCount() > 1)
         self.open_link.setEnabled(status == 'open' and bool(self.download_links))
         self.download_link.setEnabled(status == 'open' and bool(self.download_links))
-        self.attach_file.setEnabled(status == 'open' and bool(self.upload_targets))
+        self.attach_file.setEnabled(status == 'open' and bool(self.upload_targets or
+                                    (self.delivery_context and self.extended_upload_targets)))
         self.approve_upload.setEnabled(status == 'open' and self.pending_upload is not None)
         self.review_form.setEnabled(status == 'open' and bool(self.submit_targets))
         self.navigation.setEnabled(status in {'open', 'closed'})

@@ -37,8 +37,10 @@ class ReadOnlyNetworkBrowser(Browser):
         result = super().inspect()
         self.download_links = {}
         self.upload_targets = {}
+        self.scoped_upload_targets = {}
         links = []
         uploads = []
+        scoped_uploads = []
         submissions = []
         if not self.preparing and result.get('observation'):
             allowed = origin(self.page.url)
@@ -63,6 +65,21 @@ class ReadOnlyNetworkBrowser(Browser):
                         uploads.append({'element': index, 'label': field['label'].strip(),
                                         'field': target['field'],
                                         'destination': safe_text(display_url(target['url']))[:350]})
+        if result.get('observation'):
+            allowed = origin(self.page.url)
+            for field in result['controls']:
+                index = field['element']
+                if (field['type'] == 'file' and not field['private'] and not field['disabled']
+                        and self.element_frames[index] == self.page.main_frame):
+                    try:
+                        target = upload_target(self.elements[index], allowed, scoped=True)
+                    except Exception:
+                        target = None
+                    if target:
+                        self.scoped_upload_targets[index] = target
+                        scoped_uploads.append(dict(element=index, label=field['label'].strip(),
+                                                   field=target['field'], destination=display_url(target['url']),
+                                                   scoped=True))
         if self.preparing and result.get('observation'):
             allowed = origin(self.page.url)
             for field in result['controls']:
@@ -78,6 +95,7 @@ class ReadOnlyNetworkBrowser(Browser):
                                             'destination': display_url(target['url'])})
         result['download_links'] = links
         result['upload_targets'] = uploads
+        result['scoped_upload_targets'] = scoped_uploads
         result['submit_targets'] = submissions
         return result
 
@@ -131,12 +149,14 @@ class ReadOnlyNetworkBrowser(Browser):
         return self.call({'operation': 'navigate', 'url': url})
 
     def stage_attachment(self, command):
-        if self.preparing or not self.observation:
-            raise Denied('Inspect an unmodified account page before attaching a file.')
+        scoped = command.get('scoped') is True
+        if (self.preparing and not scoped) or not self.observation:
+            raise Denied('Inspect the account page before attaching a file.')
         index = command['element']
         element = self.target(command)
-        target = self.upload_targets.get(index)
-        if not target or upload_target(element, origin(self.page.url)) != target:
+        targets = self.scoped_upload_targets if scoped else self.upload_targets
+        target = targets.get(index)
+        if not target or upload_target(element, origin(self.page.url), scoped=scoped) != target:
             raise Denied('The upload form changed. Inspect the account page again.')
         self.staged_upload = StagedUpload.read(self.observation, index, target, command['path'])
         return self.staged_upload.review()
@@ -146,7 +166,10 @@ class ReadOnlyNetworkBrowser(Browser):
         if not staged or staged.ident != command['review'] or monotonic() >= staged.until:
             raise Denied('The upload review expired. Select the attachment again.')
         element = self.target({'observation': staged.observation, 'element': staged.element})
-        if self.preparing or upload_target(element, origin(self.page.url)) != staged.target:
+        scoped = staged.target.get('scoped') is True
+        if scoped and command.get('authorize') is None:
+            raise Denied('Review the exact scoped publication form before submitting.')
+        if (self.preparing and not scoped) or upload_target(element, origin(self.page.url), scoped=scoped) != staged.target:
             raise Denied('The upload form changed. Inspect the account page again.')
         self.observation = None
         return staged.send(command['coordinator'], command['account'], self.permissions,
@@ -371,7 +394,7 @@ class AccountBrowsers:
         if isinstance(result, bytes) or action in direct:
             return result
         return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation',
-                                                  'diagnostics', 'download_links', 'upload_targets', 'submit_targets')}
+                                                  'diagnostics', 'download_links', 'upload_targets', 'scoped_upload_targets', 'submit_targets')}
 
     @staticmethod
     def _url(url):
@@ -480,11 +503,13 @@ class AccountBrowsers:
             raise ValueError('This account has no downloads yet.') from None
         return account_download_folder(directory)
 
-    def stage_upload(self, account, observation, element, path):
+    def stage_upload(self, account, observation, element, path, *, scoped=False):
         if not isinstance(observation, str) or type(element) is not int or not isinstance(path, str):
             raise ValueError('Choose an upload field and local file.')
+        if type(scoped) is not bool:
+            raise ValueError('Choose an inspected scoped upload form.')
         return self._submit(account, {'operation': 'stage_upload', 'observation': observation,
-                                      'element': element, 'path': path})
+                                      'element': element, 'path': path, 'scoped': scoped})
 
     def stage_form(self, account, observation, element):
         if not isinstance(observation, str) or type(element) is not int:

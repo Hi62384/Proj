@@ -41,7 +41,92 @@ FORM = """e => {
 }"""
 
 
-def upload_target(element, site):
+# Additional metadata-bearing forms are available only in the explicitly
+# reviewed delivery route, never through a worker's upload proposal.
+SCOPED_FORM = r"""e => {
+    const f=e.form;
+    const elements=f && Object.getOwnPropertyDescriptor(HTMLFormElement.prototype,'elements').get.call(f);
+    if (!f || e.tagName!=='INPUT' || e.type!=='file' || e.multiple ||
+        e.matches(':disabled') || e.files.length || elements.length>30 ||
+        (f.getAttribute('method')||'get').toLowerCase()!=='post' ||
+        (f.getAttribute('enctype')||'').toLowerCase()!=='multipart/form-data' ||
+        f.getAttribute('target')) return null;
+    const controls=Array.from(elements).filter(c=>!c.matches(':disabled'));
+    if (controls.filter(c=>c.type==='file').length!==1) return null;
+    const submits=controls.filter(c=>(c.tagName==='BUTTON'||c.tagName==='INPUT') && c.type==='submit');
+    if (submits.length!==1 || controls.some(c=>c.type==='image')) return null;
+    const submit=submits[0];
+    if (['formaction','formmethod','formenctype','formtarget','formnovalidate'].some(x=>submit.hasAttribute(x))) return null;
+    const sensitive=/password|secret|token|captcha|otp|credit.?card|card.?number|cc-|cvv|cvc|iban|mfa|two.factor|security.?code|verification.?code|one.?time|sign.?in|log.?in|username|payment|billing/i;
+    for (const c of controls) {
+        const label=(c.getAttribute('aria-label')||c.labels?.[0]?.innerText||c.placeholder||c.name||'');
+        if (c.type==='password' || (c.type!=='hidden' && sensitive.test(label+' '+(c.autocomplete||'')))) return null;
+        if (c!==e && c.willValidate && !c.validity.valid) return null;
+    }
+    const hidden=[], visible=[];
+    let files=0;
+    for (const [name,value] of new FormData(f,submit).entries()) {
+        if (typeof value!=='string') {
+            if (name!==e.name || value.size || value.name) return null;
+            files++;
+            continue;
+        }
+        const named=controls.filter(c=>c.name===name);
+        if (!named.length || named.some(c=>c.type==='file') ||
+            (named.some(c=>c.type==='hidden') && named.some(c=>c.type!=='hidden'))) return null;
+        (named.every(c=>c.type==='hidden')?hidden:visible).push([name,value]);
+    }
+    if (files!==1) return null;
+    return {url:new URL(f.getAttribute('action')||document.URL,document.baseURI).href,
+            field:e.name,hidden,visible,labels:[(submit.getAttribute('aria-label')||submit.innerText||submit.value||'Submit').slice(0,200)],
+            scoped:true};
+}"""
+
+
+def _scoped_target(form, site):
+    if not isinstance(form, dict) or set(form) != {'url','field','hidden','visible','labels','scoped'}:
+        return None
+    if not same_origin_url(form['url'], site) or form['scoped'] is not True:
+        return None
+    address = urlsplit(form['url'])
+    if (address.query or address.fragment or re.search(
+            r'(?:^|[/_-])(log-?in|sign-?in|oauth|auth|authenticate|authorize|checkout|payment|purchase|subscribe|unsubscribe|unpublish|delete|refund|withdraw|transfer)(?:$|[/_.-])',
+            address.path, re.I)):
+        return None
+    if request_review('POST', form['url']).category in {'payment', 'security', 'destructive'}:
+        return None
+    if (not isinstance(form['labels'], list) or len(form['labels']) != 1 or
+            not isinstance(form['labels'][0], str) or
+            commit_label(form['labels'][0]).category in {'payment','security','destructive'} or
+            re.match(r'^\s*(?:unpublish|unsubscribe)\b', form['labels'][0], re.I)):
+        return None
+    if not isinstance(form['field'], str) or not FIELD.fullmatch(form['field']):
+        return None
+    hidden, visible = form['hidden'], form['visible']
+    if not isinstance(hidden, list) or not isinstance(visible, list) or len(hidden)>10 or len(visible)>30:
+        return None
+    from .runner import SENSITIVE_TEXT
+    for pairs, private in ((hidden, True), (visible, False)):
+        for pair in pairs:
+            if (not isinstance(pair, list) or len(pair)!=2 or
+                    not all(isinstance(x, str) for x in pair)):
+                return None
+            name, value = pair
+            if not FIELD.fullmatch(name) or name == form['field'] or '\0' in value:
+                return None
+            if private:
+                if not CSRF.fullmatch(name) or not 0<len(value)<=4096 or '\r' in value or '\n' in value:
+                    return None
+            elif len(value)>20000 or CSRF.fullmatch(name) or SENSITIVE_TEXT.search(value):
+                return None
+    if sum(len(value.encode('utf-8')) for _, value in visible)>100000:
+        return None
+    return form
+
+
+def upload_target(element, site, *, scoped=False):
+    if scoped:
+        return _scoped_target(element.evaluate(SCOPED_FORM), site)
     form = element.evaluate(FORM)
     if not form or not same_origin_url(form['url'], site) or request_review('POST', form['url']).required:
         return None
@@ -99,18 +184,24 @@ class StagedUpload:
                    sha256(contents).hexdigest(), monotonic() + 90)
 
     def review(self):
-        return {'upload_review': self.ident, 'file': self.filename, 'bytes': len(self.contents),
-                'sha256': self.digest, 'destination': display_url(self.target['url']),
-                'field': self.target['field'], 'csrf': len(self.target['hidden'])}
+        result = {'upload_review': self.ident, 'file': self.filename, 'bytes': len(self.contents),
+                  'sha256': self.digest, 'destination': display_url(self.target['url']),
+                  'field': self.target['field'], 'csrf': len(self.target['hidden'])}
+        if self.target.get('scoped'):
+            result.update(scoped=True, label=self.target['labels'][0],
+                          fields=[dict(name=name, value=value) for name, value in self.target['visible']])
+        return result
 
     def send(self, coordinator, account, permissions, cookies, *, authorize=None, retry_of=None):
         if retry_of is not None and authorize is None:
             raise Denied('A retry requires a fresh owner approval.')
+        if self.target.get('scoped') and authorize is None:
+            raise Denied('Publishing metadata and files require exact scoped owner approval.')
         url = self.target['url']
         address = urlsplit(url)
         boundary = 'portfolio-' + uuid4().hex
         parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
-                 for name, value in self.target['hidden']]
+                 for name, value in [*self.target['hidden'], *self.target.get('visible', [])]]
         field = self.target['field']
         parts.extend((f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{self.filename}"\r\n'
                       'Content-Type: application/octet-stream\r\n\r\n'.encode(), self.contents,

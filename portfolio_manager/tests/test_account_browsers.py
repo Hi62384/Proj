@@ -89,6 +89,13 @@ class BrowserSite(BaseHTTPRequestHandler):
               <label>Publish fixture <input type="file" name="document"></label>
               <button type="submit">Publish</button>
             </form>
+            <form action="/publish" method="post" enctype="multipart/form-data">
+              <label>Release package <input type="file" name="package" required></label>
+              <label>Release title <input name="title" required></label>
+              <label>Description <textarea name="description">Initial description</textarea></label>
+              <input type="hidden" name="csrf_token" value="fixture-private-csrf">
+              <button type="submit" name="action" value="publish">Publish</button>
+            </form>
             <form action="/submit-fixture" method="post">
               <label>Subject <input name="subject"></label>
               <input type="hidden" name="csrf_token" value="fixture-csrf">
@@ -121,7 +128,7 @@ class BrowserSite(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.requests.append((self.path, 'POST'))
-        if self.path in {'/receive-file', '/receive-uncertain', '/submit-fixture', '/submit-uncertain'}:
+        if self.path in {'/receive-file', '/receive-uncertain', '/submit-fixture', '/submit-uncertain', '/publish'}:
             self.server.uploads.append((self.path, self.headers.get('Cookie', ''),
                                         self.rfile.read(int(self.headers['Content-Length']))))
             if self.path == '/submit-uncertain' or (self.path == '/receive-uncertain' and not getattr(self.server, 'acknowledge_retry', False)):
@@ -455,6 +462,70 @@ class RealAccountBrowserTests(unittest.TestCase):
                     self.assertEqual(coordinator.snapshot()['projects'][0]['milestones'][0]['status'], 'completed')
                 finally:
                     supervisor.close()
+                    browsers.close()
+                    self._await_closed(browsers, account)
+                    site.shutdown()
+                    server.join(timeout=3)
+
+    def test_scoped_publication_upload_preserves_metadata_and_requires_review(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'FAKE-001')
+            accounts = Accounts(Coordinator(repo, root / 'state' / 'coordinator.sqlite3'))
+            account = accounts.create('N-demo', 'Publication account')
+            browsers = AccountBrowsers(accounts)
+            file = root / 'fixture.txt'
+            file.write_text('verified release bytes', encoding='utf-8')
+            with ThreadingHTTPServer(('127.0.0.1', 0), BrowserSite) as site:
+                site.requests, site.uploads = [], []
+                server = Thread(target=site.serve_forever, daemon=True)
+                server.start()
+                address = f'http://127.0.0.1:{site.server_port}'
+                def stage(page):
+                    target = next(row for row in page['scoped_upload_targets'] if row['label'] == 'Release package')
+                    return browsers.stage_upload(account, page['observation'], target['element'],
+                                                 str(file), scoped=True).result(timeout=20)
+                try:
+                    page = browsers.navigate(account, address).result(timeout=45)
+                    self.assertNotIn('Release package', {row['label'] for row in page['upload_targets']})
+                    field = next(row for row in page['controls'] if row['label'] == 'Release title')
+                    page = browsers.prepare(account, page['observation'], field['element'], operation='fill',
+                                            value='Reviewed release').result(timeout=20)
+                    review = stage(page)
+                    self.assertEqual(review['destination'], address + '/publish')
+                    self.assertIn({'name':'title','value':'Reviewed release'}, review['fields'])
+                    self.assertIn({'name':'action','value':'publish'}, review['fields'])
+                    self.assertNotIn('fixture-private-csrf', str(review))
+                    with self.assertRaisesRegex(ValueError, 'scoped publication form'):
+                        browsers.send_upload(account, review['upload_review']).result(timeout=20)
+                    self.assertEqual(site.uploads, [])
+                    page = browsers.read(account, 'inspect').result(timeout=20)
+                    review = stage(page)
+                    session = browsers._sessions[account]
+                    session.executor.submit(lambda: session.browser.page.eval_on_selector(
+                        'input[name=title]', "e => e.value='Changed title'")).result(timeout=10)
+                    with self.assertRaisesRegex(ValueError, 'upload form changed'):
+                        browsers.send_upload(account, review['upload_review'], authorize=lambda: None).result(timeout=20)
+                    self.assertEqual(site.uploads, [])
+                    page = browsers.read(account, 'inspect').result(timeout=20)
+                    review = stage(page)
+                    approved = []
+                    response = browsers.send_upload(account, review['upload_review'],
+                                                    authorize=lambda: approved.append(True)).result(timeout=20)
+                    self.assertEqual(approved, [True])
+                    self.assertEqual(response['http_status'], 201)
+                    self.assertEqual(len(site.uploads), 1)
+                    body = site.uploads[0][2]
+                    self.assertIn(b'Changed title', body)
+                    self.assertIn(b'Initial description', body)
+                    self.assertIn(b'verified release bytes', body)
+                    page = browsers.read(account, 'inspect').result(timeout=20)
+                    review = stage(page)
+                    with self.assertRaisesRegex(ValueError, 'already has an upload attempt'):
+                        browsers.send_upload(account, review['upload_review'], authorize=lambda: None).result(timeout=20)
+                    self.assertEqual(len(site.uploads), 1)
+                finally:
                     browsers.close()
                     self._await_closed(browsers, account)
                     site.shutdown()

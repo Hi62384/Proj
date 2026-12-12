@@ -117,7 +117,7 @@ class PublicTargetTests(unittest.TestCase):
             repo = root / 'repo'
             legacy = _record(repo, 'DEMO-001')
             project = legacy.parent.parent / 'demo-001'
-            project.mkdir()
+            (project / 'work').mkdir(parents=True)
             path = project / 'project.md'
             meta, _ = parse_project(legacy.read_text(encoding='utf-8'))
             meta.update(verified_fields(), record_type='product_candidate', draft=False,

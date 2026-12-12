@@ -1,8 +1,12 @@
 """Owner-only, exact verified deliverables for the scoped upload review UI."""
 import hashlib
+import io
 import json
+import os
 import re
-from pathlib import Path
+import tempfile
+import zipfile
+from pathlib import Path, PurePosixPath
 
 from business_portfolio.tools.project_ownership import account_owner
 from business_portfolio.tools.project_workflow import phase_of
@@ -94,6 +98,67 @@ def project_delivery_context(host, selection):
                            'record_sha256': records[meta['id']]['content_sha256']})
 
 
+def _verified_source_archive(coordinator, project_id, candidate, files):
+    """Create a deterministic source bundle of precisely the reviewed bytes.
+
+    This is a source package, not proof of a compiled distribution or external
+    publication. No unreviewed files, secrets, or private project metadata enter it.
+    """
+    from .runner import _ensure_private_dir
+    from .coordinator import _safe_path
+    from .browser_uploads import MAX_UPLOAD_BYTES
+    if (not re.fullmatch(r'[A-Z][A-Z0-9_-]*-[0-9]{3,}', project_id)
+            or not re.fullmatch(r'[a-f0-9]{64}', candidate)):
+        raise ValueError('Invalid verified source package identity.')
+    if len(files) < 2 or len(files) > 120:
+        return None
+    total = 0
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for file, name, sha in sorted(files, key=lambda row: row[1]):
+            # Review receipts can include legitimately empty files. Include
+            # those in the archive even though they are not individually useful.
+            relative = PurePosixPath(name)
+            if (relative.is_absolute() or relative.as_posix() != name or
+                    any(p.startswith('.') for p in relative.parts) or '\\' in name):
+                raise ValueError('The verified archive contains an unsafe path.')
+            total += file.stat().st_size
+            if total > 8_000_000:
+                return None
+            with file.open('rb') as stream:
+                data = stream.read(8_000_001)
+            if hashlib.sha256(data).hexdigest() != sha:
+                raise ValueError('The independently verified build has changed.')
+            entry = zipfile.ZipInfo(name, (1980,1,1,0,0,0))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            entry.external_attr = 0o100644 << 16
+            archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    data = buffer.getvalue()
+    if len(data) > MAX_UPLOAD_BYTES:
+        return None
+    private = coordinator.db_path.parent
+    directory = _ensure_private_dir(private / 'delivery-packages' / project_id / candidate, private)
+    filename = project_id + '-verified-source.zip'
+    target = directory / filename
+    expected = hashlib.sha256(data).hexdigest()
+    if target.exists() or target.is_symlink():
+        existing = _safe_path(directory, target)
+        if not existing.is_file() or existing.stat().st_size != len(data):
+            raise ValueError('The verified source package changed.')
+        with existing.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+                raise ValueError('The verified source package changed.')
+    else:
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+        try:
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return dict(name=filename, path=str(target), sha256=expected)
+
+
 def _public_delivery_scope(host, path, meta, phase, account, row, record):
     """Use the approved public target and the exact independently tested build.
 
@@ -103,7 +168,8 @@ def _public_delivery_scope(host, path, meta, phase, account, row, record):
     from .public_execution import PHASE_KEYS, validate_targets
     from .integrated_build import validate_review_receipt
     from .coordinator import _safe_path
-    from .task_files import BLOCKED, FILE_LIMIT
+    from .task_files import BLOCKED
+    from .browser_uploads import MAX_UPLOAD_BYTES
     coordinator = host.coordinator
     targets = validate_targets(meta.get('execution_targets'))[PHASE_KEYS[phase]]
     prefix = PHASE_KEYS[phase]
@@ -120,6 +186,8 @@ def _public_delivery_scope(host, path, meta, phase, account, row, record):
            for t in row['milestones']):
         raise ValueError('Reconcile the changed approved targets before delivery.')
     expected = []
+    bundle_files = []
+    bundle_allowed = True
     # The archived Phase 2 task is host evidence, not a user-supplied path.
     with coordinator._database() as db:
         archived = db.execute("SELECT detail FROM history WHERE project_id=? AND kind='verified_phase_2' ORDER BY rowid DESC LIMIT 1",
@@ -148,10 +216,16 @@ def _public_delivery_scope(host, path, meta, phase, account, row, record):
             relative = file.relative_to(work)
             # Empty source files (e.g. __init__.py) are legitimate parts of a
             # tested build, but not individually useful upload deliverables.
-            if (not 0 < file.stat().st_size <= FILE_LIMIT or file.suffix.lower() in BLOCKED
-                    or any(part.startswith('.') for part in relative.parts)):
+            if file.suffix.lower() in BLOCKED or any(part.startswith('.') for part in relative.parts):
+                bundle_allowed = False
                 continue
-            expected.append(dict(name=relative.as_posix(), path=str(file), sha256=sha))
+            bundle_files.append((file, relative.as_posix(), sha))
+            if 0 < file.stat().st_size <= MAX_UPLOAD_BYTES:
+                expected.append(dict(name=relative.as_posix(), path=str(file), sha256=sha))
+        if bundle_allowed and phase == 'working_phase_3':
+            package = _verified_source_archive(coordinator, meta['id'], evidence['sha256'], bundle_files)
+            if package:
+                expected.append(package)
     control = coordinator.control()
     if control['stopped'] or control['emergency'] or not account:
         raise ValueError('Resume Portfolio Manager and select an active delivery browser.')

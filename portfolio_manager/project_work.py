@@ -97,6 +97,12 @@ class ProjectWork:
         path, meta = self._project(selection)
         if meta.get('phase_plan'):
             return artifact_root(self.host.coordinator, meta['id'])
+        if phase_of(meta) in {'working_phase_3','working_phase_4'}:
+            # Show retained publication drafts, not merely the source folder.
+            # The directory is private and belongs only to the selected project.
+            from .runner import _ensure_private_dir
+            private = self.host.coordinator.db_path.parent
+            return _ensure_private_dir(private / 'worker-runs' / meta['id'], private)
         return path.parent / 'work' if path.name == 'project.md' else path.parent
 
     def research_activity(self, selection):

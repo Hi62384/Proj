@@ -386,9 +386,28 @@ class Coordinator:
                 elif ({row['id']: self._task(row)['verification'] for row in previous}
                       != {plan['id']: plan['verification'] for plan in plans}):
                     raise CoordinatorError('Existing milestones do not match the approved public target plan. Reconcile them first.')
-                elif any(row['status'] in {'working', 'waiting', 'reconcile'} for row in previous):
-                    raise CoordinatorError('Resolve the pending owner action or reconciliation first.')
                 else:
+                    # Older public Work runs parked on an informational manual
+                    # request. Explicit Resume Work rechecks the real result,
+                    # without falsely completing the request or granting authority.
+                    for row in previous:
+                        if row['status'] != 'waiting':
+                            continue
+                        requests = db.execute("""SELECT * FROM requests WHERE project_id=? AND task_id=?
+                            AND status IN ('pending','deferred')""", (project_id, row['id'])).fetchall()
+                        if requests and all(
+                                item['kind']=='manual' and item['action']=='Review project dependency'
+                                and item['cost_cad']==0 and item['record_sha256']==record['content_sha256']
+                                and item['scope']=='This portfolio task only. No permission or payment is granted by recording this request.'
+                                for item in requests):
+                            for item in requests:
+                                db.execute("UPDATE requests SET status='revoked',decision='resume_verification' WHERE id=?",
+                                           (item['id'],))
+                                self._log(db, 'human_recheck', item['id'], project_id=project_id, worker_id=item['worker_id'])
+                            db.execute("UPDATE tasks SET status='blocked',updated_at=? WHERE project_id=? AND id=?",
+                                       (time.time(), project_id, row['id']))
+                    if any(row['status'] in {'working','waiting','reconcile'} for row in self._tasks(db, project_id)):
+                        raise CoordinatorError('Resolve the pending owner action or reconciliation first.')
                     db.execute("UPDATE tasks SET status='queued',updated_at=? WHERE project_id=? AND status='blocked'", (time.time(), project_id))
             if work_options is not None and adaptive:
                 if _digest(record_file) != record['content_sha256'] or self._unreconciled_effect(db, project_id):

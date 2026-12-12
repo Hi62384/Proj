@@ -92,10 +92,68 @@ class PublicTargetTests(unittest.TestCase):
                             evidence='Integrated Phase 2: independently reviewed, executable tests passed, candidate SHA-256 ' + candidate_sha)])
             args = (host, project / 'project.md', meta, 'working_phase_3', 'project-P-001', {'milestones': []}, {'content_sha256': 'a'*64})
             scope = _public_delivery_scope(*args)
-            self.assertEqual([item['name'] for item in scope['files']], ['package.zip'])
+            self.assertEqual([item['name'] for item in scope['files']], ['package.zip', 'P-001-verified-source.zip'])
+            import zipfile
+            bundle = scope['files'][1]
+            with zipfile.ZipFile(bundle['path']) as archive:
+                self.assertEqual(archive.namelist(), ['__init__.py', 'package.zip'])
+                self.assertEqual(archive.read('__init__.py'), b'')
+                self.assertEqual(archive.read('package.zip'), package.read_bytes())
+            self.assertEqual(scope, _public_delivery_scope(*args))
+            self.assertEqual(hashlib.sha256(Path(bundle['path']).read_bytes()).hexdigest(), bundle['sha256'])
             empty.write_bytes(b'changed after verification')
             with self.assertRaisesRegex(ValueError, 'build has changed'):
                 _public_delivery_scope(*args)
+
+    def test_public_owner_dependency_rechecks_without_manual_completion(self):
+        from portfolio_manager.coordinator import Coordinator
+        from portfolio_manager.runner import Supervisor
+        from portfolio_manager.tests.test_runner import _record, _call
+        from portfolio_manager.tests.test_project_update import VERIFIED_BODY, verified_fields
+        from business_portfolio.tools.build_browser import parse_project
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / 'repo'
+            legacy = _record(repo, 'DEMO-001')
+            project = legacy.parent.parent / 'demo-001'
+            project.mkdir()
+            path = project / 'project.md'
+            meta, _ = parse_project(legacy.read_text(encoding='utf-8'))
+            meta.update(verified_fields(), record_type='product_candidate', draft=False,
+                        workflow_version=3, project_phase='working_phase_3',
+                        execution_targets={'release': [self.target], 'marketing': [self.target]})
+            path.write_text('---\n'+json.dumps(meta)+'\n---\n'+VERIFIED_BODY, encoding='utf-8')
+            legacy.unlink()
+            coordinator = Coordinator(repo, root / 'private' / 'state.sqlite3')
+            options = dict(phase='working_phase_3', public_targets=True)
+            worker = coordinator.register('demo', kind='background', project_id='DEMO-001', work_options=options)
+            claim = coordinator.claim(worker['id'])
+            self.assertIsNotNone(claim)
+            # An older controller's informational request must be safely retired.
+            request = coordinator.request_human(worker['id'], claim['lease_token'], kind='manual',
+                action='Review project dependency', reason='Publish the listing',
+                scope='This portfolio task only. No permission or payment is granted by recording this request.')
+            coordinator.set_worker_state(worker['id'], 'stopped')
+            worker = coordinator.register('demo', kind='background', project_id='DEMO-001', work_options=options)
+            claim = coordinator.claim(worker['id'])
+            self.assertIsNotNone(claim)
+            with coordinator._database() as db:
+                self.assertEqual(db.execute('SELECT status FROM requests WHERE id=?',
+                                           (request['id'],)).fetchone()[0], 'revoked')
+            class Executor:
+                def run(self, claim, workspace, cancelled, emit, save_session):
+                    _call(workspace, 'write', 'result.md', 'Exact release copy.', 'new')
+                    return dict(kind='owner', summary='Awaiting publication.')
+            supervisor = Supervisor(coordinator, executor=Executor())
+            self.addCleanup(supervisor.close)
+            self.assertFalse(supervisor._run_turn(worker['id'], claim, threading.Event()))
+            coordinator.set_worker_state(worker['id'], 'paused')
+            row = next(p for p in coordinator.snapshot()['projects'] if p['id']=='DEMO-001')
+            self.assertEqual(row['milestones'][0]['status'], 'blocked')
+            self.assertFalse(coordinator.snapshot()['requests'])
+            worker = coordinator.register('demo', kind='background', project_id='DEMO-001', work_options=options)
+            self.assertIsNotNone(coordinator.claim(worker['id']))
 
     def test_legacy_partial_release_reconciles_before_phase_advancement(self):
         from portfolio_manager.project_work import ProjectWork

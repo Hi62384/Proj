@@ -354,13 +354,16 @@ class OfficialExecutor:
         if (task.get('verification') or {}).get('kind') == 'public_target':
             prompt += '\nApproved public destination: ' + json.dumps(task['verification']['target'], ensure_ascii=False)
             prompt += ('\nPrepare the actual required release or marketing material. Use only authorized owner-shared actions. '
+                       'Save the exact ready-to-use listing, promotional copy, metadata and remaining owner action in result.md. '
+                       'If a shared browser is present, prepare the allowed non-sensitive fields locally; never submit. '
                        'If publication requires login, payment, submission or approval, report kind=owner and the exact dependency. '
+                       'When an owner provides a public result URL, check that it matches this approved destination; do not submit again. '
                        'Only after a real public result exists, return kind=result with summary JSON {"url":"exact public result URL"}. '
                        'Never report a draft, upload acknowledgment, preview, homepage, or fabricated URL as published.')
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt += '\nAn owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
-            prompt += '\nAn owner-shared account site is available through portfolio_account_browser for read-only inspection.'
+            prompt += '\nAn owner-shared account site is available through portfolio_account_browser for inspection and local, non-submitting form preparation.'
         # Candidate paths do not need filesystem grants or model-visible command access.
         restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
@@ -759,7 +762,9 @@ class Supervisor:
                 workspace.restore_interrupted(claim)
             else:
                 workspace = IsolatedWorkspace(self.coordinator.repo, self.coordinator.db_path.parent, claim, cancelled)
-                if self.uploads:
+                # Public destinations use the exact phase-bound verified delivery
+                # browser, not the generic unverified-draft upload proposal tool.
+                if self.uploads and not public_target:
                     acknowledged = self.uploads.resume(worker_id, claim, cancelled)
                     if acknowledged:
                         claim = {**claim, 'checkpoint': (claim['checkpoint'] or '') + '\n' + acknowledged}
@@ -822,6 +827,14 @@ class Supervisor:
                     _upload_binding=binding)
                 return True
             if response['kind'] in ('owner', 'question'):
+                if public_target:
+                    # Publication needs real evidence, not an extra manual
+                    # completion checkbox. Resume Work rechecks this milestone.
+                    self._finish_if_current(worker_id, lease, 'blocked',
+                        sanitize(response.get('question') or response['summary'])[:700] +
+                        ' Review verified delivery or provide the actual public result URL, then Resume Work.',
+                        session_ref)
+                    return False
                 request = self.coordinator.request_human(
                     worker_id, lease, action='Review project dependency',
                     reason=sanitize(response.get('question') or response['summary'])[:1_000],

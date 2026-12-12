@@ -611,7 +611,7 @@ def run_pytest(paths, root):
     counter = Count()
     os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'
     # Do not use user configuration, caches, or auto-loaded system plugins.
-    status = pytest.main(['-q', '-p', 'no:cacheprovider', '-c', '/dev/null',
+    status = pytest.main(['-q', '-p', 'no:cacheprovider', '-c', os.devnull,
                           '--rootdir', root, '--confcutdir', root, '--import-mode=importlib',
                           *paths], plugins=[counter])
     if status != 0 or counter.passed < 1:

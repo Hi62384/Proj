@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -11,6 +11,7 @@ from .chat_attachments import attachment_label
 from .workspace import account_selection_id
 from .model_picker import ModelPicker
 from .chat_transcript import ChatTranscript
+from .research import MAX_CREATION_ATTEMPTS
 
 
 class CreationPanel(QWidget):
@@ -47,6 +48,14 @@ class CreationPanel(QWidget):
         settings_row.addWidget(self.days, 0, 1)
         settings_row.addWidget(QLabel('Max cost (CAD)'), 1, 0)
         settings_row.addWidget(self.budget, 1, 1)
+        self.attempts = QSpinBox()
+        self.attempts.setAccessibleName('Research attempts per batch')
+        self.attempts.setRange(1, MAX_CREATION_ATTEMPTS)
+        self.attempts.setValue(research.creation_attempts())
+        self.attempts.setToolTip('Each attempt independently researches and verifies an opportunity. Continue a rejected batch to try more without discarding evidence.')
+        self.attempts.valueChanged.connect(self._save_attempts)
+        settings_row.addWidget(QLabel('Research attempts'), 2, 0)
+        settings_row.addWidget(self.attempts, 2, 1)
         layout.addLayout(settings_row)
         self.transcript = ChatTranscript()
         self.transcript.setAccessibleName('Creation conversation')
@@ -99,7 +108,7 @@ class CreationPanel(QWidget):
         danger(self.reject)
         self.reject.clicked.connect(lambda: self._decide(False))
         self.resume = QPushButton('Resume')
-        self.resume.clicked.connect(lambda: self._control('resume'))
+        self.resume.clicked.connect(self._resume_research)
         self.stop = QPushButton('Stop')
         self.stop.clicked.connect(lambda: self._control('stop'))
         for index, button in enumerate((self.send, self.approve, self.revise, self.reject,
@@ -143,8 +152,12 @@ class CreationPanel(QWidget):
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
         self.revise.setVisible(bool(self.pending))
-        self.full_report.setVisible(bool(self.pending))
-        self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
+        exhausted = bool(latest and latest['stage'] == 'exhausted' and latest['status'] == 'needs review')
+        self.report_id = self.pending or (latest['id'] if exhausted else None)
+        self.full_report.setVisible(bool(self.report_id))
+        self.resume.setText('Continue research' if exhausted else 'Resume')
+        self.resume.setVisible(exhausted or bool(latest and latest['status'] in {'interrupted', 'failed'}))
+        self.attempts.setEnabled(not active and not self.pending)
         self.stop.setVisible(active)
         chunks = []
         for turn in history:
@@ -180,7 +193,7 @@ class CreationPanel(QWidget):
         try:
             settings = self.settings()
             settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData(),
-                            creation_mode=mode or self.creation_type.currentData())
+                            creation_mode=mode or self.creation_type.currentData(), max_attempts=self.attempts.value())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:
@@ -199,10 +212,10 @@ class CreationPanel(QWidget):
             self.status.setText(str(error))
 
     def _show_full_report(self):
-        if not self.pending or not self.selection:
+        if not self.report_id or not self.selection:
             return
         try:
-            report = self.research.full_proposal(self.selection,self.pending)
+            report = self.research.full_proposal(self.selection,self.report_id)
             dialog = QDialog(self)
             dialog.setWindowTitle('Full independently reviewed proposal')
             dialog.resize(760,560)
@@ -234,6 +247,25 @@ class CreationPanel(QWidget):
             return
         try:
             self.research.decide_creation(self.selection, self.pending, approve)
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+
+    def _save_attempts(self, value):
+        try:
+            self.research.save_creation_attempts(value)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+
+    def _resume_research(self):
+        if self.resume.text() != 'Continue research':
+            self._control('resume')
+            return
+        if not self.selection:
+            return
+        try:
+            self.research.continue_creation(self.selection, additional_attempts=self.attempts.value())
             self.status.clear()
             self.refresh()
         except (OSError, ValueError, sqlite3.Error) as error:

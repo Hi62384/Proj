@@ -2,7 +2,7 @@
 
 ## Create New and Work
 
-Select a niche, project or franchise in the file tree. Create New has three modes: Project, Franchise, and None (conversation only). The model, reasoning effort, cost ceiling and day limit are saved preferences. A creation request is researched and independently verified against the selected context. A failed opportunity can be revised; no record is created until its reviewed proposal is accepted. Inspect the full research and plan before approving. Routine tasks and larger opportunities are treated separately when managing a franchise.
+Select a niche, project or franchise in the file tree. Create New has three modes: Project, Franchise, and None (conversation only). The model, reasoning effort, cost ceiling and day limit are saved preferences. A creation request is researched and independently verified against the selected context. Choose 1–12 independent research attempts per batch. Rejected opportunities are automatically reconsidered within the saved limit; Continue research starts another batch of the same run, retaining all previous research and evidence. A failed opportunity can be revised; no record is created until its reviewed proposal is accepted. Inspect the full research and plan before approving. Routine tasks and larger opportunities are treated separately when managing a franchise.
 
 Use Work → Resume Work for the selected record, or Send for additional instructions and attachments. Work preserves previous replies, checkpoint evidence and execution context. Stop interrupts active work without deleting artifacts. The app does not interpret its cost ceiling as permission to spend.
 

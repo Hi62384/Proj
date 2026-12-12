@@ -146,6 +146,38 @@ class ResearchJobTests(unittest.TestCase):
         self.assertIn('owner-pass-1', jobs.full_proposal(selection, ident))
         self.assertIn('owner-pass-2', jobs.full_proposal(selection, ident))
 
+    def test_creation_attempt_batches_are_configurable_and_resumable(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            source = 'https://example.test/batch-' + str(len(stages))
+            emit('RESEARCH_SOURCE_OPENED', source)
+            if stage == '1a':
+                return {'kind': 'result', 'summary': 'Draft ' + source}
+            return {'kind': 'owner', 'summary': 'NO_GO: Competitor ' + source}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.save_creation_attempts(1)
+        self.assertEqual(jobs.creation_attempts(), 1)
+        for invalid in (0, 13, True):
+            with self.assertRaises(ValueError):
+                jobs.save_creation_attempts(invalid)
+        ident = jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual((row['status'], row['stage']), ('needs review', 'exhausted'))
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertIn('batch-2', jobs.full_proposal(selection, ident))
+        # A subsequent batch keeps the same run and every previous receipt.
+        self.assertEqual(jobs.continue_creation(selection, additional_attempts=2), ident)
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['stage'], 'exhausted')
+        self.assertEqual(stages, ['1a', '1b'] * 3)
+        previous = json.loads(row['request'])['rejected_attempts']
+        self.assertEqual([p['number'] for p in previous], [1, 2, 3])
+        self.assertIn('batch-6', jobs.full_proposal(selection, ident))
+        self.assertEqual(jobs.creation_attempts(), 1)
+        self.assertEqual(len(jobs.creation_history(selection)), 1)
+
     def test_owner_blocker_does_not_trigger_opportunity_retry(self):
         stages = []
         def turn(ident, stage, prompt, stop, emit, save):

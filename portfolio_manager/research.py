@@ -25,7 +25,8 @@ from .model_catalog import ModelCatalog
 from portfolio_autopilot.codex_relay.codex import Codex
 from portfolio_autopilot.codex_relay.diagnostics import sanitize
 
-MAX_CREATION_ATTEMPTS = 3
+DEFAULT_CREATION_ATTEMPTS = 3
+MAX_CREATION_ATTEMPTS = 12
 
 TEMPLATES = {
     'discover': 'PHASE_1_RESEARCH_MEGAPROMPT.md',
@@ -41,6 +42,26 @@ def _now():
 def _stopped(coordinator):
     control = coordinator.control()
     return control['stopped'] or control['emergency']
+
+
+def _attempt_budget(value):
+    if type(value) is not int or not 1 <= value <= MAX_CREATION_ATTEMPTS:
+        raise ValueError(f'Choose 1–{MAX_CREATION_ATTEMPTS} research attempts per batch.')
+    return value
+
+
+def _retry_context(attempts):
+    """Keep full receipts in SQLite; bound the context sent on every new turn."""
+    recent = attempts[-12:]
+    result = []
+    for index, attempt in enumerate(recent):
+        full = index >= len(recent) - 3
+        result.append(dict(number=attempt['number'],
+                           draft=attempt['draft'][:12000] if full else '',
+                           report=attempt['report'][:16000] if full else attempt['report'][:2000],
+                           evidence_a=attempt['evidence_a'][:24],
+                           evidence_b=attempt['evidence_b'][:24]))
+    return result
 
 
 def _normalize_creation_rejection(answer, request, opened, original_sources):
@@ -93,6 +114,11 @@ class ResearchJobs:
         self.closed = False
         with coordinator._database(write=True) as db:
             initialize_attachments(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS creation_preferences (
+                id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL
+            )""")
+            db.execute('INSERT OR IGNORE INTO creation_preferences VALUES (1,?)',
+                       (DEFAULT_CREATION_ATTEMPTS,))
             db.execute("""CREATE TABLE IF NOT EXISTS portfolio_research (
                 id TEXT PRIMARY KEY, scope TEXT NOT NULL, request TEXT NOT NULL,
                 status TEXT NOT NULL, stage TEXT NOT NULL, draft TEXT, report TEXT,
@@ -232,13 +258,24 @@ class ResearchJobs:
             request['reviewed_evidence'] = checked_evidence(reviewed_evidence)
         return self._start(selection, request, run_id=run_id)
 
+    def creation_attempts(self):
+        with self.coordinator._database() as db:
+            return _attempt_budget(db.execute(
+                'SELECT attempts FROM creation_preferences WHERE id=1').fetchone()[0])
+
+    def save_creation_attempts(self, attempts):
+        attempts = _attempt_budget(attempts)
+        with self.coordinator._database(write=True) as db:
+            db.execute('UPDATE creation_preferences SET attempts=? WHERE id=1', (attempts,))
+
     def start_creation(self, selection, *, instructions, budget='100', days=21, reviewed_evidence=None,
-                       model_choice='', effort='', attachments=(), creation_mode='auto'):
+                       model_choice='', effort='', attachments=(), creation_mode='auto', max_attempts=None):
         """Research child records without granting permission to materialize them."""
         from portfolio_autopilot.codex_relay.config import validate_model_settings
         validate_model_settings(model_choice, effort)
         if creation_mode not in {'auto', 'project', 'franchise', 'none'}:
             raise ValueError('Choose Project, Franchise or None.')
+        attempts = self.creation_attempts() if max_attempts is None else _attempt_budget(max_attempts)
         attachments = prepare_attachments(self.coordinator, attachments)
         self._validate_request(instructions, budget, days)
         from .accounts import Accounts
@@ -272,7 +309,7 @@ class ResearchJobs:
             raise ValueError('Enter a message for discussion.')
         request = dict(discovery=True, approval_required=creation_mode != 'none',
                        creation_mode=creation_mode, budget=budget, days=days,
-                       instructions=instructions.strip(), niche=niche['path'],
+                       attempt_limit=attempts, instructions=instructions.strip(), niche=niche['path'],
                        model_choice=model_choice, effort=effort,
                        model=income_model({'niche_path': niche['path']}))
         if account_id:
@@ -427,6 +464,32 @@ class ResearchJobs:
         with self.coordinator._database() as db:
             row = db.execute('SELECT status,detail,report FROM portfolio_research WHERE id=?', (ident,)).fetchone()
         return dict(row) if row else None
+
+    def continue_creation(self, selection, *, additional_attempts=None):
+        """Continue an exhausted, evidence-backed research run without losing its history."""
+        if _stopped(self.coordinator):
+            raise ValueError('Resume Portfolio Manager before starting research.')
+        attempts = (self.creation_attempts() if additional_attempts is None
+                    else _attempt_budget(additional_attempts))
+        with self.coordinator._database(write=True) as db:
+            latest = db.execute('SELECT * FROM portfolio_research WHERE scope=? ORDER BY rowid DESC LIMIT 1',
+                                (selection,)).fetchone()
+            if not latest or latest['stage'] != 'exhausted' or latest['status'] != 'needs review':
+                raise ValueError('There is no exhausted creation run to continue.')
+            request = json.loads(latest['request'])
+            previous = request.get('rejected_attempts', [])
+            if (not previous or request.get('creation_mode') not in {'project', 'franchise'}
+                    or not request.get('approval_required')):
+                raise ValueError('This run cannot continue automatic opportunity research.')
+            request['attempt_limit'] = len(previous) + attempts
+            db.execute("""UPDATE portfolio_research SET status='queued',stage='1a',request=?,
+                          draft=NULL,report=NULL,thread_a=NULL,thread_b=NULL,evidence_a=NULL,evidence_b=NULL,
+                          detail=?,updated_at=? WHERE id=?""",
+                       (json.dumps(request), 'Continuing from saved rejected research.',
+                        _now(), latest['id']))
+            ident = latest['id']
+        self._enqueue(ident)
+        return ident
 
     def resume(self, selection):
         if _stopped(self.coordinator):
@@ -599,7 +662,10 @@ class ResearchJobs:
             )
             if request.get('approval_required'):
                 context['creation_history'] = request.get('history', [])
-                context['previous_rejected_attempts'] = request.get('rejected_attempts', [])
+                rejected = request.get('rejected_attempts', [])
+                context['previous_rejected_attempts'] = _retry_context(rejected)
+                context['rejected_attempt_count'] = len(rejected)
+                context['remaining_attempts'] = max(0, request.get('attempt_limit', DEFAULT_CREATION_ATTEMPTS) - len(rejected))
                 context['creation_mode'] = request.get('creation_mode', 'auto')
                 if request.get('parent_project'):
                     parent = next((row for row in catalog['records'] if row['id'] == request['parent_project']), None)
@@ -912,13 +978,15 @@ class ResearchJobs:
                             verdict = json.loads(report)['verdict']
                             previous = request.get('rejected_attempts', [])
                             if verdict == 'NO_GO' and request.get('creation_mode') in {'project', 'franchise'}:
-                                if len(previous) + 1 >= MAX_CREATION_ATTEMPTS:
-                                    self._update(ident, status='needs review',
-                                                 detail='No viable opportunity after bounded research; change the idea or constraints.')
-                                    return
                                 previous = previous + [dict(number=len(previous) + 1, draft=draft, report=report,
                                                             evidence_a=original_sources, evidence_b=opened)]
                                 request = dict(request, rejected_attempts=previous)
+                                if len(previous) >= request.get('attempt_limit', DEFAULT_CREATION_ATTEMPTS):
+                                    self._update(ident, request=json.dumps(request), status='needs review', stage='exhausted',
+                                                 draft=None, report=None, thread_a=None, thread_b=None,
+                                                 evidence_a=None, evidence_b=None,
+                                                 detail='No viable opportunity in this batch. Review the retained findings, continue research, or change the idea or constraints.')
+                                    return
                                 # Save the rejected attempt and reset both independent threads atomically.
                                 self._update(ident, request=json.dumps(request), stage='1a', draft=None, report=None,
                                              thread_a=None, thread_b=None, evidence_a=None, evidence_b=None,

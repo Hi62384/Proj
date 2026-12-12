@@ -25,7 +25,7 @@ EXECUTABLE_OUTPUT_SUFFIXES = frozenset({
     '.py', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts',
     '.sh', '.go', '.rs', '.java', '.cs', '.c', '.cpp', '.gd', '.rb', '.php',
 })
-TEST_DESCRIPTION = 'Python unittest, pytest, doctest, or Node built-in JavaScript/TypeScript tests'
+TEST_DESCRIPTION = 'Python unittest, pytest, doctest, Node JavaScript/TypeScript, or Bash TAP tests'
 _RESTRICTED = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|https://payhip\.com/d/l/|'
                          r'\b(?:ghp_|github_pat_|sk-)[A-Za-z0-9_-]{20,}|\bAKIA[A-Z0-9]{16}\b|'
                          r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', re.I)
@@ -106,6 +106,8 @@ def _test_kind(name):
         return 'python'
     if re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.doctest\.(?:txt|md)', filename):
         return 'doctest'
+    if re.fullmatch(r'(?:test_[A-Za-z0-9_-]+|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:test|spec))\.sh', filename):
+        return 'tap'
     if re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:test|spec)\.(?:js|mjs|cjs|ts|mts|cts)', filename):
         return 'node'
     return None
@@ -582,8 +584,11 @@ def load_test_file(path, index, root):
 
 # Use the normal unittest loader unless a file explicitly uses pytest's
 # collection conventions. Do not fall back to a weaker test type on failure.
-_PYTHON_CHECK_DRIVER = '''
-import ast, doctest
+_PYTHON_CHECK_DRIVER = r'''
+import ast, doctest, re, subprocess, tempfile
+
+class MissingTestRuntime(RuntimeError):
+    pass
 def uses_pytest(path):
     with open(path, encoding='utf-8') as source:
         tree = ast.parse(source.read(), filename=path)
@@ -602,7 +607,7 @@ def run_pytest(paths, root):
     try:
         import pytest
     except ImportError:
-        raise RuntimeError('The provisioned isolated Python runtime does not include pytest. Install pytest in that runtime, or use unittest.') from None
+        raise MissingTestRuntime('The isolated Python runtime does not include pytest. Provision pytest in that runtime, or use unittest.') from None
     class Count:
         passed = 0
         def pytest_runtest_logreport(self, report):
@@ -618,12 +623,57 @@ def run_pytest(paths, root):
         raise AssertionError('pytest failed or ran no passing tests.')
     return counter.passed
 
+def count_tap(text):
+    """Strict, flat TAP 13: an explicit plan, numbered checks and real passes."""
+    plan = None
+    checks = []
+    passed = 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or line == 'TAP version 13':
+            continue
+        count = re.fullmatch(r'1\.\.([1-9][0-9]{0,3})', line)
+        if count:
+            if plan is not None:
+                raise AssertionError('Duplicate TAP plan.')
+            plan = int(count.group(1))
+            continue
+        check = re.fullmatch(r'(ok|not ok) ([1-9][0-9]{0,3})(?:\s+.*)?', line)
+        if not check or check.group(1) != 'ok':
+            raise AssertionError('Failed or invalid TAP check: ' + line[:300])
+        number = int(check.group(2))
+        if number != len(checks) + 1:
+            raise AssertionError('TAP checks must be sequential and unique.')
+        checks.append(number)
+        if not re.search(r'#\s*(?:SKIP|TODO)\b', line, re.I):
+            passed += 1
+    if plan is None or plan != len(checks) or passed < 1:
+        raise AssertionError('TAP script did not report a complete plan with passing checks.')
+    return passed
+
+def run_tap(path, root):
+    # The trusted host chooses this exact executable and arguments. This is a
+    # declared test file, not a model-controlled host command or shell string.
+    shell = '/usr/bin/bash'
+    if not os.path.isfile(shell):
+        raise MissingTestRuntime('The isolated runtime does not include /usr/bin/bash.')
+    with tempfile.TemporaryFile() as output:
+        result = subprocess.run([shell, '--noprofile', '--norc', path], cwd=root,
+                                stdin=subprocess.DEVNULL, stdout=output, timeout=25)
+        output.seek(0)
+        raw = output.read(1000001)
+    if result.returncode != 0 or len(raw) > 1000000:
+        raise AssertionError('Declared TAP script failed or exceeded the output limit.')
+    return count_tap(raw.decode('utf-8'))
+
 def run_python_checks(paths, root):
     suite = unittest.TestSuite()
-    pytests, documents = [], []
+    pytests, documents, scripts = [], [], []
     for i, path in enumerate(paths):
         if path.endswith(('.doctest.txt', '.doctest.md')):
             documents.append(path)
+        elif path.endswith('.sh'):
+            scripts.append(path)
         elif uses_pytest(path):
             pytests.append(path)
         else:
@@ -644,6 +694,8 @@ def run_python_checks(paths, root):
         if result.failed or result.attempted < 1:
             raise AssertionError('doctest failed or ran no examples.')
         total += result.attempted
+    for path in scripts:
+        total += run_tap(path, root)
     if total < 1:
         raise AssertionError('No executable check passed.')
     return total
@@ -662,6 +714,9 @@ with open('/proc/net/route') as routes:
         raise SystemExit('Unexpected network routes in verifier')
 try:
     count = run_python_checks(sys.argv[2:], sys.argv[1])
+except MissingTestRuntime as error:
+    print('__PORTFOLIO_RUNTIME_UNAVAILABLE__ ' + str(error), file=sys.stderr, flush=True)
+    raise SystemExit(2)
 except Exception:
     import traceback
     traceback.print_exc()
@@ -761,7 +816,7 @@ class BubblewrapVerifier:
                    '--proc', '/proc', '--dev', '/dev', '--size', '16777216', '--tmpfs', '/tmp',
                    '--ro-bind', mapped, '/work', '--chdir', folder, '--setenv', 'HOME', '/tmp',
                    '--setenv', 'LANG', 'C.UTF-8', '--']
-        python_tests = [name for name in workspace.scope.test_paths if _test_kind(name) in {'python', 'doctest'}]
+        python_tests = [name for name in workspace.scope.test_paths if _test_kind(name) in {'python', 'doctest', 'tap'}]
         node_tests = [name for name in workspace.scope.test_paths if _test_kind(name) == 'node']
         commands = []
         if python_tests:
@@ -812,14 +867,15 @@ class BubblewrapVerifier:
                                     raise InterruptedError('The sandboxed tests were cancelled.')
                                 raise DevelopmentError('The sandboxed tests timed out.')
                         if process.returncode != 0:
-                            if self.capture_failure:
-                                errors.seek(0, os.SEEK_END)
-                                end = errors.tell()
-                                errors.seek(max(0, end - 12000))
-                                output_text = errors.read().decode('utf-8', errors='replace')
-                                if '__PORTFOLIO_TEST_FAILURE__' in output_text:
-                                    from portfolio_autopilot.codex_relay.diagnostics import sanitize
-                                    raise CandidateTestFailure(sanitize(output_text.replace('__PORTFOLIO_TEST_FAILURE__', ''))[-6000:])
+                            errors.seek(0, os.SEEK_END)
+                            end = errors.tell()
+                            errors.seek(max(0, end - 12000))
+                            output_text = errors.read().decode('utf-8', errors='replace')
+                            if '__PORTFOLIO_RUNTIME_UNAVAILABLE__' in output_text:
+                                raise DevelopmentError('The declared test runtime is unavailable; provision it in the isolated Linux/WSL environment.')
+                            if self.capture_failure and '__PORTFOLIO_TEST_FAILURE__' in output_text:
+                                from portfolio_autopilot.codex_relay.diagnostics import sanitize
+                                raise CandidateTestFailure(sanitize(output_text.replace('__PORTFOLIO_TEST_FAILURE__', ''))[-6000:])
                             raise DevelopmentError('The sandboxed tests failed or the isolated runtime was unavailable.')
                     count = _test_result(output)
             except InterruptedError:

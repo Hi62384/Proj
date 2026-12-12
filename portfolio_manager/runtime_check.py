@@ -100,9 +100,12 @@ def check(repo, *, inference=False, sandbox=False, model='', effort='', timeout=
                         'import unittest\nclass Check(unittest.TestCase):\n'
                         '    def test_arithmetic(self): self.assertEqual(sum(range(5)), 10)\n',
                         encoding='utf-8')
-                    scope = SimpleNamespace(folder='checks', test_paths=('checks/test_runtime.py',))
+                    (folder / 'checks/runtime.test.sh').write_text(
+                        "set -eu\nprintf '1..1\\n'\ntest \"$((2+2))\" = 4\nprintf 'ok 1 - arithmetic\\n'\n",
+                        encoding='utf-8')
+                    scope = SimpleNamespace(folder='checks', test_paths=('checks/test_runtime.py', 'checks/runtime.test.sh'))
                     verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None)
-                    if verifier.run(SimpleNamespace(root=folder, scope=scope), stopped) != 1:
+                    if verifier.run(SimpleNamespace(root=folder, scope=scope), stopped) != 2:
                         raise ValueError('The isolated runtime did not execute the expected check.')
                     report['sandbox'] = 'passed'
             if stopped.is_set():

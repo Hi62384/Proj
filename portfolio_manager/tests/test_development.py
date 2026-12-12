@@ -108,6 +108,30 @@ print(json.dumps({'tests_run':run_python_checks(sys.argv[2:], sys.argv[1])}))
             else:
                 self.assertIn(b'does not include pytest', result.stderr)
 
+    def test_declared_shell_tap_tests_are_protected_and_require_complete_results(self):
+        namespace = {}
+        exec(_PYTHON_TEST_LOADER + _PYTHON_CHECK_DRIVER, namespace)
+        count = namespace['count_tap']
+        self.assertEqual(count('TAP version 13\n1..2\nok 1 - build\nok 2 - smoke\n'), 2)
+        self.assertEqual(count('ok 1 - check\nok 2 # SKIP unavailable\n1..2\n'), 1)
+        for invalid in ('', '1..0', '1..1\nok 1 # SKIP', '1..1\nok 1 # TODO',
+                        '1..2\nok 1', '1..2\nok 1\nok 1',
+                        '1..1\nnot ok 1', '1..1\nok 1\nBail out!'):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                count(invalid)
+        self.assertEqual(_test_kind('demo/compile.test.sh'), 'tap')
+        path = self.repo / 'demo' / 'compile.test.sh'
+        path.write_text("set -eu\nprintf 'TAP version 13\\n1..1\\n'\ntest \"$((20+22))\" = 42\nprintf 'ok 1 - arithmetic\\n'\n", encoding='utf-8')
+        self.git('add', 'demo/compile.test.sh')
+        scope = DevelopmentScope.discover(self.repo, 'demo')
+        self.assertIn('demo/compile.test.sh', scope.test_paths)
+        self.assertNotIn('demo/compile.test.sh', scope.edit_paths)
+        if sys.platform.startswith('linux') and Path('/usr/bin/bash').is_file():
+            self.assertEqual(namespace['run_tap'](str(path), str(path.parent)), 1)
+            path.write_text("printf '1..1\\nnot ok 1\\n'\n", encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                namespace['run_tap'](str(path), str(path.parent))
+
     def test_verifier_result_follows_long_test_output(self):
         with tempfile.TemporaryFile() as output:
             output.write(b'fixture output\n' * 1000)

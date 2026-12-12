@@ -19,8 +19,13 @@ from portfolio_autopilot.codex_relay.workspace import Workspace
 _TEXT_TYPES = {
     '.py', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.css', '.html',
     '.md', '.json', '.toml', '.txt', '.csv', '.yaml', '.yml', '.ini', '.xml',
-    '.sql', '.rst', '.sh', '.ps1', '.go', '.rs', '.java', '.cs',
+    '.sql', '.rst', '.sh', '.ps1', '.go', '.rs', '.java', '.cs', '.mts', '.cts', '.c', '.h', '.cpp', '.hpp',
 }
+EXECUTABLE_OUTPUT_SUFFIXES = frozenset({
+    '.py', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts',
+    '.sh', '.go', '.rs', '.java', '.cs', '.c', '.cpp', '.gd', '.rb', '.php',
+})
+TEST_DESCRIPTION = 'Python unittest, pytest, doctest, or Node built-in JavaScript/TypeScript tests'
 _RESTRICTED = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|https://payhip\.com/d/l/|'
                          r'\b(?:ghp_|github_pat_|sk-)[A-Za-z0-9_-]{20,}|\bAKIA[A-Z0-9]{16}\b|'
                          r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', re.I)
@@ -99,7 +104,9 @@ def _test_kind(name):
     filename = PurePosixPath(name).name
     if re.fullmatch(r'(?:test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test)\.py', filename):
         return 'python'
-    if re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:test|spec)\.(?:js|mjs|cjs)', filename):
+    if re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.doctest\.(?:txt|md)', filename):
+        return 'doctest'
+    if re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:test|spec)\.(?:js|mjs|cjs|ts|mts|cts)', filename):
         return 'node'
     return None
 
@@ -198,7 +205,7 @@ class DevelopmentScope:
             if not _scoped_name(path).is_relative_to(folder):
                 raise DevelopmentError('A development file is outside the approved folder.')
         if any(not _test_kind(p) for p in self.test_paths):
-            raise DevelopmentError('Use explicit Python unittest or Node built-in test files.')
+            raise DevelopmentError('Use explicit ' + TEST_DESCRIPTION + '.')
         return paths
 
 
@@ -254,7 +261,7 @@ class DevelopmentWorkspace(Workspace):
         if allow_new_files:
             self.policy += '\nNew source files may be created inside the selected folder with sha256=new.\n'
             if scope.bootstrap:
-                self.policy += 'Create executable Python unittest or Node built-in tests alongside the new source. These tests are candidate-authored, not independent.\n'
+                self.policy += 'Create executable ' + TEST_DESCRIPTION + ' alongside the new source. These tests are candidate-authored, not independent.\n'
         (root / 'AGENTS.md').write_text(self.policy, encoding='utf-8')
         for name, raw in source.items():
             if raw is not None:
@@ -573,7 +580,76 @@ def load_test_file(path, index, root):
     return unittest.defaultTestLoader.loadTestsFromModule(module)
 '''
 
-_TEST_DRIVER = _PYTHON_TEST_LOADER + '''
+# Use the normal unittest loader unless a file explicitly uses pytest's
+# collection conventions. Do not fall back to a weaker test type on failure.
+_PYTHON_CHECK_DRIVER = '''
+import ast, doctest
+def uses_pytest(path):
+    with open(path, encoding='utf-8') as source:
+        tree = ast.parse(source.read(), filename=path)
+    for node in tree.body:
+        if isinstance(node, ast.Import) and any(x.name.split('.')[0] == 'pytest' for x in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (node.module or '').split('.')[0] == 'pytest':
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'):
+            return True
+        if isinstance(node, ast.ClassDef) and node.name.startswith('Test') and not node.bases:
+            return True
+    return False
+
+def run_pytest(paths, root):
+    try:
+        import pytest
+    except ImportError:
+        raise RuntimeError('The provisioned isolated Python runtime does not include pytest. Install pytest in that runtime, or use unittest.') from None
+    class Count:
+        passed = 0
+        def pytest_runtest_logreport(self, report):
+            if report.when == 'call' and report.passed and not getattr(report, 'wasxfail', False):
+                self.passed += 1
+    counter = Count()
+    os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'
+    # Do not use user configuration, caches, or auto-loaded system plugins.
+    status = pytest.main(['-q', '-p', 'no:cacheprovider', '-c', '/dev/null',
+                          '--rootdir', root, '--confcutdir', root, '--import-mode=importlib',
+                          *paths], plugins=[counter])
+    if status != 0 or counter.passed < 1:
+        raise AssertionError('pytest failed or ran no passing tests.')
+    return counter.passed
+
+def run_python_checks(paths, root):
+    suite = unittest.TestSuite()
+    pytests, documents = [], []
+    for i, path in enumerate(paths):
+        if path.endswith(('.doctest.txt', '.doctest.md')):
+            documents.append(path)
+        elif uses_pytest(path):
+            pytests.append(path)
+        else:
+            checks = load_test_file(path, i, root)
+            if checks.countTestCases() < 1:
+                raise AssertionError('An approved unittest file contains no executable tests: ' + path)
+            suite.addTests(checks)
+    total = 0
+    if suite.countTestCases():
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        if not result.wasSuccessful() or result.testsRun <= len(result.skipped) + len(result.expectedFailures):
+            raise AssertionError('unittest failed or ran no passing tests.')
+        total += result.testsRun - len(result.skipped) - len(result.expectedFailures)
+    if pytests:
+        total += run_pytest(pytests, root)
+    for path in documents:
+        result = doctest.testfile(path, module_relative=False, encoding='utf-8', report=True)
+        if result.failed or result.attempted < 1:
+            raise AssertionError('doctest failed or ran no examples.')
+        total += result.attempted
+    if total < 1:
+        raise AssertionError('No executable check passed.')
+    return total
+'''
+
+_TEST_DRIVER = _PYTHON_TEST_LOADER + _PYTHON_CHECK_DRIVER + '''
 import json
 sys.path.insert(0, '/work')
 sys.path.insert(0, sys.argv[1])
@@ -584,20 +660,14 @@ if not os.statvfs('/work').f_flag & os.ST_RDONLY:
 with open('/proc/net/route') as routes:
     if len(routes.readlines()) != 1:
         raise SystemExit('Unexpected network routes in verifier')
-suite = unittest.TestSuite()
 try:
-    for i, path in enumerate(sys.argv[2:]):
-        suite.addTests(load_test_file(path, i, sys.argv[1]))
+    count = run_python_checks(sys.argv[2:], sys.argv[1])
 except Exception:
     import traceback
     traceback.print_exc()
     print('__PORTFOLIO_TEST_FAILURE__', file=sys.stderr, flush=True)
     raise SystemExit(1)
-result = unittest.TextTestRunner(verbosity=2).run(suite)
-if not result.wasSuccessful() or result.testsRun <= len(result.skipped):
-    print('__PORTFOLIO_TEST_FAILURE__', file=sys.stderr, flush=True)
-    raise SystemExit(1)
-print(json.dumps({'tests_run': result.testsRun - len(result.skipped)}))
+print(json.dumps({'tests_run': count}))
 '''
 
 _NODE_TEST_DRIVER = r'''const fs = require('node:fs');
@@ -691,7 +761,7 @@ class BubblewrapVerifier:
                    '--proc', '/proc', '--dev', '/dev', '--size', '16777216', '--tmpfs', '/tmp',
                    '--ro-bind', mapped, '/work', '--chdir', folder, '--setenv', 'HOME', '/tmp',
                    '--setenv', 'LANG', 'C.UTF-8', '--']
-        python_tests = [name for name in workspace.scope.test_paths if _test_kind(name) == 'python']
+        python_tests = [name for name in workspace.scope.test_paths if _test_kind(name) in {'python', 'doctest'}]
         node_tests = [name for name in workspace.scope.test_paths if _test_kind(name) == 'node']
         commands = []
         if python_tests:
@@ -718,8 +788,14 @@ class BubblewrapVerifier:
                     raise DevelopmentError('The private Node runtime could not be checked.') from exc
                 node_sandbox = [*sandbox[:-1], '--dir', '/opt', '--ro-bind', node_path, '/opt/portfolio-node', '--']
                 node_executable = '/opt/portfolio-node'
-            commands.append([*node_sandbox, node_executable, '-e', _NODE_TEST_DRIVER,
+            # Node 22 can execute erasable TypeScript directly. No package
+            # installation, tsconfig commands, loaders, or project scripts.
+            flags_for_types = (['--experimental-strip-types'] if any(
+                Path(name).suffix.lower() in {'.ts', '.mts', '.cts'} for name in node_tests) else [])
+            commands.append([*node_sandbox, node_executable, *flags_for_types, '-e', _NODE_TEST_DRIVER,
                              *('/work/' + name for name in node_tests)])
+        if not commands:
+            raise DevelopmentError('No supported executable tests were selected.')
         # The host waits for an isolated child and stores bounded output. No shell or
         # model-provided executable, command option, working directory or test script.
         deadline = time.monotonic() + self.timeout

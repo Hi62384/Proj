@@ -42,6 +42,7 @@ class AdaptivePlanTests(unittest.TestCase):
 
     def test_executable_deliverable_requires_tests(self):
         plan = fixture()
-        plan['phases'][PHASES[0]][0]['outputs']=['deliverables/app.py']
-        with self.assertRaisesRegex(ValueError,'executable tests'):
-            validate_plan(plan,SERVICE)
+        for extension in ('py', 'ts', 'go', 'cs'):
+            plan['phases'][PHASES[0]][0]['outputs']=['deliverables/app.' + extension]
+            with self.assertRaisesRegex(ValueError,'executable tests'):
+                validate_plan(plan,SERVICE)

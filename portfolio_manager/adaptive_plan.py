@@ -5,7 +5,7 @@ from pathlib import Path
 from business_portfolio.tools.income_models import PRODUCT, CONTENT, INVESTMENT
 from .delivery_verification import validate_delivery_target
 from .task_files import output_path
-from .development import _test_kind
+from .development import _test_kind, EXECUTABLE_OUTPUT_SUFFIXES, TEST_DESCRIPTION
 
 PHASES = ('working_phase_2', 'working_phase_3', 'working_phase_4')
 
@@ -74,9 +74,9 @@ def validate_plan(value, model):
                 if (not isinstance(tests, list) or any(not isinstance(x, str) for x in tests)
                         or len(set(tests)) != len(tests) or not set(tests) <= set(outputs + inputs)
                         or any(not _test_kind(x) for x in tests)):
-                    raise ValueError('Declare supported Python unittest or Node test files explicitly.')
-                if any(Path(x).suffix.lower() in {'.py', '.js', '.mjs', '.cjs'} for x in outputs) and not tests:
-                    raise ValueError('Executable Python or JavaScript deliverables require executable tests.')
+                    raise ValueError('Declare exact ' + TEST_DESCRIPTION + '.')
+                if any(Path(x).suffix.lower() in EXECUTABLE_OUTPUT_SUFFIXES for x in outputs) and not tests:
+                    raise ValueError('Executable code deliverables require executable tests.')
                 spec.update(outputs=outputs, tests=tests)
                 available.update(outputs)
             elif item['kind'] == 'delivery':

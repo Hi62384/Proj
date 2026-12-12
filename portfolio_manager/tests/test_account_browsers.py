@@ -90,8 +90,8 @@ class BrowserSite(BaseHTTPRequestHandler):
               <button type="submit">Publish</button>
             </form>
             <form action="/publish" method="post" enctype="multipart/form-data">
-              <label>Release package <input type="file" name="package" required></label>
-              <label>Release title <input name="title" required></label>
+              <label>Release package <input type="file" name="package" aria-label="Release package" required></label>
+              <label>Release title <input name="title" aria-label="Release title" required></label>
               <label>Description <textarea name="description">Initial description</textarea></label>
               <input type="hidden" name="csrf_token" value="fixture-private-csrf">
               <button type="submit" name="action" value="publish">Publish</button>
@@ -489,7 +489,7 @@ class RealAccountBrowserTests(unittest.TestCase):
                 try:
                     page = browsers.navigate(account, address).result(timeout=45)
                     self.assertNotIn('Release package', {row['label'] for row in page['upload_targets']})
-                    field = next(row for row in page['controls'] if row['label'] == 'Release title')
+                    field = next(row for row in page['controls'] if row['label'].strip() == 'Release title')
                     page = browsers.prepare(account, page['observation'], field['element'], operation='fill',
                                             value='Reviewed release').result(timeout=20)
                     review = stage(page)

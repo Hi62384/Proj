@@ -9,7 +9,7 @@ Use Work → Resume Work for the selected record, or Send for additional instruc
 ## Project phases and evidence
 
 - Phase 1a: research a feasible opportunity; Phase 1b: independently validate the research and requirements. Approval creates or updates the verified record.
-- Phase 2: produce the actual deliverable. Software uses exact scoped development and executable verification. Structured adaptive plans use measurable local deliverables and explicitly declared Python/Node executable tests where applicable.
+- Phase 2: produce the actual deliverable. Software uses exact scoped development and executable verification. Structured adaptive plans use measurable local deliverables and explicitly declared Python unittest, optional pytest (when provisioned in the isolated runtime), doctest, or Node JavaScript/erasable TypeScript tests where applicable. Executable source outputs cannot be accepted as documentation-only milestones.
 - Phase 3: perform the approved release or execution milestones. An external delivery needs actual observed evidence, not a draft, simulated result or HTTP acknowledgement.
 - Phase 4: complete the approved optimization or marketing milestones. Public products require independently verified release and marketing destinations; financial execution must be confirmed from actual account evidence.
 - Finished: all required verified results are retained and a durable completion receipt is created. Progress and revenue are different; finishing work does not establish future income.

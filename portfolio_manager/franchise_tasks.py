@@ -36,7 +36,7 @@ def clean(value, maximum):
 
 
 def declared_tests(plan):
-    from .development import _test_kind
+    from .development import _test_kind, EXECUTABLE_OUTPUT_SUFFIXES, TEST_DESCRIPTION
     outputs = plan['outputs']
     tests = plan.get('tests')
     if tests is None:  # Earlier records can use an already-declared test path.
@@ -44,8 +44,8 @@ def declared_tests(plan):
     if (not isinstance(tests, list) or any(not isinstance(name, str) for name in tests)
             or len(set(tests)) != len(tests) or not set(tests) <= set(outputs)
             or any(not _test_kind(name) for name in tests)):
-        raise ValueError('Declare exact Python unittest or Node test output paths.')
-    if any(Path(name).suffix.lower() in {'.py','.js','.mjs','.cjs'} for name in outputs) and not tests:
+        raise ValueError('Declare exact ' + TEST_DESCRIPTION + ' output paths.')
+    if any(Path(name).suffix.lower() in EXECUTABLE_OUTPUT_SUFFIXES for name in outputs) and not tests:
         raise ValueError('Executable task deliverables require declared executable tests.')
     return tests
 

@@ -12,7 +12,8 @@ CHUNK = 64 * 1024
 FILE_LIMIT = 32 * 1024 * 1024
 TOTAL_LIMIT = 128 * 1024 * 1024
 TEXT = {'.md', '.txt', '.json', '.csv', '.py', '.js', '.mjs', '.cjs', '.ts', '.html', '.css', '.xml', '.svg',
-        '.gd', '.cs', '.yaml', '.yml', '.toml', '.sql', '.ini', '.cfg', '.sh'}
+        '.gd', '.cs', '.yaml', '.yml', '.toml', '.sql', '.ini', '.cfg', '.sh',
+        '.mts', '.cts', '.tsx', '.jsx', '.go', '.rs', '.java', '.c', '.h', '.cpp', '.hpp', '.rb', '.php'}
 BLOCKED = {'.exe', '.dll', '.com', '.msi', '.bat', '.cmd', '.scr', '.lnk', '.ps1', '.key', '.pem',
            '.pfx', '.p12', '.env', '.sqlite', '.db'}
 TOOL = {"type": "function", "name": NAME,

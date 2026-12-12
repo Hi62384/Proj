@@ -412,7 +412,7 @@ class OfficialExecutor:
         if workspace.scope.bootstrap:
             prompt = json.dumps({'project_id': claim['project_id'], 'title': sanitize(claim['task']['title'])[:500],
                                  'criteria': sanitize(claim['task']['criteria'])[:4000],
-                                 'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest or Node built-in tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
+                                 'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest, pytest, doctest or Node JavaScript/TypeScript tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
         existing = {name for name in workspace.paths if (workspace.root / name).is_file()}
         prompt_data = json.loads(prompt)
         from .chat_attachments import attachment_context, image_inputs

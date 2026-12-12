@@ -224,7 +224,9 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
               description: str | None = None, sale_urls=(),
               marketing_urls=(), other_urls=(), actor: str = "user",
               evidence: str | None = None, title: str | None = None,
-              outcome_evidence: str | None = None, accounts=None) -> dict:
+              outcome_evidence: str | None = None, accounts=None,
+              expected_sha256: str | None = None, verified_public_results=None,
+              verified_adaptive_results=None) -> dict:
     """Apply one handoff; execution transitions belong to the Codex work prompt.
 
     ``actor`` identifies the caller for the audit trail, not an authorization
@@ -239,6 +241,8 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
     path = record_path(repo, selection)
     with _single_writer(repo / "business_portfolio"):
         original_bytes = path.read_bytes()
+        if expected_sha256 is not None and hashlib.sha256(original_bytes).hexdigest() != expected_sha256:
+            raise ValueError("Project record changed before the verified phase handoff.")
         raw = original_bytes.decode("utf-8").replace("\r\n", "\n")
         meta, body = parse_project(raw, str(path))
         ident = meta.get("id")
@@ -280,6 +284,38 @@ def set_phase(repo: Path, selection: str | Path, phase: str, *,
                 str(meta.get("title", "")).strip().lower() == "empty project"):
             raise ValueError("Phase 2 must assign an appropriate product name before release." if model == PRODUCT else
                              "Phase 2 must assign an appropriate opportunity name before execution.")
+        if verified_public_results is not None:
+            from .public_execution import validate_targets, PHASE_KEYS, public_url
+            if actor != 'codex' or not advancing or old not in PHASE_KEYS:
+                raise ValueError('Public result records require a verified execution handoff.')
+            targets = validate_targets(meta.get('execution_targets'))[PHASE_KEYS[old]]
+            if len(targets) != len(verified_public_results):
+                raise ValueError('Every accepted target requires a verified result.')
+            for target, result in zip(targets, verified_public_results):
+                if result.get('platform') != target['platform'] or not re.fullmatch(r'[0-9a-f]{64}', result.get('sha256', '')):
+                    raise ValueError('Public result does not match the approved target.')
+                public_url(result['url'], target)
+            meta.setdefault('verified_public_results', {})[PHASE_KEYS[old]] = verified_public_results
+        if verified_adaptive_results is not None:
+            from .adaptive_plan import plans_for, PHASES as ADAPTIVE_PHASES
+            from .public_execution import public_url
+            if actor != 'codex' or not advancing or old not in ADAPTIVE_PHASES:
+                raise ValueError('Adaptive receipts require a verified execution phase handoff.')
+            plans = plans_for(meta, old, hashlib.sha256(original_bytes).hexdigest())
+            if len(plans) != len(verified_adaptive_results):
+                raise ValueError('Every approved milestone needs a verified result.')
+            for plan, result in zip(plans, verified_adaptive_results):
+                spec = plan['verification']['spec']
+                if (result.get('id') != plan['id'] or result.get('kind') != spec['kind']
+                        or not re.fullmatch(r'[0-9a-f]{64}',result.get('sha256',''))
+                        or set(result.get('manifest',{})) != set(spec.get('outputs',[]))
+                        or any(not re.fullmatch(r'[0-9a-f]{64}',sha) for sha in result['manifest'].values())):
+                    raise ValueError('Adaptive result does not match the approved milestone.')
+                if spec['kind'] == 'delivery' and spec['target']['mode'] == 'public':
+                    public_url(result.get('url'), spec['target'])
+                elif 'url' in result:
+                    raise ValueError('Private delivery URLs must remain outside public records.')
+            meta.setdefault('verified_adaptive_results', {})[old] = verified_adaptive_results
         completion = repo / "business_portfolio" / "completed_projects" / (meta["id"] + ".json")
         if completion.parent.exists() and (not completion.parent.is_dir() or linked_input(completion.parent)):
             raise ValueError('Completion storage is unsafe.')

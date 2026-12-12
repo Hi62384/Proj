@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from portfolio_manager.development import (BubblewrapVerifier, CandidateTestFailure, DevelopmentError, DevelopmentScope, _NODE_TEST_DRIVER, _PYTHON_TEST_LOADER, _test_result,
+from portfolio_manager.development import (BubblewrapVerifier, CandidateTestFailure, DevelopmentError, DevelopmentScope, _NODE_TEST_DRIVER, _PYTHON_TEST_LOADER, _PYTHON_CHECK_DRIVER, _test_kind, _test_result,
                                            DevelopmentWorkspace, candidate_review, apply_reviewed_candidate)
 from portfolio_manager.runner import OfficialExecutor, Supervisor
 from portfolio_manager.coordinator import Coordinator, CoordinatorError
@@ -72,6 +72,65 @@ if not result.wasSuccessful() or result.testsRun != 1:
                            check=True, capture_output=True, timeout=10)
             subprocess.run([sys.executable, '-I', '-B', '-c', script, str(package), str(test_file)],
                            check=True, capture_output=True, timeout=10)
+
+    def test_python_check_driver_requires_real_unittest_doctest_and_pytest_checks(self):
+        from importlib.util import find_spec
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ordinary = root / 'test_fixture.py'
+            document = root / 'examples.doctest.txt'
+            ordinary.write_text('from unittest import TestCase\nclass Check(TestCase):\n    def test_value(self): self.assertEqual(40+2, 42)\n', encoding='utf-8')
+            document.write_text('>>> 40 + 2\n42\n', encoding='utf-8')
+            driver = _PYTHON_TEST_LOADER + _PYTHON_CHECK_DRIVER + '''
+import json
+sys.path.insert(0, sys.argv[1])
+print(json.dumps({'tests_run':run_python_checks(sys.argv[2:], sys.argv[1])}))
+'''
+            def run(*files):
+                return subprocess.run([sys.executable, '-I', '-B', '-c', driver, str(root), *map(str, files)],
+                                      capture_output=True, timeout=20)
+            result = run(ordinary, document)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            self.assertEqual(json.loads(result.stdout.splitlines()[-1])['tests_run'], 2)
+            document.write_text('>>> 40 + 2\n43\n', encoding='utf-8')
+            self.assertNotEqual(run(document).returncode, 0)
+            document.write_text('No examples.\n', encoding='utf-8')
+            self.assertNotEqual(run(document).returncode, 0)
+            ordinary.write_text('import unittest\n', encoding='utf-8')
+            self.assertNotEqual(run(ordinary).returncode, 0)
+            ordinary.write_text('def test_value(): assert 42 == 42\n', encoding='utf-8')
+            result = run(ordinary)
+            if find_spec('pytest'):
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                self.assertEqual(json.loads(result.stdout.splitlines()[-1])['tests_run'], 1)
+                ordinary.write_text('import pytest\n@pytest.mark.skip\ndef test_value(): pass\n', encoding='utf-8')
+                self.assertNotEqual(run(ordinary).returncode, 0)
+            else:
+                self.assertIn(b'does not include pytest', result.stderr)
+
+    def test_declared_shell_tap_tests_are_protected_and_require_complete_results(self):
+        namespace = {}
+        exec(_PYTHON_TEST_LOADER + _PYTHON_CHECK_DRIVER, namespace)
+        count = namespace['count_tap']
+        self.assertEqual(count('TAP version 13\n1..2\nok 1 - build\nok 2 - smoke\n'), 2)
+        self.assertEqual(count('ok 1 - check\nok 2 # SKIP unavailable\n1..2\n'), 1)
+        for invalid in ('', '1..0', '1..1\nok 1 # SKIP', '1..1\nok 1 # TODO',
+                        '1..2\nok 1', '1..2\nok 1\nok 1',
+                        '1..1\nnot ok 1', '1..1\nok 1\nBail out!'):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                count(invalid)
+        self.assertEqual(_test_kind('demo/compile.test.sh'), 'tap')
+        path = self.repo / 'demo' / 'compile.test.sh'
+        path.write_text("set -eu\nprintf 'TAP version 13\\n1..1\\n'\ntest \"$((20+22))\" = 42\nprintf 'ok 1 - arithmetic\\n'\n", encoding='utf-8')
+        self.git('add', 'demo/compile.test.sh')
+        scope = DevelopmentScope.discover(self.repo, 'demo')
+        self.assertIn('demo/compile.test.sh', scope.test_paths)
+        self.assertNotIn('demo/compile.test.sh', scope.edit_paths)
+        if sys.platform.startswith('linux') and Path('/usr/bin/bash').is_file():
+            self.assertEqual(namespace['run_tap'](str(path), str(path.parent)), 1)
+            path.write_text("printf '1..1\\nnot ok 1\\n'\n", encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                namespace['run_tap'](str(path), str(path.parent))
 
     def test_verifier_result_follows_long_test_output(self):
         with tempfile.TemporaryFile() as output:
@@ -512,6 +571,49 @@ if not result.wasSuccessful() or result.testsRun != 1:
                 if expected:
                     self.assertGreater(json.loads(result.stdout)['tests_run'], 0)
 
+    def test_test_file_classification_accepts_both_separator_styles_without_expanding_scope(self):
+        from portfolio_manager.development import _looks_like_test, _scoped_name
+        for filename, expected in (
+                ('test_fixture.py', 'python'), ('fixture_test.py', 'python'),
+                ('fixture.test.ts', 'node'), ('fixture.spec.mts', 'node'),
+                ('fixture.test.cts', 'node'), ('fixture.spec.js', 'node'),
+                ('examples.doctest.md', 'doctest'), ('compile.test.sh', 'tap'),
+                ('view.test.tsx', None), ('ordinary.ts', None)):
+            for prefix in ('demo/', '/tmp/demo/', 'demo\\', 'C:\\work\\demo\\'):
+                with self.subTest(filename=filename, prefix=prefix):
+                    self.assertEqual(_test_kind(prefix + filename), expected)
+            self.assertEqual(_test_kind(Path('demo') / filename), expected)
+        self.assertTrue(_looks_like_test(r'demo\tests\helper.ts'))
+        self.assertTrue(_looks_like_test(r'C:\work\demo\view.test.tsx'))
+        self.assertFalse(_looks_like_test(r'demo\ordinary.ts'))
+        for unsafe in (r'demo\fixture.test.ts', r'C:\work\demo\fixture.test.ts',
+                       '/tmp/demo/fixture.test.ts', 'demo/../fixture.test.ts'):
+            with self.subTest(unsafe=unsafe), self.assertRaises(DevelopmentError):
+                _scoped_name(unsafe)
+        self.assertEqual(_scoped_name('demo/fixture.test.ts').as_posix(), 'demo/fixture.test.ts')
+
+    @unittest.skipUnless(shutil.which('node'), 'Node is required for TypeScript checks')
+    def test_typescript_test_driver_runs_actual_typed_assertions(self):
+        fixture = self.repo / 'demo' / 'example.test.ts'
+        self.assertEqual(_test_kind(str(fixture)), 'node')
+        self.assertEqual(_test_kind('examples.doctest.md'), 'doctest')
+        self.assertIsNone(_test_kind('view.test.tsx'))
+        driver = "const { run } = require('node:test');\nlet passed = 0;" + _NODE_TEST_DRIVER.split('let passed = 0;', 1)[1]
+        for value, expected in ((42, True), (0, False)):
+            fixture.write_text(
+                "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\n"
+                f"function answer(): number {{ return {value}; }}\n"
+                "test('typed result', () => assert.equal(answer(), 42));\n", encoding='utf-8')
+            result = subprocess.run([shutil.which('node'), '--experimental-strip-types', '-e', driver, str(fixture)],
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode == 0, expected, result.stderr.decode(errors='replace'))
+            if expected:
+                self.assertEqual(json.loads(result.stdout)['tests_run'], 1)
+        self.git('add', 'demo/example.test.ts')
+        scope = DevelopmentScope.discover(self.repo, 'demo')
+        self.assertIn('demo/example.test.ts', scope.test_paths)
+        self.assertNotIn('demo/example.test.ts', scope.edit_paths)
+
     def test_selected_folder_can_create_new_source_without_overwriting_existing_files(self):
         scope = DevelopmentScope.discover(self.repo, 'demo')
         workspace = DevelopmentWorkspace(self.repo, self.private, scope, self.cancelled, allow_new_files=True)
@@ -563,6 +665,45 @@ if not result.wasSuccessful() or result.testsRun != 1:
         Supervisor(manager, executor=executor)._run_turn(worker['id'], claim, threading.Event())
         executor.run_development.assert_called_once()
         self.assertTrue(executor.run_development.call_args.args[1].scope.bootstrap)
+
+    def test_integrated_phase_two_binds_the_canonical_work_folder(self):
+        old = _record(self.repo, 'FAKE-001')
+        project = old.parent.parent / 'fake-001-fixture'
+        project.mkdir()
+        old.rename(project / 'project.md')
+        work = project / 'work'
+        work.mkdir()
+        manager = Coordinator(self.repo, self.private / 'coordinator.sqlite3')
+        worker = manager.register('demo', kind='background', project_id='FAKE-001',
+                                  work_options={'phase': 'working_phase_2', 'canonical_build': True})
+        claim = manager.claim(worker['id'])
+        self.assertEqual(claim['task_id'], 'integrated-build')
+        self.assertEqual(claim['task']['verification'], {
+            'kind': 'development', 'folder': work.relative_to(self.repo).as_posix()})
+        self.assertFalse(claim['task']['provisional'])
+
+    def test_independent_build_review_requires_exact_reads_and_receipt(self):
+        from portfolio_manager.integrated_build import review_candidate, validate_review_receipt
+        workspace = DevelopmentWorkspace(self.repo, self.private, self.scope, self.cancelled,
+                                         project_context=b'Approved fixture scope')
+        self.implement(workspace)
+        evidence = workspace.verify(Mock(run=Mock(return_value=1)))
+        claim = {'project_id': 'FAKE-001',
+                 'record_sha256': hashlib.sha256(b'Approved fixture scope').hexdigest()}
+        result = {'kind': 'result', 'summary': json.dumps({'verdict': 'GO', 'report': 'Checked fixture'})}
+        with self.assertRaisesRegex(DevelopmentError, 'every tested source'):
+            review_candidate(workspace, evidence, claim, lambda *_: result, self.cancelled)
+        def review(expected, manifest, call):
+            with self.assertRaises(ValueError):
+                call(dict(operation='write', path='demo/app.py', content='bad', sha256='new'))
+            for name in expected:
+                call(dict(operation='read', path=name, content='', sha256=''))
+            return result
+        sha = review_candidate(workspace, evidence, claim, review, self.cancelled)
+        receipt = validate_review_receipt(Path(evidence['path']), evidence['sha256'], 'FAKE-001', sha)
+        self.assertEqual(receipt['report'], 'Checked fixture')
+        with self.assertRaises(ValueError):
+            validate_review_receipt(Path(evidence['path']), evidence['sha256'], 'FAKE-002', sha)
 
     def test_worker_rejects_other_project_work_at_dispatch(self):
         _record(self.repo, 'FAKE-001')

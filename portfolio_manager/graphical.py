@@ -200,6 +200,8 @@ class GraphicalWorkers:
             if project in self.sessions:
                 raise ValueError('This project already has a graphical worker.')
             limits = self.resources.snapshot()
+            if limits.get('memory_pressure'):
+                raise ValueError('Available host RAM is below the configured floor.')
             if len(self.sessions) >= limits['effective_graphical']:
                 raise ValueError('The graphical worker limit is reached.')
             item = self.sessions[project] = GraphicalSession(self.distribution)

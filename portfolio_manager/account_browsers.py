@@ -37,8 +37,10 @@ class ReadOnlyNetworkBrowser(Browser):
         result = super().inspect()
         self.download_links = {}
         self.upload_targets = {}
+        self.scoped_upload_targets = {}
         links = []
         uploads = []
+        scoped_uploads = []
         submissions = []
         if not self.preparing and result.get('observation'):
             allowed = origin(self.page.url)
@@ -63,6 +65,21 @@ class ReadOnlyNetworkBrowser(Browser):
                         uploads.append({'element': index, 'label': field['label'].strip(),
                                         'field': target['field'],
                                         'destination': safe_text(display_url(target['url']))[:350]})
+        if result.get('observation'):
+            allowed = origin(self.page.url)
+            for field in result['controls']:
+                index = field['element']
+                if (field['type'] == 'file' and not field['private'] and not field['disabled']
+                        and self.element_frames[index] == self.page.main_frame):
+                    try:
+                        target = upload_target(self.elements[index], allowed, scoped=True)
+                    except Exception:
+                        target = None
+                    if target:
+                        self.scoped_upload_targets[index] = target
+                        scoped_uploads.append(dict(element=index, label=field['label'].strip(),
+                                                   field=target['field'], destination=display_url(target['url']),
+                                                   scoped=True))
         if self.preparing and result.get('observation'):
             allowed = origin(self.page.url)
             for field in result['controls']:
@@ -78,6 +95,7 @@ class ReadOnlyNetworkBrowser(Browser):
                                             'destination': display_url(target['url'])})
         result['download_links'] = links
         result['upload_targets'] = uploads
+        result['scoped_upload_targets'] = scoped_uploads
         result['submit_targets'] = submissions
         return result
 
@@ -100,7 +118,7 @@ class ReadOnlyNetworkBrowser(Browser):
             raise Denied('The form changed. Inspect and review it again.')
         self.observation = None
         return staged.send(command['coordinator'], command['account'], self.permissions,
-                           self.context.cookies([staged.target['url']]))
+                           self.context.cookies([staged.target['url']]), authorize=command.get('authorize'))
 
     def save_link(self, command):
         if self.preparing or not self.page or not self.observation:
@@ -131,12 +149,14 @@ class ReadOnlyNetworkBrowser(Browser):
         return self.call({'operation': 'navigate', 'url': url})
 
     def stage_attachment(self, command):
-        if self.preparing or not self.observation:
-            raise Denied('Inspect an unmodified account page before attaching a file.')
+        scoped = command.get('scoped') is True
+        if (self.preparing and not scoped) or not self.observation:
+            raise Denied('Inspect the account page before attaching a file.')
         index = command['element']
         element = self.target(command)
-        target = self.upload_targets.get(index)
-        if not target or upload_target(element, origin(self.page.url)) != target:
+        targets = self.scoped_upload_targets if scoped else self.upload_targets
+        target = targets.get(index)
+        if not target or upload_target(element, origin(self.page.url), scoped=scoped) != target:
             raise Denied('The upload form changed. Inspect the account page again.')
         self.staged_upload = StagedUpload.read(self.observation, index, target, command['path'])
         return self.staged_upload.review()
@@ -146,7 +166,10 @@ class ReadOnlyNetworkBrowser(Browser):
         if not staged or staged.ident != command['review'] or monotonic() >= staged.until:
             raise Denied('The upload review expired. Select the attachment again.')
         element = self.target({'observation': staged.observation, 'element': staged.element})
-        if self.preparing or upload_target(element, origin(self.page.url)) != staged.target:
+        scoped = staged.target.get('scoped') is True
+        if scoped and command.get('authorize') is None:
+            raise Denied('Review the exact scoped publication form before submitting.')
+        if (self.preparing and not scoped) or upload_target(element, origin(self.page.url), scoped=scoped) != staged.target:
             raise Denied('The upload form changed. Inspect the account page again.')
         self.observation = None
         return staged.send(command['coordinator'], command['account'], self.permissions,
@@ -242,6 +265,16 @@ class AccountBrowsers:
         self._lock = RLock()
         self._sessions = {}
         self._closed = False
+
+    def _valid_profile(self, account):
+        if not isinstance(account, str):
+            return False
+        if re.fullmatch(r'account-[a-f0-9]{32}', account):
+            return self.accounts.get(account) is not None
+        if account.startswith('project-'):
+            from .delivery_context import delivery_profile
+            return delivery_profile(self.coordinator, account[len('project-'):]) == account
+        return False
 
     def _collect_closed(self):
         for key, session in list(self._sessions.items()):
@@ -361,7 +394,7 @@ class AccountBrowsers:
         if isinstance(result, bytes) or action in direct:
             return result
         return {key: result.get(key) for key in ('url', 'title', 'text', 'controls', 'observation',
-                                                  'diagnostics', 'download_links', 'upload_targets', 'submit_targets')}
+                                                  'diagnostics', 'download_links', 'upload_targets', 'scoped_upload_targets', 'submit_targets')}
 
     @staticmethod
     def _url(url):
@@ -459,8 +492,7 @@ class AccountBrowsers:
             return bool(session and session.agent_preparing and session.browser.preparing)
 
     def download_folder(self, account):
-        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                or self.accounts.get(account) is None):
+        if not self._valid_profile(account):
             raise ValueError('Select an ongoing account to see its downloads.')
         root = self.coordinator.db_path.parent
         if root.is_relative_to(self.coordinator.repo):
@@ -471,26 +503,32 @@ class AccountBrowsers:
             raise ValueError('This account has no downloads yet.') from None
         return account_download_folder(directory)
 
-    def stage_upload(self, account, observation, element, path):
+    def stage_upload(self, account, observation, element, path, *, scoped=False):
         if not isinstance(observation, str) or type(element) is not int or not isinstance(path, str):
             raise ValueError('Choose an upload field and local file.')
+        if type(scoped) is not bool:
+            raise ValueError('Choose an inspected scoped upload form.')
         return self._submit(account, {'operation': 'stage_upload', 'observation': observation,
-                                      'element': element, 'path': path})
+                                      'element': element, 'path': path, 'scoped': scoped})
 
     def stage_form(self, account, observation, element):
         if not isinstance(observation, str) or type(element) is not int:
             raise ValueError('Choose a submit control from the inspected form.')
         return self._submit(account, {'operation': 'stage_form', 'observation': observation, 'element': element})
 
-    def send_form(self, account, review):
+    def send_form(self, account, review, *, authorize=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the form before submitting it.')
+        if isinstance(account, str) and account.startswith('project-') and authorize is None:
+            raise ValueError('Review the approved project delivery before submitting.')
         return self._submit(account, {'operation': 'send_form', 'review': review, 'account': account,
-                                      'coordinator': self.coordinator})
+                                      'coordinator': self.coordinator, 'authorize': authorize})
 
     def send_upload(self, account, review, *, authorize=None, retry_of=None):
         if not isinstance(review, str) or not re.fullmatch(r'[a-f0-9]{32}', review):
             raise ValueError('Review the attachment before sending it.')
+        if isinstance(account, str) and account.startswith('project-') and authorize is None:
+            raise ValueError('Review the approved project delivery before uploading.')
         return self._submit(account, {'operation': 'send_upload', 'review': review, 'account': account,
                                       'coordinator': self.coordinator, 'authorize': authorize, 'retry_of': retry_of})
 
@@ -504,16 +542,14 @@ class AccountBrowsers:
             return session.upload_targets if session and self.status(account) == 'open' else ()
 
     def upload_history(self, account):
-        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                or self.accounts.get(account) is None):
+        if not self._valid_profile(account):
             raise ValueError('Select an ongoing account to see its upload history.')
         if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
             raise ValueError('Account upload history requires private controller state.')
         return upload_history(self.coordinator, account)
 
     def form_history(self, account):
-        if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                or self.accounts.get(account) is None):
+        if not self._valid_profile(account):
             raise ValueError('Select an ongoing account to see its form history.')
         if self.coordinator.db_path.is_relative_to(self.coordinator.repo):
             raise ValueError('Account form history requires private controller state.')
@@ -539,6 +575,8 @@ class AccountBrowsers:
                 raise ValueError('Resume Portfolio Manager before opening account browser work.')
             self._collect_closed()
             session = self._sessions.get(account)
+            if isinstance(account, str) and account.startswith('project-') and not self._valid_profile(account):
+                raise ValueError('The standalone project delivery scope is no longer active.')
             if session is not None:
                 if agent_token is not None and self.agent_share_token(account) != agent_token:
                     raise ValueError('This account browser is no longer shared with its project worker.')
@@ -553,10 +591,12 @@ class AccountBrowsers:
             if session is None:
                 if url is None:
                     raise ValueError('Open a page in this account browser first.')
-                if (not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account)
-                        or self.accounts.get(account) is None):
-                    raise ValueError('Select an ongoing account to open its browser.')
-                maximum = self.resources.snapshot()['effective_browsers'] if self.resources else self.maximum
+                if not self._valid_profile(account):
+                    raise ValueError('Select an active delivery project or ongoing account to open its browser.')
+                limits = self.resources.snapshot() if self.resources else {}
+                if limits.get('memory_pressure'):
+                    raise ValueError('Available host RAM is below the configured floor. Close unused applications or adjust resource limits.')
+                maximum = limits.get('effective_browsers', self.maximum)
                 if len(self._sessions) >= maximum:
                     raise ValueError(f'The account browser limit is {maximum}. Close an account browser to free a slot.')
                 session = self._sessions[account] = self._new_session(account, manual=manual)

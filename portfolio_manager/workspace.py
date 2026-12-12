@@ -115,6 +115,15 @@ class ChatWorkspaces:
 
     def _reconcile_moved_selection(self, db, row):
         selection = row['selection']
+        from .franchise_tasks import selection_id
+        task = selection_id(selection)
+        if task:
+            retained = db.execute('SELECT account_id,status FROM franchise_tasks WHERE id=?', (task,)).fetchone()
+            if retained and retained['status'] == 'absorbed':
+                parent = retained['account_id'].replace('-', ':', 1)
+                db.execute('UPDATE chat_workspaces SET selection=?,revision=revision+1 WHERE id=?', (parent, row['id']))
+                return db.execute('SELECT * FROM chat_workspaces WHERE id=?', (row['id'],)).fetchone()
+            return row
         prefix = 'business_portfolio/niches/'
         if not selection.startswith(prefix):
             return row
@@ -249,7 +258,10 @@ class ChatWorkspaces:
                 not (self.coordinator.repo / selection).exists() or Path(old_path).name == 'projects')
             migrated_income = bool(slug and not (self.coordinator.repo / selection).exists() and
                                    (self.coordinator.repo / 'business_portfolio/INCOME_NICHE_MIGRATION.json').is_file())
-            if not migrated_income and not flatten and ((old_path not in MOVED_NICHE_PATHS and slug not in MOVED_NICHE_CATEGORIES) or
+            from .franchise_tasks import selection_id
+            task_id = selection_id(selection)
+            task = db.execute('SELECT status FROM franchise_tasks WHERE id=?', (task_id,)).fetchone() if task_id else None
+            if not (task and task['status'] == 'absorbed') and not migrated_income and not flatten and ((old_path not in MOVED_NICHE_PATHS and slug not in MOVED_NICHE_CATEGORIES) or
                                 (self.coordinator.repo / selection).exists()):
                 return self._public(row)
         with self.coordinator._database(write=True) as db:
@@ -273,14 +285,16 @@ class ChatWorkspaces:
 
     def select(self, ident, selection, revision=None, *, client=None):
         from .private_projects import private_project_id
+        from .franchise_tasks import selection_id
 
         repo = self.coordinator.repo
         account_id = account_selection_id(selection)
         private_id = private_project_id(selection)
         completion = completed_account_selection(selection)
-        if (private_id or completion) and client is not None:
+        task = selection_id(selection)
+        if (private_id or completion or task) and client is not None:
             raise ValueError('Select private account work in the local Portfolio Manager window.')
-        relative = selection if account_id or private_id or completion else context_path(repo, selection).relative_to(repo).as_posix()
+        relative = selection if account_id or private_id or completion or task else context_path(repo, selection).relative_to(repo).as_posix()
         with self.coordinator._database(write=True) as db:
             row = db.execute('SELECT * FROM chat_workspaces WHERE id=?', (ident,)).fetchone()
             if not row or (client is not None and client != row['client']):
@@ -296,6 +310,10 @@ class ChatWorkspaces:
                 if not table or not db.execute('SELECT 1 FROM private_account_projects WHERE id=?',
                                                (private_id,)).fetchone():
                     raise ValueError('The private account project is unavailable.')
+            if task:
+                table = db.execute("SELECT 1 FROM sqlite_master WHERE name='franchise_tasks'").fetchone()
+                if not table or not db.execute("SELECT 1 FROM franchise_tasks WHERE id=? AND status!='absorbed'", (task,)).fetchone():
+                    raise ValueError('The active franchise task is unavailable.')
             if completion:
                 table = db.execute("SELECT 1 FROM sqlite_master WHERE name='income_account_history'").fetchone()
                 if not table or not db.execute("""

@@ -3,9 +3,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 
 from .diagnostics import RelayError, protocol_error
 from .permissions import render
+
+
+STARTUP_LOCK = threading.Lock()
 
 
 def decode(data):

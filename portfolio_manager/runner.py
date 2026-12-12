@@ -322,6 +322,12 @@ class OfficialExecutor:
 
     def _run(self, config, claim, workspace, cancelled, emit, save_session):
         task = claim['task']
+        work = claim.get('work_options', {})
+        from .chat_attachments import attachment_context, image_inputs
+        if work.get('model_choice'):
+            config.model = work['model_choice']
+        if work.get('effort'):
+            config.reasoning_effort = work['effort']
         responses = [
             {key: sanitize(response.get(key, ''))[:600]
              for key in ('status', 'action', 'scope', 'after')}
@@ -332,6 +338,10 @@ class OfficialExecutor:
             'criteria': sanitize(task['criteria'])[:4_000],
             'previous_checkpoint': sanitize(claim.get('checkpoint', ''))[:12_000],
             'owner_responses': responses,
+            'current_project_phase': work.get('phase'),
+            'owner_work_instructions': work.get('instructions', ''),
+            'prior_work': work.get('prior_work', []),
+            'attachments': attachment_context(work.get('attachments', [])),
             'interrupted_drafts': sorted(name for name in workspace.paths if name.startswith('interrupted-')),
             'account_upload_forms': claim.get('account_upload_forms', []),
             'account_upload': ('Use portfolio_request_upload only if the assigned task requires sending a verified '
@@ -341,14 +351,52 @@ class OfficialExecutor:
                      'Read any listed interrupted drafts as unverified context before continuing. Save result.md and any permitted draft. Independently check the result of a reported manual step using '
                      'the evidence available in this workspace. Report an unmet criterion or owner dependency truthfully.',
         }, ensure_ascii=False)
+        if (task.get('verification') or {}).get('kind') == 'public_target':
+            prompt += '\nApproved public destination: ' + json.dumps(task['verification']['target'], ensure_ascii=False)
+            prompt += ('\nPrepare the actual required release or marketing material. Use only authorized owner-shared actions. '
+                       'Save the exact ready-to-use listing, promotional copy, metadata and remaining owner action in result.md. '
+                       'If a shared browser is present, prepare the allowed non-sensitive fields locally; never submit. '
+                       'If publication requires login, payment, submission or approval, report kind=owner and the exact dependency. '
+                       'When an owner provides a public result URL, check that it matches this approved destination; do not submit again. '
+                       'Only after a real public result exists, return kind=result with summary JSON {"url":"exact public result URL"}. '
+                       'Never report a draft, upload acknowledgment, preview, homepage, or fabricated URL as published.')
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt += '\nAn owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
-            prompt += '\nAn owner-shared account site is available through portfolio_account_browser for read-only inspection.'
+            prompt += '\nAn owner-shared account site is available through portfolio_account_browser for inspection and local, non-submitting form preparation.'
         # Candidate paths do not need filesystem grants or model-visible command access.
         restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
+        restricted.image_inputs = image_inputs(work.get('attachments', []))
         return self._turn(config, prompt, restricted, cancelled, emit, save_session)
+
+    def verify_public_result(self, claim, workspace, response, cancelled, emit, save_session):
+        from .public_execution import verify_result
+        # A fresh research-only runtime receives public context and the proposed
+        # URL, never the owner's attachments, private account data or browser token.
+        directory = _ensure_private_dir(workspace.run_dir / 'public-review', workspace.run_dir)
+        (directory / 'AGENTS.md').write_text('Independent public evidence review only.\n', encoding='utf-8')
+        staged = SimpleNamespace(root=directory, run_dir=directory, repo=workspace.repo)
+        # Use a unique runtime name for simultaneous independent reviews.
+        staged.run_dir = _ensure_private_dir(directory / uuid.uuid4().hex, directory)
+        (staged.run_dir / 'AGENTS.md').write_text('Independent public evidence review only.\n', encoding='utf-8')
+        work = claim.get('work_options', {})
+        meta, _ = parse_project((workspace.root / 'PROJECT.md').read_text(encoding='utf-8'), 'PROJECT.md')
+        claim = {**claim, 'public_project_title': meta['title']}
+
+        def turn(prompt, observe):
+            with self.session(staged, cancelled) as config:
+                if work.get('model_choice'):
+                    config.model = work['model_choice']
+                if work.get('effort'):
+                    config.reasoning_effort = work['effort']
+                codex = Codex(config, research=True)
+                def relay(event, value):
+                    observe(event, value)
+                    emit(event, value)
+                return codex.run({}, prompt, SimpleNamespace(paths=()), cancelled, relay, lambda _: None)
+
+        return verify_result(claim, response, turn, workspace.run_dir)
 
     def run_development(self, claim, workspace, verifier, cancelled, emit, save_session):
         """Run an explicitly host-scoped task and return private verification evidence."""
@@ -367,9 +415,16 @@ class OfficialExecutor:
         if workspace.scope.bootstrap:
             prompt = json.dumps({'project_id': claim['project_id'], 'title': sanitize(claim['task']['title'])[:500],
                                  'criteria': sanitize(claim['task']['criteria'])[:4000],
-                                 'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest or Node built-in tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
+                                 'scope': 'Read AGENTS.md and PROJECT.md. Create the first source files and executable Python unittest, pytest, doctest, Node JavaScript/TypeScript or Bash TAP tests within the selected folder using relay_workspace and sha256=new. The host will run these candidate-authored tests; they are not independent verification.'})
         existing = {name for name in workspace.paths if (workspace.root / name).is_file()}
         prompt_data = json.loads(prompt)
+        from .chat_attachments import attachment_context, image_inputs
+        work = claim.get('work_options', {})
+        prompt_data.update(current_project_phase=work.get('phase'),
+                           owner_work_instructions=work.get('instructions', ''),
+                           prior_work=work.get('prior_work', []),
+                           previous_checkpoint=sanitize(claim.get('checkpoint', ''))[:12000],
+                           attachments=attachment_context(work.get('attachments', [])))
         if GRAPHICAL_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
             prompt_data['scope'] += ' An owner-shared isolated graphical display is available through portfolio_graphical_display; the source file is read-only.'
         if BROWSER_TOOL_NAME in getattr(workspace, 'extra_tools', {}):
@@ -387,9 +442,15 @@ class OfficialExecutor:
         restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call,
                                      extra_tools=getattr(workspace, 'extra_tools', {}),
                                      call_extra=getattr(workspace, 'call_extra', None))
+        restricted.image_inputs = image_inputs(work.get('attachments', []))
         with self.session(workspace, cancelled) as config:
+            if work.get('model_choice'):
+                config.model = work['model_choice']
+            if work.get('effort'):
+                config.reasoning_effort = work['effort']
             if verifier is None:
-                verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None)
+                verifier = BubblewrapVerifier(config.wsl_distribution if config.execution_backend == 'wsl' else None,
+                                              capture_failure=claim['task'].get('id') == 'integrated-build')
             # Reject an unsupported host before making a model call. A candidate
             # cannot be accepted without a sandbox capable of running its tests.
             if isinstance(verifier, BubblewrapVerifier):
@@ -397,7 +458,54 @@ class OfficialExecutor:
             response = self._turn(config, prompt, restricted, cancelled, emit, save_session)
         if cancelled.is_set():
             raise InterruptedError('Stopped before verifying development.')
-        return response, workspace.verify(verifier) if response['kind'] == 'result' else None
+        evidence = None
+        from .development import CandidateTestFailure
+        for attempt in range(3):
+            if response['kind'] != 'result':
+                break
+            try:
+                evidence = workspace.verify(verifier)
+                break
+            except CandidateTestFailure as failure:
+                if claim['task'].get('id') != 'integrated-build' or attempt == 2:
+                    raise
+                repair = json.dumps({'task': 'Repair the actual failed sandbox tests. Read the current files; do not weaken existing tests.',
+                                     'test_failure': sanitize(failure.output)[:6000], 'original_plan': prompt_data}, ensure_ascii=False)
+                restricted.paths = tuple(sorted(name for name in workspace.paths if (workspace.root / name).is_file()))
+                with self.session(workspace, cancelled) as repair_config:
+                    if work.get('model_choice'):
+                        repair_config.model = work['model_choice']
+                    if work.get('effort'):
+                        repair_config.reasoning_effort = work['effort']
+                    response = self._turn(repair_config, repair, restricted, cancelled, emit, save_session)
+        if evidence and claim['task'].get('id') == 'integrated-build' and work.get('phase') == 'working_phase_2':
+            from .integrated_build import review_candidate
+            def independently_review(expected, manifest, read_only):
+                scope = SimpleNamespace(paths=tuple(sorted(expected)), call=read_only,
+                                        extra_tools={}, call_extra=None)
+                review_prompt = json.dumps({
+                    'task': 'Independently audit the full approved Phase 2 plan and actual implementation. '
+                            'Read PROJECT.md and every exact candidate file. Check functional acceptance, security, '
+                            'completeness and meaningful tests against the plan, not the author’s summary. '
+                            'Host tests ran, but may be candidate-authored; do not confuse passing tests with complete scope. '
+                            'Return kind=result with summary containing JSON {verdict, report}. Use GO only when '
+                            'all Phase 2 requirements are genuinely met; otherwise return NO_GO and explain gaps. '
+                            'No modifications or external actions are allowed.',
+                    'test_count': manifest['tests_run'], 'test_provenance': manifest['test_provenance'],
+                    'files': sorted(expected), 'owner_work_instructions': work.get('instructions', '')},
+                    ensure_ascii=False)
+                with self.session(workspace, cancelled) as review_config:
+                    if work.get('model_choice'):
+                        review_config.model = work['model_choice']
+                    if work.get('effort'):
+                        review_config.reasoning_effort = work['effort']
+                    result = self._turn(review_config, review_prompt, scope, cancelled, emit, lambda _: None)
+                    emit('PROJECT_WORK_ACCEPTANCE', result.get('summary',''))
+                    return result
+            evidence['independent_review'] = review_candidate(workspace, evidence, claim,
+                                                               independently_review, cancelled)
+            evidence['tests_run'] = json.loads(Path(evidence['path']).read_text(encoding='utf-8'))['tests_run']
+        return response, evidence
 
     def _turn(self, config, prompt, restricted, cancelled, emit, save_session, *, thread_id=None):
         codex = self._codex_factory(config)
@@ -428,6 +536,7 @@ class Supervisor:
                  resources=None, finances=None, account_browsers=None, graphical=None):
         self.coordinator = coordinator
         self.executor = executor if executor is not None else OfficialExecutor()
+        self.adaptive_executor = None
         self.poll_seconds = poll_seconds
         self.turn_timeout = turn_timeout
         self.resources = resources
@@ -529,6 +638,11 @@ class Supervisor:
                         self._describe(worker_id, worker['state'], worker.get('last_error') or '')
                         coordinator_stopped = True
                         break
+                if self.coordinator.integrated_worker(worker_id):
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
+                    self._describe(worker_id, 'stopped', 'No further eligible milestone; review progress and approvals.')
+                    coordinator_stopped = True
+                    break
                 self._describe(worker_id, 'idle', 'Waiting for eligible local work.')
                 reduced = self.resources and self.resources.snapshot()['reduced']
                 stop.wait(self.poll_seconds * (5 if reduced else 1))
@@ -576,6 +690,30 @@ class Supervisor:
 
         monitor = threading.Thread(target=watch, daemon=True, name='portfolio-lease-heartbeat')
         monitor.start()
+        integrated = bool(claim.get('work_options'))
+        finance_usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
+                         if self.finances else lambda *_: None)
+
+        def record_usage(event, value):
+            if integrated:
+                if event in {'CODEX_PROGRESS', 'CODEX_ACTIVITY'}:
+                    if isinstance(value,str):
+                        with self._lock:
+                            runtime = self._status.setdefault(worker_id, {'state':'working','detail':''})
+                            if event == 'CODEX_PROGRESS':
+                                runtime['progress'] = sanitize(value)[-16000:]
+                            else:
+                                runtime['detail'] = sanitize(value)[:900]
+                elif event in {'PROJECT_WORK_REPLY','PROJECT_WORK_ACCEPTANCE'}:
+                    try:
+                        self.coordinator.record_work_reply(worker_id,lease,
+                            'work_reply' if event == 'PROJECT_WORK_REPLY' else 'work_acceptance',str(value))
+                    except (RuntimeError,ValueError,KeyError):
+                        if not cancelled.is_set():
+                            raise
+                    return
+            finance_usage(event,value)
+
         try:
             if stop.is_set():
                 raise InterruptedError('Stopped before local worker execution.')
@@ -583,8 +721,26 @@ class Supervisor:
             verification = task.get('verification')
             if not verification and (task.get('provisional') or task.get('id') == 'next-action'):
                 verification = {'kind': 'artifact', 'name': 'result.md'}
+            if isinstance(verification, dict) and verification.get('kind') == 'adaptive':
+                if not self.adaptive_executor:
+                    raise VerificationRequired('The scoped adaptive execution service is unavailable.')
+                def save_adaptive_session(value):
+                    nonlocal session_ref
+                    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value):
+                        raise ValueError('Invalid Codex session reference.')
+                    session_ref = value
+                evidence = self.adaptive_executor.run(claim, cancelled, record_usage, save_adaptive_session)
+                if cancelled.is_set() or stop.is_set():
+                    raise InterruptedError('Stopped before accepting the verified milestone.')
+                self.coordinator.finish(worker_id, lease, outcome='completed', evidence=evidence,
+                                        summary='Independent adaptive milestone acceptance passed.',
+                                        session_ref=session_ref)
+                if self.coordinator.advance_adaptive_phase(claim['project_id']):
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
+                return True
             development = isinstance(verification, dict) and verification.get('kind') == 'development'
-            if not development and (not isinstance(verification, dict) or verification.get('kind') != 'artifact' or
+            public_target = isinstance(verification, dict) and verification.get('kind') == 'public_target'
+            if not development and not public_target and (not isinstance(verification, dict) or verification.get('kind') != 'artifact' or
                                     verification.get('name') not in DRAFTS):
                 raise VerificationRequired('This milestone needs a verification method the worker does not support.')
             handlers = {}
@@ -606,7 +762,9 @@ class Supervisor:
                 workspace.restore_interrupted(claim)
             else:
                 workspace = IsolatedWorkspace(self.coordinator.repo, self.coordinator.db_path.parent, claim, cancelled)
-                if self.uploads:
+                # Public destinations use the exact phase-bound verified delivery
+                # browser, not the generic unverified-draft upload proposal tool.
+                if self.uploads and not public_target:
                     acknowledged = self.uploads.resume(worker_id, claim, cancelled)
                     if acknowledged:
                         claim = {**claim, 'checkpoint': (claim['checkpoint'] or '') + '\n' + acknowledged}
@@ -651,8 +809,6 @@ class Supervisor:
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('Stopped before starting the task.')
             # Never persist raw reasoning or full tool/event transcripts in the coordinator.
-            record_usage = (self.finances.usage_recorder(claim['record_path'], project_id=claim['project_id'])
-                            if self.finances else lambda *_: None)
             if development:
                 response, development_evidence = self.executor.run_development(
                     claim, workspace, None, cancelled, record_usage, save_session)
@@ -660,6 +816,8 @@ class Supervisor:
                 response = self.executor.run(claim, workspace, cancelled, record_usage, save_session)
             if stop.is_set() or cancelled.is_set():
                 raise InterruptedError('The task stopped before its output was verified.')
+            if integrated:
+                record_usage('PROJECT_WORK_REPLY', response.get('summary',''))
             if not development and workspace.upload_proposal:
                 scope, binding, reason = workspace.upload_proposal
                 self.coordinator.request_human(
@@ -669,6 +827,14 @@ class Supervisor:
                     _upload_binding=binding)
                 return True
             if response['kind'] in ('owner', 'question'):
+                if public_target:
+                    # Publication needs real evidence, not an extra manual
+                    # completion checkbox. Resume Work rechecks this milestone.
+                    self._finish_if_current(worker_id, lease, 'blocked',
+                        sanitize(response.get('question') or response['summary'])[:700] +
+                        ' Review verified delivery or provide the actual public result URL, then Resume Work.',
+                        session_ref)
+                    return False
                 request = self.coordinator.request_human(
                     worker_id, lease, action='Review project dependency',
                     reason=sanitize(response.get('question') or response['summary'])[:1_000],
@@ -685,10 +851,58 @@ class Supervisor:
                 if not development_evidence:
                     raise VerificationRequired('The development candidate has no verified test evidence.')
                 self.coordinator.guard_lease(worker_id, lease, lambda _: development_evidence)
+                if task['id'] == 'integrated-build' and claim.get('work_options', {}).get('phase') == 'working_phase_2':
+                    from .integrated_build import validate_review_receipt
+                    from .development import apply_reviewed_candidate
+                    from .applied_verification import validate_applied
+                    validate_review_receipt(Path(development_evidence['path']), development_evidence['sha256'],
+                                            claim['project_id'], development_evidence.get('independent_review'))
+                    self._describe(worker_id, 'working', 'Applying independently reviewed and tested project files')
+                    def integrate(current):
+                        # Only this owner's canonical work folder may be auto-applied.
+                        record_path = safe_path(self.coordinator.repo, current['record_path'])
+                        if verification['folder'] != (record_path.parent / 'work').relative_to(self.coordinator.repo).as_posix():
+                            raise VerificationRequired('Automatic integration is limited to the selected project work folder.')
+                        if cancelled.is_set() or stop.is_set():
+                            raise InterruptedError('Stopped before integration.')
+                        result = apply_reviewed_candidate(self.coordinator.repo, self.coordinator.db_path.parent,
+                                                         development_evidence['path'], development_evidence['sha256'])
+                        validate_applied(self.coordinator.repo, self.coordinator.db_path.parent,
+                                         development_evidence['path'], development_evidence['sha256'])
+                        return result
+                    try:
+                        self.coordinator.guard_lease(worker_id, lease, integrate)
+                        self.coordinator.finish(worker_id, lease, outcome='completed', session_ref=session_ref,
+                                                evidence=development_evidence,
+                                                summary='Integrated exact tested files after independent Phase 2 acceptance.')
+                    except Exception:
+                        # Do not reapply a possibly integrated candidate. Preserve it for reconciliation.
+                        try:
+                            self.coordinator.finish(worker_id, lease, outcome='blocked', session_ref=session_ref,
+                                                    evidence=development_evidence,
+                                                    summary='Independent candidate retained; integration needs reconciliation.')
+                        except (RuntimeError, ValueError, KeyError):
+                            pass
+                        raise
+                    self.coordinator.advance_integrated_build(claim['project_id'])
+                    self._describe(worker_id, 'working', 'Phase 2 verified; Phase 3 ready')
+                    # Do not accidentally claim a release task under the old build authorization.
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
+                    return True
                 self.coordinator.finish(
                     worker_id, lease, outcome='blocked', session_ref=session_ref, evidence=development_evidence,
                     summary='Verified development candidate awaiting review and integration: '
                             + development_evidence['path'] + ' SHA-256 ' + development_evidence['sha256'])
+                return True
+            if public_target:
+                self._describe(worker_id, 'working', 'Independently verifying the exact public result')
+                evidence = self.executor.verify_public_result(claim, workspace, response, cancelled, record_usage, save_session)
+                if cancelled.is_set() or stop.is_set():
+                    raise InterruptedError('Stopped before public result acceptance.')
+                self.coordinator.finish(worker_id, lease, outcome='completed', evidence=evidence,
+                                        summary='Independently verified the exact approved public result.', session_ref=session_ref)
+                if self.coordinator.advance_public_phase(claim['project_id']):
+                    self.coordinator.set_worker_state(worker_id, 'stopped')
                 return True
             evidence = self.coordinator.guard_lease(
                 worker_id, lease, lambda _claim: workspace.evidence(verification['name']))

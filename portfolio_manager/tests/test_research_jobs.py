@@ -17,6 +17,41 @@ from portfolio_manager.tests.test_runner import _record
 
 
 class ResearchJobTests(unittest.TestCase):
+    def test_management_routes_larger_opportunities_to_approval_and_imports_tasks_once(self):
+        from portfolio_manager.franchise_tasks import FranchiseTasks
+        accounts = Accounts(self.coordinator)
+        owner = accounts.create('N-demo', 'Parent operation')
+        selection = owner.replace('-', ':', 1)
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            plan = dict(title='Larger project', body=VERIFIED_BODY + '\n' + url,
+                        deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                        checks=verified_fields()['research_verification'])
+            task = dict(title='Routine report', description='Prepare an update', acceptance=['Check the report'],
+                        outputs=['deliverables/report.md'], deadline_days=2, delivery='local')
+            return {'kind': 'result', 'summary': json.dumps(dict(report='Verified review ' + url,
+                tasks=[task], opportunities=[dict(kind='project', niche='demo', project=plan)]))}
+        jobs = self.jobs(turn)
+        ident = jobs.start_account(selection, 'business_portfolio/niches/demo',
+                                   review_only=True, report_kind='franchise_tasks')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'awaiting approval', row['detail'])
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertEqual(len(FranchiseTasks(self.coordinator).list(owner)), 1)
+        self.assertIn('Larger project', jobs.creation_history(selection)[0]['reply'])
+        self.assertFalse(any(r['title'] == 'Larger project' for r in
+                             load_portfolio(self.repo / 'business_portfolio')['records']))
+        jobs.decide_creation(selection, ident, True)
+        self.assertEqual(self.terminal(jobs, selection)['status'], 'complete')
+        child, = [r for r in load_portfolio(self.repo / 'business_portfolio')['records']
+                  if r['title'] == 'Larger project']
+        self.assertEqual(child['account_id'], owner)
+        self.assertEqual(len(FranchiseTasks(self.coordinator).list(owner)), 1)
+        self.assertEqual(stages, ['1a', '1b'])
+
     def test_creation_waits_for_approval_and_preserves_parent_and_history(self):
         selection = self.project['path']
         stages = []
@@ -55,6 +90,139 @@ class ResearchJobTests(unittest.TestCase):
         jobs.decide_creation(selection, second, False)
         self.assertEqual(self.terminal(jobs, selection)['status'], 'rejected')
         self.assertEqual(len(jobs.creation_history(selection)), 2)
+
+    def test_explicit_creation_mode_retries_independent_no_go_and_keeps_evidence(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            context = json.loads(prompt.rsplit('\n\n', 1)[-1])
+            source = 'https://example.test/pass-' + str(len(stages))
+            emit('RESEARCH_SOURCE_OPENED', source)
+            if len(stages) <= 2:
+                report = dict(verdict='NO_GO', report='Rejected competitor ' + source, candidates=[])
+            else:
+                self.assertEqual(len(context['previous_rejected_attempts']), 1)
+                self.assertEqual(context['previous_rejected_attempts'][0]['evidence_b'],
+                                 ['https://example.test/pass-2'])
+                plan = dict(title='Alternative child', body=VERIFIED_BODY + '\n' + source,
+                            deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                            checks=verified_fields()['research_verification'])
+                report = dict(verdict='GO', report='Verified alternative ' + source,
+                              candidates=[dict(kind='project', niche='demo', project=plan)])
+            return {'kind': 'result', 'summary': json.dumps(report)}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'awaiting approval', row['detail'])
+        self.assertEqual(stages, ['1a', '1b', '1a', '1b'])
+        request = json.loads(row['request'])
+        self.assertEqual(len(request['rejected_attempts']), 1)
+        self.assertIn('Rejected competitor', jobs.creation_history(selection)[0]['reply'])
+
+    def test_explicit_owner_rejection_with_fresh_evidence_retries(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            source = 'https://example.test/owner-pass-' + str(len(stages))
+            emit('RESEARCH_SOURCE_OPENED', source)
+            if len(stages) == 2:
+                return {'kind': 'owner', 'summary': 'NO_GO: Existing free competitor ' + source}
+            if len(stages) == 4:
+                plan = dict(title='Verified replacement', body=VERIFIED_BODY + '\n' + source,
+                            deadline_days=5, cost_cad='0', priority='P2', platforms=[],
+                            checks=verified_fields()['research_verification'])
+                return {'kind': 'result', 'summary': json.dumps(dict(verdict='GO',
+                    report='Verified replacement ' + source,
+                    candidates=[dict(kind='project', niche='demo', project=plan)]))}
+            return {'kind': 'result', 'summary': 'Draft research ' + source}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        ident = jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'awaiting approval', row['detail'])
+        self.assertEqual(stages, ['1a', '1b', '1a', '1b'])
+        self.assertIn('Existing free competitor', jobs.full_proposal(selection, ident))
+        self.assertIn('owner-pass-1', jobs.full_proposal(selection, ident))
+        self.assertIn('owner-pass-2', jobs.full_proposal(selection, ident))
+
+    def test_creation_attempt_batches_are_configurable_and_resumable(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            source = 'https://example.test/batch-' + str(len(stages))
+            emit('RESEARCH_SOURCE_OPENED', source)
+            if stage == '1a':
+                return {'kind': 'result', 'summary': 'Draft ' + source}
+            return {'kind': 'owner', 'summary': 'NO_GO: Competitor ' + source}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.save_creation_attempts(1)
+        self.assertEqual(jobs.creation_attempts(), 1)
+        for invalid in (0, 13, True):
+            with self.assertRaises(ValueError):
+                jobs.save_creation_attempts(invalid)
+        ident = jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual((row['status'], row['stage']), ('needs review', 'exhausted'))
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertIn('batch-2', jobs.full_proposal(selection, ident))
+        # A subsequent batch keeps the same run and every previous receipt.
+        self.assertEqual(jobs.continue_creation(selection, additional_attempts=2), ident)
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['stage'], 'exhausted')
+        self.assertEqual(stages, ['1a', '1b'] * 3)
+        previous = json.loads(row['request'])['rejected_attempts']
+        self.assertEqual([p['number'] for p in previous], [1, 2, 3])
+        self.assertIn('batch-6', jobs.full_proposal(selection, ident))
+        self.assertEqual(jobs.creation_attempts(), 1)
+        self.assertEqual(len(jobs.creation_history(selection)), 1)
+
+    def test_owner_blocker_does_not_trigger_opportunity_retry(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            source = 'https://example.test/blocker-' + stage
+            emit('RESEARCH_SOURCE_OPENED', source)
+            if stage == '1a':
+                return {'kind': 'result', 'summary': 'Draft ' + source}
+            return {'kind': 'owner', 'summary': 'RESEARCH_BLOCKED: Authentication required ' + source}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'needs review')
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertFalse(json.loads(row['request']).get('rejected_attempts'))
+
+    def test_unobserved_owner_no_go_does_not_trigger_retry(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            emit('RESEARCH_SOURCE_OPENED', 'https://example.test/old')
+            return {'kind': 'result' if stage == '1a' else 'owner',
+                    'summary': 'NO_GO: Unconfirmed rejection https://example.test/old'}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.start_creation(selection, instructions='', creation_mode='project')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'needs review')
+        self.assertEqual(stages, ['1a', '1b'])
+        self.assertFalse(json.loads(row['request']).get('rejected_attempts'))
+
+    def test_none_mode_does_not_require_sources_or_create_proposals(self):
+        stages = []
+        def turn(ident, stage, prompt, stop, emit, save):
+            stages.append(stage)
+            self.assertIn('normal conversation', prompt)
+            return {'kind': 'result', 'summary': 'A plain discussion reply.'}
+        jobs = self.jobs(turn)
+        selection = self.project['path']
+        jobs.start_creation(selection, instructions='Hello', creation_mode='none')
+        row = self.terminal(jobs, selection)
+        self.assertEqual(row['status'], 'complete', row['detail'])
+        self.assertEqual(stages, ['1a'])
+        self.assertEqual(jobs.creation_history(selection)[0]['reply'], 'A plain discussion reply.')
 
     def test_live_activity_is_visible_only_while_research_is_running(self):
         started, release = threading.Event(), threading.Event()

@@ -89,7 +89,7 @@ class StagedForm:
                     {'name': p['name'], 'value': '[verification field]' if p['hidden'] else p['value']}
                     for p in self.target['pairs']]}
 
-    def send(self, coordinator, account, permissions, cookies):
+    def send(self, coordinator, account, permissions, cookies, *, authorize=None):
         url = self.target['url']
         body = urlencode([(p['name'], p['value']) for p in self.target['pairs']]).encode('ascii')
         raw_digest = sha256(body).hexdigest()
@@ -103,6 +103,8 @@ class StagedForm:
 
         def reserve():
             nonlocal started
+            if authorize:
+                authorize()
             with coordinator._database(write=True) as db:
                 db.execute('''CREATE TABLE IF NOT EXISTS account_form_attempts (
                     account TEXT NOT NULL, endpoint TEXT NOT NULL, sha256 TEXT NOT NULL,

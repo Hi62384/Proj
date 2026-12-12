@@ -2,13 +2,16 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
 from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
 from .workspace import account_selection_id
+from .model_picker import ModelPicker
+from .chat_transcript import ChatTranscript
+from .research import MAX_CREATION_ATTEMPTS
 
 
 class CreationPanel(QWidget):
@@ -23,16 +26,41 @@ class CreationPanel(QWidget):
         self._last_text = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        row = QHBoxLayout()
-        row.addWidget(QLabel('Create with Codex'), 1)
+        row = QVBoxLayout()
+        row.addWidget(QLabel('Create New'))
+        self.creation_type = QComboBox()
+        self.creation_type.setAccessibleName('Creation type')
+        for label, value in [('Project', 'project'), ('Franchise', 'franchise'), ('None', 'none')]:
+            self.creation_type.addItem(label, value)
+        self.creation_type.currentIndexChanged.connect(self._mode_changed)
+        row.addWidget(self.creation_type)
         self.next_decision = QPushButton('Next Decision')
         self.next_decision.clicked.connect(self._next)
         row.addWidget(self.next_decision)
         layout.addLayout(row)
-        self.transcript = QPlainTextEdit()
+        settings_row = QGridLayout()
+        initial = settings()
+        self.days = QLineEdit(str(initial['days']))
+        self.days.setAccessibleName('Maximum project days')
+        self.budget = QLineEdit(str(initial['budget']))
+        self.budget.setAccessibleName('Maximum cost CAD')
+        settings_row.addWidget(QLabel('Maximum days'), 0, 0)
+        settings_row.addWidget(self.days, 0, 1)
+        settings_row.addWidget(QLabel('Max cost (CAD)'), 1, 0)
+        settings_row.addWidget(self.budget, 1, 1)
+        self.attempts = QSpinBox()
+        self.attempts.setAccessibleName('Research attempts per batch')
+        self.attempts.setRange(1, MAX_CREATION_ATTEMPTS)
+        self.attempts.setValue(research.creation_attempts())
+        self.attempts.setToolTip('Each attempt independently researches and verifies an opportunity. Continue a rejected batch to try more without discarding evidence.')
+        self.attempts.valueChanged.connect(self._save_attempts)
+        settings_row.addWidget(QLabel('Research attempts'), 2, 0)
+        settings_row.addWidget(self.attempts, 2, 1)
+        layout.addLayout(settings_row)
+        self.transcript = ChatTranscript()
         self.transcript.setAccessibleName('Creation conversation')
         self.transcript.setReadOnly(True)
-        self.transcript.setMinimumHeight(240)
+        self.transcript.setMinimumHeight(150)
         layout.addWidget(self.transcript, 1)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -40,7 +68,7 @@ class CreationPanel(QWidget):
         layout.addWidget(self.status)
         self.composer = AttachmentComposer()
         self.message = self.composer.editor
-        self.message.setPlaceholderText('Describe an idea or ask what project or franchise is worth creating.')
+        self.message.setPlaceholderText('Describe an idea, or leave blank to discover opportunities.')
         self.message.setAccessibleName('Creation instructions')
         self.message.setMaximumHeight(110)
         layout.addWidget(self.composer)
@@ -56,7 +84,13 @@ class CreationPanel(QWidget):
             self.effort.addItem(label, value)
         options.addWidget(self.model, 1)
         options.addWidget(self.effort)
+        self.model_picker = ModelPicker(self.model, self.effort, research.model_catalog)
         layout.addLayout(options)
+        catalog_row = QHBoxLayout()
+        catalog_row.addWidget(self.model_picker.status, 1)
+        catalog_row.addStretch()
+        catalog_row.addWidget(self.model_picker.retry)
+        layout.addLayout(catalog_row)
         actions = QGridLayout()
         actions.setColumnStretch(0, 1)
         actions.setColumnStretch(1, 1)
@@ -66,18 +100,21 @@ class CreationPanel(QWidget):
         self.approve = QPushButton('Approve & create')
         primary(self.approve)
         self.approve.clicked.connect(lambda: self._decide(True))
+        self.full_report = QPushButton('Full research & plan')
+        self.full_report.clicked.connect(self._show_full_report)
         self.revise = QPushButton('Revise')
         self.revise.clicked.connect(self._revise)
         self.reject = QPushButton('Reject proposal')
         danger(self.reject)
         self.reject.clicked.connect(lambda: self._decide(False))
         self.resume = QPushButton('Resume')
-        self.resume.clicked.connect(lambda: self._control('resume'))
+        self.resume.clicked.connect(self._resume_research)
         self.stop = QPushButton('Stop')
         self.stop.clicked.connect(lambda: self._control('stop'))
         for index, button in enumerate((self.send, self.approve, self.revise, self.reject,
                                         self.resume, self.stop)):
             actions.addWidget(button, index // 2, index % 2)
+        actions.addWidget(self.full_report, 3, 0, 1, 2)
         layout.addLayout(actions)
         self.set_scope(None)
 
@@ -86,6 +123,7 @@ class CreationPanel(QWidget):
             if self.selection:
                 self.drafts[self.selection] = (self.message.toPlainText(), self.composer.entries())
             self.selection = selection
+            self.model_picker.set_scope(selection)
             self.pending = None
             self._last_text = None
             message, entries = self.drafts.get(selection, ('', []))
@@ -93,13 +131,14 @@ class CreationPanel(QWidget):
             self.composer.set_entries(entries)
             self.status.clear()
             self.transcript.clear()
-        self.next_decision.setVisible(bool(account_selection_id(selection)))
+        self.next_decision.setVisible(False)
+        nested = bool(account_selection_id(selection) or (selection and selection.endswith('.md')))
+        self.creation_type.setItemText(0, 'Subproject' if nested else 'Project')
+        self.creation_type.setItemText(1, 'Subfranchise' if nested else 'Franchise')
         self.refresh()
 
     def refresh(self):
-        for model in getattr(self.research, 'available_models', []):
-            if self.model.findData(model) < 0:
-                self.model.addItem(model, model)
+        self.model_picker.refresh()
         history = self.research.creation_history(self.selection) if self.selection else []
         latest = self.research.latest(self.selection) if history else None
         if latest and latest['id'] != history[-1]['id']:
@@ -108,25 +147,33 @@ class CreationPanel(QWidget):
         self.pending = (latest['id'] if latest and latest['status'] == 'awaiting approval' else None)
         applying = bool(latest and latest['stage'] == 'apply' and latest['status'] in {'interrupted', 'failed'})
         self.send.setEnabled(bool(self.selection) and not active and not self.pending and not applying)
+        self.creation_type.setEnabled(self.send.isEnabled())
         self.next_decision.setEnabled(self.send.isEnabled())
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
         self.revise.setVisible(bool(self.pending))
-        self.resume.setVisible(bool(latest and latest['status'] in {'interrupted', 'failed'}))
+        exhausted = bool(latest and latest['stage'] == 'exhausted' and latest['status'] == 'needs review')
+        self.report_id = self.pending or (latest['id'] if exhausted else None)
+        self.full_report.setVisible(bool(self.report_id))
+        self.resume.setText('Continue research' if exhausted else 'Resume')
+        self.resume.setVisible(exhausted or bool(latest and latest['status'] in {'interrupted', 'failed'}))
+        self.attempts.setEnabled(not active and not self.pending)
         self.stop.setVisible(active)
         chunks = []
         for turn in history:
-            chunks.extend(('You\n' + turn['message'] + attachment_label(turn.get('attachment_names', [])), 'Codex\n' + (turn['reply'] or 'Working…'),
-                           turn['status'].capitalize() + ' · ' + turn['detail']))
+            chunks.append(('You', (turn['message'] or 'Discover a suitable opportunity.') +
+                           attachment_label(turn.get('attachment_names', [])), False))
+            if turn['reply']:
+                chunks.append(('Codex', turn['reply'], True))
+            chunks.append((turn['status'].capitalize(), turn['detail'], False))
         if active and latest.get('progress'):
-            chunks.append('Codex activity\n' + latest['progress'])
-        text = '\n\n'.join(chunks)
-        if self._last_text != text:
-            scroll = self.transcript.verticalScrollBar()
-            old, at_end = scroll.value(), scroll.value() == scroll.maximum()
-            self.transcript.setPlainText(text)
-            scroll.setValue(scroll.maximum() if at_end else old)
-            self._last_text = text
+            chunks.append(('Codex activity', latest['progress'], False))
+        self.transcript.render_messages(chunks)
+
+    def _mode_changed(self, *_):
+        if hasattr(self, 'message'):
+            self.message.setPlaceholderText('Ask a question or discuss an idea.' if self.creation_type.currentData() == 'none'
+                                            else 'Describe an idea, or leave blank to discover opportunities.')
 
     def _next(self):
         self._submit('Analyze this franchise, review its work and alternatives, and recommend the best next '
@@ -135,18 +182,18 @@ class CreationPanel(QWidget):
     def _send(self):
         self._submit(self.message.toPlainText(), use_attachments=True)
 
-    def _submit(self, instructions, *, use_attachments=False):
+    def _submit(self, instructions, *, use_attachments=False, mode=None):
         selection = self.selection
         attachments = self.composer.entries() if use_attachments else []
         if attachments and not instructions.strip():
             instructions = 'Review the attached materials and evaluate what to create.'
-        if not selection or not instructions.strip():
-            self.status.setText('Enter your instructions first.')
+        if not selection or (self.creation_type.currentData() == 'none' and not instructions.strip() and not attachments):
+            self.status.setText('Choose a workspace and enter a message for discussion.')
             return
         try:
             settings = self.settings()
-            model = self.model.currentText().strip()
-            settings.update(model_choice="" if model == "Codex default" else model, effort=self.effort.currentData())
+            settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData(),
+                            creation_mode=mode or self.creation_type.currentData(), max_attempts=self.attempts.value())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:
@@ -164,20 +211,61 @@ class CreationPanel(QWidget):
         except (OSError, ValueError, sqlite3.Error) as error:
             self.status.setText(str(error))
 
+    def _show_full_report(self):
+        if not self.report_id or not self.selection:
+            return
+        try:
+            report = self.research.full_proposal(self.selection,self.report_id)
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Full independently reviewed proposal')
+            dialog.resize(760,560)
+            layout = QVBoxLayout(dialog)
+            content = QPlainTextEdit(report)
+            content.setReadOnly(True)
+            layout.addWidget(content)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.exec()
+        except (OSError,ValueError,sqlite3.Error) as error:
+            self.status.setText(str(error))
+
     def _revise(self):
         instructions = self.message.toPlainText().strip()
         if not instructions and not self.composer.entries():
             self.status.setText('Describe the changes you want before revising.')
             return
+        prior = self.research.latest(self.selection)
+        import json
+        mode = json.loads(prior['request']).get('creation_mode','auto') if prior else 'auto'
         self._decide(False)
         if self.pending is None:
-            self._submit('Revise the previous proposal: ' + instructions, use_attachments=True)
+            self._submit('Revise the previous proposal: ' + instructions, use_attachments=True, mode=mode)
 
     def _decide(self, approve):
         if not self.pending or not self.selection:
             return
         try:
             self.research.decide_creation(self.selection, self.pending, approve)
+            self.status.clear()
+            self.refresh()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+
+    def _save_attempts(self, value):
+        try:
+            self.research.save_creation_attempts(value)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+
+    def _resume_research(self):
+        if self.resume.text() != 'Continue research':
+            self._control('resume')
+            return
+        if not self.selection:
+            return
+        try:
+            self.research.continue_creation(self.selection, additional_attempts=self.attempts.value())
             self.status.clear()
             self.refresh()
         except (OSError, ValueError, sqlite3.Error) as error:

@@ -19,6 +19,9 @@ from business_portfolio.tools.build_browser import project_niche_folder
 from .prompt_text import configure_project_day_limit
 from .theme import GOLD, MUTED, DANGER, apply_theme, primary, danger
 from .record_icons import record_icon
+from .franchise_tasks import selection_id as task_selection_id
+from .task_panel import TaskPanel, task_progress
+from .activity_state import activity_snapshot, combine as combine_activity, LABELS as ACTIVITY_LABELS
 from .creation_panel import CreationPanel
 from .project_inspector import ProjectInspector, inspector_data
 from .applications import EMPLOYMENT_NICHE
@@ -368,6 +371,10 @@ class WorkspaceWindow(QMainWindow):
         self._project_entries = []
         self._account_rows = []
         self._private_projects = []
+        self._task_rows = []
+        self._activity = {}
+        self._activity_at = 0.0
+        self._activity_frame = 0
         self._franchise_completions = []
         self._private_draft_states = {}
         self._account_overview_revision = None
@@ -405,6 +412,7 @@ class WorkspaceWindow(QMainWindow):
         self._niche_icons = {}
         self._file_icon = record_icon('project')
         self._franchise_icon = record_icon('franchise')
+        self._task_icon = record_icon('task')
         self._phase_icons = {}
         for phase, symbol, color in (('working_phase_1', '1', '#526e7a'),
                                       ('working_phase_2', '2', '#3377ad'),
@@ -640,12 +648,12 @@ class WorkspaceWindow(QMainWindow):
         visibility.setHorizontalSpacing(8)
         visibility.setVerticalSpacing(2)
         for index, (kind, title) in enumerate((('account', 'Show franchises'), ('finite', 'Show projects'),
-                                              ('finished', 'Show finished projects'))):
+                                              ('finished', 'Show finished projects'), ('task', 'Show tasks'))):
             control = QCheckBox(title)
             control.setChecked(True)
             control.toggled.connect(self._apply_tree_filters)
             self.visibility_filters[kind] = control
-            visibility.addWidget(control, index // 2, index % 2, 1, 2 if index == 2 else 1)
+            visibility.addWidget(control, index // 2, index % 2)
         visibility.setColumnStretch(1, 1)
         layout.addLayout(visibility)
         self.find = QLineEdit()
@@ -660,22 +668,24 @@ class WorkspaceWindow(QMainWindow):
         self.tree = QTreeWidget()
         self.tree.viewport().installEventFilter(self)
         self.tree.setMinimumHeight(120)
-        self.tree.setHeaderLabels(['Projects', 'Progress', 'Due date'])
+        self.tree.setHeaderLabels(['Projects', 'Progress', 'Due date', 'AI'])
+        self.tree.setColumnWidth(3, 27)
         self.tree.setColumnWidth(1, 64)
         self.tree.setColumnWidth(2, 90)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.tree.setIndentation(14)
         self.tree.itemSelectionChanged.connect(self._select_file)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.itemChanged.connect(self._niche_working_changed)
         layout.addWidget(self.tree, 1)
-        self.working_projects_label = QLabel('Working projects')
+        self.working_projects_label = QLabel('Working Projects & Tasks')
         layout.addWidget(self.working_projects_label)
         self.working_projects_list = WorkingProjectsList()
-        self.working_projects_list.setAccessibleName('Working projects')
+        self.working_projects_list.setAccessibleName('Working Projects & Tasks')
         self.working_projects_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.working_projects_list.setMinimumHeight(120)
         self.working_projects_list.setSpacing(2)
@@ -910,7 +920,11 @@ class WorkspaceWindow(QMainWindow):
         self.integrated_research.hide()
         details.addWidget(self.integrated_research)
         from .conversation_panel import ConversationPanel
-        self.conversation_panel = ConversationPanel(self.host.conversations)
+        self.conversation_panel = ConversationPanel(
+            self.host.conversations, self.host.research.model_catalog, self.host.project_work,
+            lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
+            manage_franchise=self._manage_franchise_tasks)
+        self.conversation_panel.open_delivery_browser.connect(self._open_project_delivery_browser)
         self.conversation_panel.hide()
         details.addWidget(self.conversation_panel)
         from .communications_panel import CommunicationsPanel
@@ -992,8 +1006,8 @@ class WorkspaceWindow(QMainWindow):
         self.detail_tabs.setUsesScrollButtons(True)
         self._detail_pages = {}
         layouts = {}
-        for key, title in (('progress', 'Progress'), ('overview', 'Overview'), ('chat', 'Chat'),
-                           ('create', 'Create'), ('research', 'Research'),
+        for key, title in (('progress', 'Progress'), ('overview', 'Overview'), ('chat', 'Work'),
+                           ('create', 'Create New'), ('research', 'Research'),
                            ('communications', 'Messages'), ('browser', 'Browser'), ('organize', 'Record tools')):
             page = QScrollArea()
             page.setWidgetResizable(True)
@@ -1023,14 +1037,25 @@ class WorkspaceWindow(QMainWindow):
         self.project_summary = ProjectInspector('overview')
         self.project_summary.setAccessibleName('Project overview dashboard')
         layouts['overview'].addWidget(self.project_summary, 1)
+        self.task_progress_view = QTextBrowser()
+        self.task_overview = QTextBrowser()
+        for widget, key in ((self.task_progress_view, 'progress'), (self.task_overview, 'overview')):
+            widget.setOpenLinks(False)
+            widget.setMinimumHeight(200)
+            layouts[key].addWidget(widget, 1)
+            widget.hide()
+        self.task_panel = TaskPanel(self.host)
+        self.task_panel.open_delivery_browser.connect(self._open_task_delivery_browser)
+        layouts['chat'].addWidget(self.task_panel, 1)
         self.creation_panel = CreationPanel(
             self.host.research,
             lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
             self._share_creation_context)
         layouts['create'].addWidget(self.creation_panel, 1)
-        self.project_work_button = QPushButton('Project work and verification…')
-        self.project_work_button.clicked.connect(lambda: self.worker_manager_action.setChecked(True))
-        layouts['chat'].addWidget(self.project_work_button)
+        self.creation_panel.days.textChanged.connect(self.project_days.setText)
+        self.creation_panel.budget.textChanged.connect(self.research_budget.setText)
+        self.project_days.textChanged.connect(self.creation_panel.days.setText)
+        self.research_budget.textChanged.connect(self.creation_panel.budget.setText)
         self.record_tools = QPushButton('Record tools…')
         tools = QMenu(self.record_tools)
         for key, label in (('research', 'Existing project research and prompts'), ('organize', 'Record settings'),
@@ -1093,8 +1118,11 @@ class WorkspaceWindow(QMainWindow):
             previous = self._tool_tab
             self._tool_tab = None
             self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[previous]), False)
+        if current in (self._detail_pages['chat'], self._detail_pages['create']):
+            self.host.research.model_catalog.refresh()
         if current is self._detail_pages['chat']:
-            self.conversation_panel.toggle.setChecked(True)
+            if not self.task_panel.task:
+                self.conversation_panel.toggle.setChecked(True)
         elif current is self._detail_pages['communications']:
             self.communications_panel.toggle.setChecked(True)
         elif current is self._detail_pages['browser']:
@@ -1104,6 +1132,7 @@ class WorkspaceWindow(QMainWindow):
         selection = self.workspace_state.get('selection', '.') if self.workspace_state else '.'
         account = account_selection_id(selection)
         private = private_project_id(selection)
+        task = next((row for row in self._task_rows if row['id'] == task_selection_id(selection)), None)
         current = self._current_project(selection)
         active = bool(current and current[3] != 'complete')
         subniche = self._tree_mode == 'projects' and self._is_subniche(selection)
@@ -1111,27 +1140,44 @@ class WorkspaceWindow(QMainWindow):
                         ('/completed_projects/' in selection and selection.endswith('.json')))
         files = self._tree_mode == 'files'
         archive = self._tree_mode == 'history' and selection.endswith('.md')
-        blank = not (account or current or private or subniche or finished or files or archive)
+        blank = not (account or current or private or task or subniche or finished or files or archive)
         self.record_header.setVisible(not blank)
-        self.open_record_folder.setVisible(bool(account or current or private or finished))
+        self.open_record_folder.setVisible(bool(account or current or private or task or finished))
         self.record_tools.setVisible(bool(account or current or private))
         self.franchise_overview.setVisible(bool(account))
         self.franchise_status.setVisible(bool(account))
         self.project_summary.setVisible(bool(current))
         self.project_progress.setVisible(bool(current))
         self.project_tabs.setVisible(archive)
-        if not files and (current or account or subniche or blank):
+        self.task_progress_view.setVisible(bool(task))
+        self.task_overview.setVisible(bool(task))
+        self.task_panel.set_task(task)
+        if task:
+            plan = json.loads(task['plan'])
+            queue = self.host.franchise_tasks.queue_status(task['account_id'])
+            progress = f"{task_progress(task)}% verified phase progress\n\nPhase: {task['phase'].title()}\nStatus: {task['status'].title()}\nDue: {task['due_date']}\n\n{task['checkpoint']}"
+            if queue.get('detail') and (queue.get('current_task') == task['id'] or task['status'] in {'blocked','interrupted'}):
+                progress += '\n\n' + queue['detail']
+            overview = (plan['description'] + '\n\nAcceptance criteria\n' + '\n'.join('• ' + x for x in plan['acceptance']) +
+                        '\n\nExpected files\n' + '\n'.join(plan['outputs']) + '\n\nDelivery: ' + plan['delivery'] +
+                        '\nCreated: ' + task['created_at'][:10])
+            if plan.get('requirements'):
+                overview += '\n\nRequirements\n' + '\n'.join('• ' + x for x in plan['requirements'])
+            if plan.get('notes'):
+                overview += '\n\nNotes\n' + plan['notes']
+            if plan.get('dependencies'):
+                overview += '\n\nDependencies\n' + '\n'.join(plan['dependencies'])
+            for widget, value in ((self.task_progress_view, progress), (self.task_overview, overview)):
+                if widget.toPlainText() != value:
+                    widget.setPlainText(value)
+        if not files and (current or account or task or subniche or blank):
             self.preview.hide()
         create = subniche or bool(account) or active
         self.creation_panel.set_scope(selection if create else None)
-        self.project_work_button.setVisible(active)
-        for model in self.host.research.available_models:
-            if self.conversation_panel.model.findText(model) < 0:
-                self.conversation_panel.model.addItem(model)
         availability = {
-            'progress': bool(account or current),
-            'overview': bool(account or current or private or finished or files or archive),
-            'chat': active or bool(private),
+            'progress': bool(account or current or task),
+            'overview': bool(account or current or private or task or finished or files or archive),
+            'chat': active or bool(private) or bool(account) or bool(task),
             'create': create,
             'research': False, 'communications': False, 'browser': False, 'organize': False,
         }
@@ -1145,8 +1191,26 @@ class WorkspaceWindow(QMainWindow):
             self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[key]), visible)
         index = self.detail_tabs.currentIndex()
         if not blank and (index < 0 or not self.detail_tabs.isTabVisible(index)):
-            preferred = 'create' if subniche else 'progress' if account or current else 'overview'
+            preferred = 'create' if subniche else 'progress' if account or current or task else 'overview'
             self._open_detail_tab(preferred)
+
+    def _manage_franchise_tasks(self, selection, instructions, model, effort):
+        if selection != self.workspace_state['selection']:
+            raise ValueError('The selected franchise changed.')
+        ident = account_selection_id(selection)
+        account = self.host.income_accounts.get(ident) if ident else None
+        niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), None)
+        if not niche:
+            raise ValueError('The selected franchise has no active niche.')
+        evidence = self._share_creation_context(selection)
+        if evidence is None:
+            return
+        if selection != self.workspace_state['selection']:
+            raise ValueError('The selected franchise changed during review.')
+        self.host.research.start_account(selection, niche,
+            instructions=instructions, budget=self.research_budget.text().strip(),
+            days=int(self.project_days.text().strip()), review_only=True,
+            reviewed_evidence=evidence, report_kind='franchise_tasks', model_choice=model, effort=effort)
 
     def _share_creation_context(self, selection):
         from .management_evidence import build_evidence
@@ -1155,6 +1219,32 @@ class WorkspaceWindow(QMainWindow):
             return {}
         evidence = build_evidence(self.host, account)
         return self._review_management_evidence(evidence)
+
+    def _open_delivery_browser(self, provider):
+        try:
+            scope = provider()
+            if scope['account'].startswith('project-'):
+                # Keep the standalone project selected and isolate its browser
+                # profile from all franchise accounts.
+                self.account_browser_panel.set_account(scope['account'])
+                self.account_browser_panel.set_delivery_context(provider)
+                self._open_detail_tab('browser')
+            elif self.select(scope['account'].replace('-', ':', 1)):
+                self.account_browser_panel.set_delivery_context(provider)
+                self._open_detail_tab('browser')
+        except (ValueError, OSError, RuntimeError) as error:
+            self.notice.setText(str(error))
+            self.notice.show()
+
+    def _open_task_delivery_browser(self, account, ident):
+        from functools import partial
+        from .delivery_context import task_delivery_context
+        self._open_delivery_browser(partial(task_delivery_context, self.host, account, ident))
+
+    def _open_project_delivery_browser(self, selection):
+        from functools import partial
+        from .delivery_context import project_delivery_context
+        self._open_delivery_browser(partial(project_delivery_context, self.host, selection))
 
     def _open_selected_folder(self):
         from .record_folders import record_folder
@@ -1266,6 +1356,7 @@ class WorkspaceWindow(QMainWindow):
         try:
             self._populate_root_node()
             self._apply_tree_filters()
+            self._render_tree_activity()
         finally:
             self.tree.setUpdatesEnabled(True)
 
@@ -1355,6 +1446,18 @@ class WorkspaceWindow(QMainWindow):
                     item.setData(0, RECORD_FILTER_ROLE, ('account', account['platforms']))
                     self._add_working_check(item, account['id'])
                     account_items[account['id']] = item
+                for task in self._task_rows:
+                    parent = account_items.get(task['account_id'])
+                    if parent is None:
+                        continue
+                    item = QTreeWidgetItem(parent, [task['title'], f'{task_progress(task)}%', task['due_date']])
+                    item.setData(0, ROLE, 'franchise-task:' + task['id'])
+                    item.setData(0, RECORD_FILTER_ROLE, ('task', []))
+                    item.setIcon(0, self._task_icon)
+                    item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
+                    item.setToolTip(0, 'Franchise task · ' + task['phase'].title() + ' · ' + task['status'].title())
+                    if task['due_date'] < time.strftime('%Y-%m-%d', time.gmtime()):
+                        item.setForeground(2, QBrush(QColor(DANGER)))
                 private_items = {}
                 for project in self._private_projects:
                     parent = account_items.get(project['account_id'])
@@ -1502,7 +1605,45 @@ class WorkspaceWindow(QMainWindow):
                 # Keep empty categories/subniches available as creation targets
                 # in the default unfiltered view; otherwise show matching paths.
                 category = bool(item.data(0, NICHE_ID_ROLE))
-                item.setHidden(not (matches or matched_child or (len(enabled) == 3 and category)))
+                item.setHidden(not (matches or matched_child or (len(enabled) == len(self.visibility_filters) and category)))
+
+    def _refresh_tree_activity(self):
+        now = time.monotonic()
+        if now >= self._activity_at:
+            self._activity_at = now + 1
+            self._activity = activity_snapshot(self.host)
+        self._activity_frame = (self._activity_frame + 1) % 4
+        self._render_tree_activity()
+
+    def _render_tree_activity(self):
+        if self._tree_mode != 'projects':
+            return
+        frames = ('◐', '◓', '◑', '◒')
+        glyphs = {'running': frames[self._activity_frame], 'queued': '…',
+                  'proposal': '◆', 'approval': '◇', 'failed': '!'}
+        colors = {'running': '#6ad2e8', 'queued': MUTED,
+                  'proposal': GOLD, 'approval': '#efb268', 'failed': DANGER}
+        with QSignalBlocker(self.tree):
+            # Bottom-up aggregation carries pending review and active work to
+            # collapsed parents. Only the dedicated activity cell changes.
+            pending = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+            for item in pending:
+                pending.extend(item.child(i) for i in range(item.childCount()))
+            for item in reversed(pending):
+                state = self._activity.get(item.data(0, ROLE))
+                relation = item.data(0, PROJECT_RELATION_ROLE)
+                if relation:
+                    state = combine_activity(state, self._activity.get('project:' + relation[0]))
+                for i in range(item.childCount()):
+                    state = combine_activity(state, item.child(i).data(3, ROLE))
+                glyph = glyphs.get(state, '')
+                if item.text(3) != glyph or item.data(3, ROLE) != state:
+                    item.setData(3, ROLE, state)
+                    item.setText(3, glyph)
+                    item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
+                    item.setForeground(3, QBrush(QColor(colors.get(state, MUTED))))
+                    item.setToolTip(3, ACTIVITY_LABELS.get(state, '') +
+                                    (' · includes descendant work' if state and item.childCount() else ''))
 
     def _refresh_work_filter(self):
         self._working_list_dirty = True
@@ -1701,7 +1842,7 @@ class WorkspaceWindow(QMainWindow):
     def reveal_selected_project(self):
         """When opening a project workspace, show its actual tree selection."""
         selection = self.workspace_state.get('selection') if self.workspace_state else None
-        if not (account_selection_id(selection) or private_project_id(selection) or
+        if not (account_selection_id(selection) or private_project_id(selection) or task_selection_id(selection) or
                 completed_account_selection(selection) or self._current_project(selection) or
                 (selection and selection.startswith('business_portfolio/completed_projects/'))):
             return
@@ -1874,6 +2015,7 @@ class WorkspaceWindow(QMainWindow):
             self.communications_panel.refresh()
             self.account_browser_panel.refresh()
             self._sync_working_projects()
+            self._refresh_tree_activity()
             if self._preview_future and self._preview_future[1].done():
                 selection, future = self._preview_future
                 self._preview_future = None
@@ -1948,7 +2090,14 @@ class WorkspaceWindow(QMainWindow):
         self.conversation_panel.set_single_project(bool(self._current_project(selection)))
         self.conversation_panel.set_selection(selection)
         self.communications_panel.set_account(account_selection_id(selection))
-        self.account_browser_panel.set_account(account_selection_id(selection))
+        browser_account = account_selection_id(selection)
+        current = self._current_project(selection)
+        if not browser_account and current and current[3] in {'working_phase_3', 'working_phase_4'}:
+            from .delivery_context import delivery_profile
+            candidate = delivery_profile(self.host.coordinator, current[2]['id'])
+            if candidate and candidate.startswith('project-'):
+                browser_account = candidate
+        self.account_browser_panel.set_account(browser_account)
         self.private_project_panel.set_project(private_project_id(selection))
         self._focus_tree(selection)
         self._preview(selection)
@@ -1957,7 +2106,7 @@ class WorkspaceWindow(QMainWindow):
         self._refresh_detail_workspace()
         if not self.detail_tabs.isHidden():
             preferred = ('create' if self._is_subniche(selection) and self._tree_mode == 'projects'
-                         else 'progress' if account_selection_id(selection) or self._current_project(selection)
+                         else 'progress' if account_selection_id(selection) or task_selection_id(selection) or self._current_project(selection)
                          else 'overview')
             self._open_detail_tab(preferred)
         self._working_list_dirty = True
@@ -2221,9 +2370,10 @@ class WorkspaceWindow(QMainWindow):
                         phase = 'Phase ' + phase_of(meta).rsplit('_', 1)[-1]
                         due = meta.get('due_date')
                     else:
+                        task = next((record for record in self._task_rows if record['id'] == ident), None)
                         private = next((record for record in self._private_projects if record['id'] == ident), None)
-                        phase = PRIVATE_PROJECT_STATES[private['state']] if private else 'Project'
-                        due = private.get('due_date') if private else None
+                        phase = ('Task · ' + task['phase'].title()) if task else PRIVATE_PROJECT_STATES[private['state']] if private else 'Project'
+                        due = task['due_date'] if task else private.get('due_date') if private else None
                     summary = QLabel(phase + ' · ' + ('Due ' + due if due else 'No deadline'))
                     summary.setObjectName('working_project_summary')
                     summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -2243,7 +2393,7 @@ class WorkspaceWindow(QMainWindow):
                     item.setSizeHint(row_widget.sizeHint())
                     self.working_projects_list.setItemWidget(item, row_widget)
                 self.working_projects_list.resize_project_rows()
-            self.working_projects_label.setText(f'Working projects ({len(rows)})')
+            self.working_projects_label.setText(f'Working Projects & Tasks ({len(rows)})')
             self._working_list_dirty = False
         selection = self.workspace_state.get('selection') if self.workspace_state else None
         current = self._current_project(selection)
@@ -2274,6 +2424,7 @@ class WorkspaceWindow(QMainWindow):
         selection = self.workspace_state['selection'] if self.workspace_state else '.'
         selected_account = account_selection_id(selection)
         selected_private = private_project_id(selection)
+        selected_task = task_selection_id(selection)
         today = time.strftime('%Y-%m-%d', time.gmtime())
         projects, paths = self._working_record_catalog()
         rows = []
@@ -2323,7 +2474,7 @@ class WorkspaceWindow(QMainWindow):
                 owner = hierarchy.owning_franchise(ident) if hierarchy else account_owner(meta, projects)
             except ValueError:
                 continue
-            if selected_receipt or (selected_private and scoped is None) or (scoped is not None and ident not in scoped):
+            if selected_task or selected_receipt or (selected_private and scoped is None) or (scoped is not None and ident not in scoped):
                 continue
             if scoped is None and selected_account and owner != selected_account:
                 continue
@@ -2368,7 +2519,7 @@ class WorkspaceWindow(QMainWindow):
                        meta.get('next_action', '') if status == 'blocked' else '']
             add_row((meta['title'], ident, name, progress, measured, ' · '.join(filter(None, details))),
                     status, due, priority)
-        if not selected_receipt and (not selected_project or scoped is not None):
+        if not selected_task and not selected_receipt and (not selected_project or scoped is not None):
             niche_paths = {row[4]: row[0] for row in self._niche_entries}
             for project in self._private_projects:
                 if project['state'] == 'complete':
@@ -2400,6 +2551,23 @@ class WorkspaceWindow(QMainWindow):
                 estimate = project['progress_percent']
                 add_row((project['title'], ident, 'private-project:' + ident, estimate,
                          estimate is not None, ' · '.join(details)), status, due)
+        if not selected_receipt:
+            niche_paths = {row[4]: row[0] for row in self._niche_entries}
+            for task in self._task_rows:
+                owner = task['account_id']
+                account = accounts.get(owner)
+                if account is None or (selected_task and selected_task != task['id']):
+                    continue
+                if scoped is not None and owner not in scoped:
+                    continue
+                if scoped is None and not selected_task and (selected_project or selected_private or (selected_account and owner != selected_account)):
+                    continue
+                niche_path = niche_paths.get(account['niche_id'], '')
+                if niche_scope and not (niche_path == niche_scope or niche_path.startswith(niche_scope + '/')):
+                    continue
+                status = {'running':'working', 'queued':'queued', 'blocked':'blocked', 'interrupted':'blocked'}.get(task['status'], 'active')
+                add_row((task['title'], task['id'], 'franchise-task:' + task['id'], task_progress(task), True, ''),
+                        status, task['due_date'])
         return sorted(rows, key=lambda row: order[row[2]])
 
     def _set_project_working(self, enabled):
@@ -2420,7 +2588,7 @@ class WorkspaceWindow(QMainWindow):
             self.reveal_selected_project()
             target = self.tree.currentItem()
             if target is None or target.data(0, ROLE) != selection or target.isHidden():
-                self.visibility_filters['finite'].setChecked(True)
+                self.visibility_filters['task' if task_selection_id(selection) else 'finite'].setChecked(True)
                 self._apply_tree_filters()
                 self._focus_tree(selection)
 
@@ -2959,13 +3127,19 @@ class WorkspaceWindow(QMainWindow):
         rows = self.host.income_accounts.list()
         private = self.host.private_projects.list()
         completions = self.host.income_accounts.navigation_completions()
+        tasks = self.host.franchise_tasks.list_all()
+        task_structure = [(row['id'], row['account_id'], row['title'], row['due_date']) for row in tasks]
+        old_task_structure = [(row['id'], row['account_id'], row['title'], row['due_date']) for row in self._task_rows]
+        if tasks != self._task_rows:
+            self._task_rows = tasks
+            self._working_list_dirty = True
         draft_states = self.host.private_drafts.summaries()
         self.private_project_panel.refresh_source()
         if draft_states != self._private_draft_states:
             self._private_draft_states = draft_states
             self._working_list_dirty = True
         records_changed = (rows != self._account_rows or private != self._private_projects or
-                           completions != self._franchise_completions)
+                           completions != self._franchise_completions or task_structure != old_task_structure)
         if records_changed:
             self._account_rows = rows
             self._private_projects = private
@@ -2974,6 +3148,17 @@ class WorkspaceWindow(QMainWindow):
             if self._entries_ready and self._tree_mode == 'projects' and not self._search_view:
                 self._root_node()
                 self._focus_tree(self.workspace_state['selection'])
+        # In-place task phase/status refresh: no full tree rebuild per checkpoint.
+        with QSignalBlocker(self.tree):
+            pending = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+            task_map = {row['id']: row for row in tasks}
+            while pending:
+                item = pending.pop()
+                pending.extend(item.child(i) for i in range(item.childCount()))
+                task = task_map.get(task_selection_id(item.data(0, ROLE)))
+                if task:
+                    item.setText(1, f'{task_progress(task)}%')
+                    item.setToolTip(0, 'Franchise task · ' + task['phase'].title() + ' · ' + task['status'].title())
         selected = account_selection_id(self.workspace_state.get('selection', '')) if self.workspace_state else None
         account = next((row for row in rows if row['id'] == selected), None)
         if account is not None:
@@ -3591,7 +3776,7 @@ class WorkspaceWindow(QMainWindow):
             self.record_heading.setText(heading)
 
     def _refresh_preview_if_changed(self, selection):
-        if account_selection_id(selection) or private_project_id(selection) or completed_account_selection(selection):
+        if account_selection_id(selection) or private_project_id(selection) or completed_account_selection(selection) or task_selection_id(selection):
             return
         try:
             path = context_path(self.repo, selection)
@@ -3668,6 +3853,13 @@ class WorkspaceWindow(QMainWindow):
         self.preview.show()
         self._preview_readme = None
         self._preview_future = None
+        task = task_selection_id(selection)
+        if task:
+            self.preview.hide()
+            self._preview_signature = None
+            record = self.host.franchise_tasks.by_id(task)
+            self._set_workspace_label(record['title'] if record else 'Franchise task')
+            return
         completion = completed_account_selection(selection)
         if completion:
             self._preview_signature = None
@@ -3914,7 +4106,9 @@ class WorkspaceWindow(QMainWindow):
         self.record_tools.menu().clear()
         self.creation_panel.settings = None
         self.creation_panel.share_context = None
-        self.project_work_button.clicked.disconnect()
+        self.conversation_panel.work_settings = None
+        self.conversation_panel.manage_franchise = None
+        self.account_browser_panel._leave_delivery()
         self._pool.shutdown(wait=False, cancel_futures=True)
         self._milestone_pool.shutdown(wait=False, cancel_futures=True)
         self._creation_pool.shutdown(wait=False, cancel_futures=True)

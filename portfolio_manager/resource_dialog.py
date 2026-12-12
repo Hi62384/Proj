@@ -19,6 +19,17 @@ class ResourceDialog(QDialog):
                           f'{browsers.session_count()} account browser slots in use')
         activity.setWordWrap(True)
         layout.addRow(activity)
+        if current.get('host_available_mib') is None:
+            message = 'Host memory telemetry unavailable; configured concurrency limits still apply.'
+        else:
+            message = (f"Host available RAM: {current['host_available_mib']:,} / {current['host_total_mib']:,} MiB · "
+                       f"Lowest sampled: {current['lowest_available_mib']:,} MiB · "
+                       f"Peak managed AI turns: {current['peak_active_ai']}")
+            if current['memory_pressure']:
+                message += ' · Low-memory admission pause'
+        memory = QLabel(message)
+        memory.setWordWrap(True)
+        layout.addRow(memory)
         if finances:
             try:
                 usage = finances.usage_today()
@@ -41,6 +52,7 @@ class ResourceDialog(QDialog):
             ('browser_sessions', 'Open account browsers', 1, 8),
             ('timeout_retries', 'Automatic retries per task after timeout', 0, 100),
             ('repair_retries', 'Automatic private draft test repairs', 0, 100),
+            ('memory_floor_mib', 'Minimum available host RAM (MiB)', 0, 32768),
         ]
         controls.extend((key, label, lower, upper) for key, (lower, upper, _, label) in GRAPHICAL_LIMITS.items())
         for key, label, lower, upper in controls:
@@ -55,6 +67,8 @@ class ResourceDialog(QDialog):
         note = QLabel('Reduced activity admits one AI turn, one account browser and one graphical worker at a time. '
                       'It lowers scheduling priority for new graphical workers and checks the idle project queue less often. '
                       'Graphical limits apply at launch. Address space includes reserved and mapped memory. '
+                      'The RAM floor pauses new managed AI turns and browser/graphical launches, not existing work. '
+                      'Zero disables the RAM floor; the displayed values are host-wide, not per-model usage. '
                       'Timeout retries require changed local drafts; test repairs also stop when drafts repeat or the limit is reached.')
         note.setWordWrap(True)
         layout.addRow(note)

@@ -73,6 +73,17 @@ class ManagerHost:
         self.contracts = Contracts(self.private_projects)
         self.schedules = AccountScheduler(self)
         self.workspace_lock = threading.RLock()
+        from .project_work import ProjectWork
+        self.project_work = ProjectWork(self)
+        from .franchise_tasks import FranchiseTasks, FranchiseTaskRunner
+        self.franchise_tasks = FranchiseTasks(self.coordinator)
+        self.franchise_tasks.recover()
+        from .delivery_verification import DeliveryVerifier
+        self.delivery_verifier = DeliveryVerifier(self.research, self.account_browsers, self.finances)
+        from .adaptive_execution import AdaptiveExecutor
+        self.supervisor.adaptive_executor = AdaptiveExecutor(self.coordinator, self.delivery_verifier)
+        self.task_runner = FranchiseTaskRunner(self.franchise_tasks, resources=self.resources,
+                                               delivery_verifier=self.delivery_verifier, finances=self.finances)
 
     def get_workspace(self, ident):
         return self.workspaces.get(ident)
@@ -110,7 +121,10 @@ class ManagerHost:
 
     def context_info(self, workspace):
         from .private_projects import private_project_id
+        from .franchise_tasks import selection_id
 
+        if selection_id(workspace['selection']):
+            return {'kind': 'private_task', 'notice': 'Review this task in the local Portfolio Manager window.'}
         if completed_account_selection(workspace['selection']):
             return {'kind': 'finished_project', 'notice': 'Review the retained completion in the local Portfolio Manager window.'}
         if private_project_id(workspace['selection']):
@@ -341,6 +355,7 @@ class ManagerHost:
         self.research.stop_all()
         self.conversations.stop_all()
         self.private_drafts.stop_all()
+        self.task_runner.stop_all()
 
     def emergency_stop(self):
         self.supervisor.stop_all(emergency=True)
@@ -356,6 +371,7 @@ class ManagerHost:
         self.communications.close()
         self.conversations.close()
         self.private_drafts.close()
+        self.task_runner.close()
         self.research.close()
         self.supervisor.close()
 

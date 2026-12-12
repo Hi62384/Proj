@@ -31,6 +31,8 @@ class VerifiedProject:
     platforms: tuple
     deadline_rationale: str = ''
     estimated_effort_hours: float | None = None
+    execution_targets: dict | None = None
+    phase_plan: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,7 @@ def cited_source_urls(text):
 
 def _validate_project(raw, niche, run_id, account_title, opened, request):
     allowed = {'title', 'body', 'deadline_days', 'cost_cad', 'priority', 'checks', 'platforms'}
-    if not isinstance(raw, dict) or not allowed <= set(raw) or set(raw) - allowed - {'deadline_rationale', 'estimated_effort_hours'}:
+    if not isinstance(raw, dict) or not allowed <= set(raw) or set(raw) - allowed - {'deadline_rationale', 'estimated_effort_hours', 'execution_targets', 'phase_plan'}:
         raise ValueError('Each verified project must contain exactly the requested plan fields.')
     title = _title(raw['title'])
     body = raw['body']
@@ -99,10 +101,16 @@ def _validate_project(raw, niche, run_id, account_title, opened, request):
             'research_verification': checks,
             'record_type': 'product_candidate' if income_model({'niche_path': niche}) == PRODUCT
             else 'income_opportunity'}
+    if raw.get('execution_targets') is not None:
+        from .public_execution import validate_targets
+        meta['execution_targets'] = validate_targets(raw['execution_targets'])
+    if raw.get('phase_plan') is not None:
+        from .adaptive_plan import validate_plan
+        meta['phase_plan'] = validate_plan(raw['phase_plan'], income_model(meta))
     validate_verified_research(meta, meta, body)
     key = hashlib.sha256(json.dumps([niche, account_title.casefold(), title.casefold()]).encode()).hexdigest()
     return VerifiedProject(key, run_id, niche, title, body, days, cost, raw['priority'],
-                           checks, tuple(normalize_platform_tags(raw['platforms'])), rationale.strip(), effort)
+                           checks, tuple(normalize_platform_tags(raw['platforms'])), rationale.strip(), effort, meta.get('execution_targets'), meta.get('phase_plan'))
 
 
 def validate_discovery(repo, report, run_id, request, opened, *, bound_account=None):
@@ -116,6 +124,13 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
             not isinstance(result['report'], str) or not result['report'].strip() or
             not isinstance(result['candidates'], list) or len(result['candidates']) > 8):
         raise ValueError('Discovery returned an invalid report or candidate list.')
+    mode = request.get('creation_mode', 'auto')
+    if mode in {'project', 'franchise'} and result['verdict'] == 'GO':
+        candidates = result['candidates']
+        if (len(candidates) != 1 or not isinstance(candidates[0], dict)
+                or candidates[0].get('kind') != mode or 'parent' in candidates[0]
+                or result.get('priority_updates')):
+            raise ValueError('The proposal must contain exactly one selected creation type.')
     updates = result.get('priority_updates', [])
     if not isinstance(updates, list) or len(updates) > 30 or (updates and not bound_account):
         raise ValueError('Only a franchise management review can propose priority updates.')

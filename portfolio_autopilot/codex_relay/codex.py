@@ -11,6 +11,7 @@ import threading
 import time
 
 from .workspace import TOOL, ToolImage
+from .model_catalog import read_model_catalog
 from .compatibility import inspect_binary
 from .diagnostics import RelayError, protocol_error, record, sanitize
 from .permissions import PROFILE, overrides, preflight, render, selected_mode
@@ -296,6 +297,22 @@ class Codex:
             finally:
                 self.execution_lock.release()
 
+    def list_models(self, cancelled):
+        """Authenticated catalog-only session; no thread, commands or inference."""
+        with self.execution_lock:
+            self.stop_requested.clear()
+            try:
+                self._connect_for_turn([], cancelled, lambda *_: None)
+                if cancelled.is_set():
+                    raise InterruptedError("Model discovery stopped.")
+                return read_model_catalog(self.rpc)
+            finally:
+                if self.rpc:
+                    try:
+                        self.rpc.close()
+                    finally:
+                        self.rpc = None
+
     def _connect_for_turn(self, paths, cancelled, emit):
         def stopped():
             return cancelled.is_set() or self.stop_requested.is_set()
@@ -309,17 +326,29 @@ class Codex:
                 kwargs = {'paths': paths}
                 if self.rpc_factory is Rpc:
                     kwargs['startup_cancelled'] = stopped
-                self.rpc = self.rpc_factory(self.config, **kwargs)
+                if self.config.execution_backend == 'wsl':
+                    from .wsl_runtime import STARTUP_LOCK
+                    while not STARTUP_LOCK.acquire(timeout=.1):
+                        if stopped():
+                            raise InterruptedError('Stopped while waiting for WSL startup.')
+                    try:
+                        if stopped():
+                            raise InterruptedError('Stopped before WSL startup.')
+                        self.rpc = self.rpc_factory(self.config, **kwargs)
+                    finally:
+                        STARTUP_LOCK.release()
+                else:
+                    self.rpc = self.rpc_factory(self.config, **kwargs)
                 return
             except RelayError as error:
                 # Construction has only started the transport and read login
                 # status. Once connected, thread and turn RPCs never retry here.
-                transient = error.stage in retryable and error.category in {'timeout', 'environment.wsl_timeout'}
+                transient = error.stage in retryable and error.category in {'timeout', 'environment.wsl_timeout', 'environment.wsl_resources'}
                 if not transient or attempt + 1 == attempts or stopped():
                     raise
                 record(self.config.data_dir, error, operation='retry before inference', attempt=attempt + 1)
-                emit('CODEX_PROGRESS', 'App Server startup timed out. Retrying startup before sending the turn.')
-                self.stop_requested.wait(.5)
+                emit('CODEX_PROGRESS', 'App Server startup failed temporarily. Retrying startup before sending the turn.')
+                cancelled.wait(.5)
 
     @staticmethod
     def _token_pair(usage, key):
@@ -345,12 +374,9 @@ class Codex:
             if self.config.discover_models:
                 # The authenticated App Server is the authority on available model IDs.
                 try:
-                    catalog = self.rpc.request("model/list", {"limit": 100})
-                    models = []
-                    for model in catalog.get("data", []):
-                        if isinstance(model, dict) and not model.get("hidden") and isinstance(model.get("model"), str):
-                            models.append(model["model"])
-                    emit("CODEX_MODELS", models)
+                    catalog = read_model_catalog(self.rpc)
+                    emit("CODEX_MODELS", list(catalog))
+                    emit("CODEX_MODEL_CATALOG", catalog)
                 except (RuntimeError, ValueError, TypeError, AttributeError, KeyError):
                     # Older servers may not expose a catalog. Keep their default model usable.
                     pass
@@ -360,6 +386,11 @@ class Codex:
             if extra_tools and not self.research:
                 policy += ("\nThe host may expose a task-specific proposal tool. Use it within its schema only "
                            "to prepare an exact owner review. A proposal grants no external permissions.\n")
+            if 'portfolio_task_file' in extra_tools and not self.research:
+                policy = policy.replace('No shell execution, tools outside relay_workspace,',
+                                        'No shell execution, tools outside relay_workspace and portfolio_task_file,')
+                policy += ('\nThe host authorizes portfolio_task_file only for the exact declared task deliverables; '
+                           'this permits bounded file chunks, not execution or external actions.\n')
             if 'portfolio_graphical_display' in extra_tools and not self.research:
                 policy = policy.replace('No shell execution, tools outside relay_workspace,',
                                         'No shell execution, tools outside relay_workspace and portfolio_graphical_display,')

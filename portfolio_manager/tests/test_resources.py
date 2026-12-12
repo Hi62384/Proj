@@ -59,6 +59,59 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(persisted['effective_browsers'], 1)
         self.assertEqual(self.coordinator.control()['max_workers'], 6)
 
+    def test_memory_admission_pauses_new_work_and_preserves_active_work(self):
+        available = [4096]
+        limits = ResourceLimits(self.coordinator, memory_probe=lambda: (8192, available[0]))
+        limits.update(ai_turns=3, browser_sessions=3, max_workers=4, reduced=False, memory_floor_mib=1024)
+        admitted, release = Event(), Event()
+        def next_turn():
+            with limits.ai_slot(Event()) as granted:
+                if granted:
+                    admitted.set()
+                    release.wait(5)
+        with limits.ai_slot(Event()) as granted:
+            self.assertTrue(granted)
+            available[0] = 256
+            with limits.condition:
+                limits._sample_time = None
+            self.assertTrue(limits.snapshot()['memory_pressure'])
+            self.assertEqual(limits.snapshot()['active_ai'], 1)
+            thread = Thread(target=next_turn)
+            thread.start()
+            try:
+                _wait(lambda: limits.snapshot()['waiting_ai'] == 1)
+                self.assertFalse(admitted.is_set())
+                available[0] = 3072
+                with limits.condition:
+                    limits._sample_time = None
+                    limits.condition.notify_all()
+                self.assertTrue(admitted.wait(3))
+                status = limits.snapshot()
+                self.assertEqual(status['active_ai'], 2)
+                self.assertEqual(status['peak_active_ai'], 2)
+                self.assertEqual(status['lowest_available_mib'], 256)
+                self.assertFalse(status['memory_pressure'])
+            finally:
+                release.set()
+                thread.join(5)
+        self.assertEqual(limits.snapshot()['active_ai'], 0)
+        self.assertEqual(ResourceLimits(self.coordinator).snapshot()['memory_floor_mib'], 1024)
+
+    def test_low_memory_blocks_new_browser_only(self):
+        accounts = Accounts(self.coordinator)
+        account = accounts.create('N-demo', 'Fixture')
+        limits = ResourceLimits(self.coordinator, memory_probe=lambda: (4096, 128))
+        limits.update(ai_turns=2, browser_sessions=2, max_workers=2, reduced=False, memory_floor_mib=512)
+        service = AccountBrowsers(accounts, resources=limits)
+        self.addCleanup(service.close)
+        with patch.object(service, '_run', return_value={'title':'Fixture'}):
+            with self.assertRaisesRegex(ValueError, 'below the configured floor'):
+                service.navigate(account, 'https://example.invalid/')
+            self.assertEqual(service.session_count(), 0)
+            limits.update(ai_turns=2, browser_sessions=2, max_workers=2, reduced=False, memory_floor_mib=0)
+            service.navigate(account, 'https://example.invalid/').result(timeout=5)
+            self.assertEqual(service.session_count(), 1)
+
     def test_project_worker_research_and_conversation_wait_for_the_same_slot(self):
         self.resources.update(ai_turns=1, browser_sessions=2, max_workers=4, reduced=False)
         finances = Finances(Accounts(self.coordinator))

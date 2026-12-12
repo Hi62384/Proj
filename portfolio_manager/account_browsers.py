@@ -593,7 +593,10 @@ class AccountBrowsers:
                     raise ValueError('Open a page in this account browser first.')
                 if not self._valid_profile(account):
                     raise ValueError('Select an active delivery project or ongoing account to open its browser.')
-                maximum = self.resources.snapshot()['effective_browsers'] if self.resources else self.maximum
+                limits = self.resources.snapshot() if self.resources else {}
+                if limits.get('memory_pressure'):
+                    raise ValueError('Available host RAM is below the configured floor. Close unused applications or adjust resource limits.')
+                maximum = limits.get('effective_browsers', self.maximum)
                 if len(self._sessions) >= maximum:
                     raise ValueError(f'The account browser limit is {maximum}. Close an account browser to free a slot.')
                 session = self._sessions[account] = self._new_session(account, manual=manual)

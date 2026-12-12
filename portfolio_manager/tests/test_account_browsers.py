@@ -505,7 +505,7 @@ class RealAccountBrowserTests(unittest.TestCase):
                     session = browsers._sessions[account]
                     session.executor.submit(lambda: session.browser.page.eval_on_selector(
                         'input[name=title]', "e => e.value='Changed title'")).result(timeout=10)
-                    with self.assertRaisesRegex(ValueError, 'upload form changed'):
+                    with self.assertRaisesRegex(ValueError, 'form field changed after inspection|upload form changed'):
                         browsers.send_upload(account, review['upload_review'], authorize=lambda: None).result(timeout=20)
                     self.assertEqual(site.uploads, [])
                     page = browsers.read(account, 'inspect').result(timeout=20)

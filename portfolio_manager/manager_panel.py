@@ -1,0 +1,132 @@
+"""Franchise-local controls. Saving a schedule and enabling autonomy are separate decisions."""
+import sqlite3
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+                               QVBoxLayout, QWidget, QComboBox, QDialog, QFormLayout)
+
+
+class ManagerPanel(QWidget):
+    def __init__(self, scheduler, schedules, limits):
+        super().__init__()
+        self.limits = limits
+        self.scheduler = scheduler
+        self.account = None
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.enabled = QCheckBox('Autonomous manager')
+        self.enabled.clicked.connect(self.toggle)
+        layout.addWidget(self.enabled)
+        review = QPushButton('Schedules…')
+        review.clicked.connect(schedules)
+        row.addWidget(review)
+        queue = QPushButton('Project queue…')
+        queue.clicked.connect(self.projects)
+        row.addWidget(queue)
+        layout.addLayout(row)
+        self.dispatch = QCheckBox('Auto-start managed work')
+        self.dispatch.setToolTip('Starts queued projects and manager-controlled local tasks when autonomy is on.')
+        layout.addWidget(self.dispatch)
+        self.instructions = QPlainTextEdit()
+        self.instructions.setPlaceholderText('Standing instructions for public research. Keep private details out.')
+        self.instructions.setMaximumHeight(85)
+        layout.addWidget(self.instructions)
+        save = QPushButton('Save preferences')
+        save.clicked.connect(self.save)
+        layout.addWidget(save)
+        self.info = QLabel()
+        self.info.setTextFormat(Qt.TextFormat.PlainText)
+        self.info.setWordWrap(True)
+        layout.addWidget(self.info)
+        self.hide()
+
+    def projects(self):
+        account = self.account
+        try:
+            projects = self.scheduler.projects(account)
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Project queue')
+            layout = QFormLayout(dialog)
+            choice = QComboBox()
+            for ident, row in projects.items():
+                choice.addItem(row['title'], ident)
+            layout.addRow('Project', choice)
+            priority = QComboBox()
+            priority.addItems(['High', 'Normal', 'Low'])
+            priority.setCurrentIndex(1)
+            layout.addRow('Priority', priority)
+            status = QLabel()
+            status.setTextFormat(Qt.TextFormat.PlainText)
+            status.setWordWrap(True)
+            layout.addRow(status)
+            def update():
+                item = self.scheduler.project_queue(account).get(choice.currentData())
+                status.setText(item['state'] + ' · ' + item['detail'] if item else 'Owner controlled')
+                priority.setCurrentIndex(item['priority'] - 1 if item else 1)
+            def change(queue):
+                try:
+                    if queue:
+                        self.scheduler.queue_project(account, choice.currentData(), priority.currentIndex()+1,
+                                                     *self.limits())
+                    else:
+                        self.scheduler.dequeue(choice.currentData())
+                    update()
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    status.setText(str(exc))
+            choice.currentIndexChanged.connect(update)
+            for title, add in [('Queue next worker run', True), ('Remove from queue', False)]:
+                button = QPushButton(title)
+                button.setEnabled(bool(projects))
+                button.clicked.connect(lambda checked=False, add=add: change(add))
+                layout.addRow(button)
+            layout.addRow(QLabel('Requires autonomy and dispatch. Removing a queued item leaves active workers running.'))
+            update()
+            dialog.exec()
+        except (ValueError, OSError, sqlite3.Error) as error:
+            self.info.setText(str(error))
+
+    def select(self, account):
+        self.setVisible(bool(account))
+        if self.account == account:
+            return
+        self.account = account
+        if account:
+            settings = self.scheduler.manager(account)
+            self.enabled.setChecked(bool(settings['enabled']))
+            self.dispatch.setChecked(bool(settings['dispatch']))
+            self.instructions.setPlainText(settings['instructions'])
+            self.describe()
+
+    def describe(self):
+        self.info.setText('Manager on. Scheduled reviews may create verified tasks. Check Schedules for results.'
+                          if self.enabled.isChecked() else
+                          'Manager off. No scheduled checks or automatic dispatch. Existing workers run independently.')
+
+    def toggle(self, enabled):
+        try:
+            if enabled:
+                schedules, _ = self.scheduler.settings(self.account)
+                if 'manager' not in schedules:
+                    self.scheduler.configure(self.account, 'manager', hours=24, enabled=True)
+            self.save(first=enabled)
+        except (ValueError, sqlite3.Error) as error:
+            self.enabled.setChecked(False)
+            self.info.setText(str(error))
+
+    def save(self, *, first=False):
+        try:
+            enabled = self.enabled.isChecked()
+            if first and self.scheduler.settings(self.account)[0]['manager']['enabled']:
+                first = not self.scheduler.manager(self.account)['enabled']
+            else:
+                first = False
+            if not enabled and len(self.instructions.toPlainText()) > 4000:
+                self.instructions.setPlainText(self.scheduler.manager(self.account)['instructions'])
+            self.scheduler.set_manager(self.account, enabled, dispatch=self.dispatch.isChecked(),
+                                       instructions=self.instructions.toPlainText())
+            if first:
+                self.scheduler.run_now(self.account, 'manager')
+            self.describe()
+        except (ValueError, sqlite3.Error) as error:
+            self.enabled.setChecked(bool(self.scheduler.manager(self.account)['enabled']))
+            self.info.setText(str(error))

@@ -289,10 +289,10 @@ class ConversationPanel(QWidget):
                 queue = host.franchise_tasks.queue_status(account)
                 research = host.research.latest(self.selection)
                 management = research if research and json.loads(research['request']).get('report_kind') == 'franchise_tasks' else None
-                running = queue['status'] == 'running'
+                running = queue['status'] == 'running' or any(t['status'] == 'running' for t in task_rows)
                 researching = bool(research and research['status'] in {'queued', 'running'})
                 choice = self.task_choice.currentData()
-                entries = [('All tasks · earliest deadline first', None)] + [
+                entries = [('All tasks · priority then deadline', None)] + [
                     (row['due_date'] + ' · ' + row['title'] + ' · ' + row['phase'] + '/' + row['status'], row['id'])
                     for row in task_rows]
                 current = [(self.task_choice.itemText(i), self.task_choice.itemData(i)) for i in range(self.task_choice.count())]

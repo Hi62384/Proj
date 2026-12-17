@@ -61,15 +61,26 @@ class FranchiseTasks:
         self.available = not self.base.resolve().is_relative_to(coordinator.repo)
         with coordinator._database(write=True) as db:
             initialize_attachments(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS task_scopes (
+                id TEXT PRIMARY KEY, parent TEXT UNIQUE NOT NULL, niche_id TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS task_outcomes (
+                task_id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            # Rebuild the three related tables in a single transaction. Existing
+            # task IDs, claims and conversation links must survive the migration.
+            migrate = any(r[2] == 'income_accounts' for r in db.execute('PRAGMA foreign_key_list(franchise_tasks)'))
+            tables = ('franchise_tasks', 'franchise_task_queue', 'franchise_task_turns')
+            if migrate:
+                for table in tables:
+                    db.execute(f'ALTER TABLE {table} RENAME TO old_{table}')
             db.execute("""CREATE TABLE IF NOT EXISTS franchise_tasks (
-                id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES income_accounts(id),
+                id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
                 title TEXT NOT NULL, title_key TEXT NOT NULL, plan TEXT NOT NULL,
                 due_date TEXT NOT NULL, created_at TEXT NOT NULL, origin TEXT NOT NULL,
                 phase TEXT NOT NULL, status TEXT NOT NULL, checkpoint TEXT NOT NULL DEFAULT '',
                 manifest TEXT, claim TEXT, updated_at TEXT NOT NULL,
                 UNIQUE(account_id,title_key))""")
             db.execute("""CREATE TABLE IF NOT EXISTS franchise_task_queue (
-                account_id TEXT PRIMARY KEY REFERENCES income_accounts(id),
+                account_id TEXT PRIMARY KEY,
                 status TEXT NOT NULL, current_task TEXT, detail TEXT NOT NULL,
                 updated_at TEXT NOT NULL)""")
             columns = {row[1] for row in db.execute('PRAGMA table_info(franchise_tasks)')}
@@ -79,6 +90,57 @@ class FranchiseTasks:
                 id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES franchise_tasks(id),
                 stage TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
                 instructions TEXT NOT NULL, response TEXT, created_at TEXT NOT NULL)""")
+
+            if migrate:
+                for table in tables:
+                    cols = ','.join(row[1] for row in db.execute(f'PRAGMA table_info(old_{table})'))
+                    db.execute(f'INSERT INTO {table} ({cols}) SELECT {cols} FROM old_{table} ORDER BY rowid')
+                for table in reversed(tables):
+                    db.execute(f'DROP TABLE old_{table}')
+            for table in ('franchise_tasks', 'franchise_task_queue'):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_owner BEFORE INSERT ON {table}
+                    WHEN NOT EXISTS (SELECT 1 FROM income_accounts WHERE id=NEW.account_id)
+                     AND NOT EXISTS (SELECT 1 FROM task_scopes WHERE id=NEW.account_id)
+                    BEGIN SELECT RAISE(ABORT,'Unknown task parent'); END""")
+            db.execute("""CREATE TABLE IF NOT EXISTS task_control (
+                task_id TEXT PRIMARY KEY REFERENCES franchise_tasks(id),
+                mode TEXT NOT NULL, priority INTEGER NOT NULL)""")
+
+    def create(self, selection, instructions, days, output='deliverables/result.md'):
+        from .workspace import account_selection_id
+        from .project_management import _niche
+        from .project_lifecycle import record_path, project_phase
+        from business_portfolio.tools.build_browser import parse_project
+        description = clean(instructions, 12000)
+        account = account_selection_id(selection)
+        if not account:
+            if selection.endswith('.md'):
+                path = record_path(self.coordinator.repo, selection)
+                meta, _ = parse_project(path.read_text(encoding='utf8'), selection)
+                if project_phase(meta) == 'complete':
+                    raise ValueError('Choose an active project.')
+                parent, niche_id = meta['id'], meta['niche_id']
+            else:
+                _, niche = _niche(self.coordinator.repo, selection)
+                if not niche.get('parent'):
+                    raise ValueError('Choose a subniche.')
+                parent = niche_id = niche['id']
+            with self.coordinator._database(write=True) as db:
+                db.execute('INSERT OR IGNORE INTO task_scopes VALUES (?,?,?)',
+                           ('scope-' + uuid4().hex, parent, niche_id))
+                account = db.execute('SELECT id FROM task_scopes WHERE parent=?', (parent,)).fetchone()[0]
+        plan = dict(title=description.splitlines()[0][:160], description=description,
+                    acceptance=[description[:990]], outputs=[output], delivery='local')
+        ids = self.import_report(account, 'owner', json.dumps(dict(report='Owner task', tasks=[plan])), days)
+        if not ids:
+            raise ValueError('A task with this title already exists here.')
+        return ids[0]
+
+    def control(self, ident, mode, priority):
+        if mode not in ('Owner', 'Assisted', 'Manager', 'Removed') or priority not in (1, 2, 3):
+            raise ValueError('Invalid worker settings.')
+        with self.coordinator._database(write=True) as db:
+            db.execute('INSERT OR REPLACE INTO task_control VALUES (?,?,?)', (ident, mode, priority))
 
     def recover(self):
         with self.coordinator._database(write=True) as db:
@@ -90,13 +152,15 @@ class FranchiseTasks:
     def _check(self, account):
         if not self.available:
             raise ValueError('Franchise tasks need a private data directory outside the repository.')
-        if not isinstance(account, str) or not re.fullmatch(r'account-[a-f0-9]{32}', account):
+        if not isinstance(account, str) or not re.fullmatch(r'(?:account|scope)-[a-f0-9]{32}', account):
             raise ValueError('Invalid franchise.')
 
     def _folder(self, account, ident):
         self._check(account)
         if not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident):
             raise ValueError('Invalid task ID.')
+        if account.startswith('scope-'):
+            return _ensure_private_dir(self.base / 'tasks' / account / ident, self.base)
         old = self.base / 'franchise-tasks' / account / ident
         if old.exists():
             return _ensure_private_dir(old, self.base)
@@ -127,7 +191,10 @@ class FranchiseTasks:
             return []
         with self.coordinator._database() as db:
             return [dict(r) for r in db.execute(
-                "SELECT * FROM franchise_tasks WHERE status!='absorbed' ORDER BY due_date,created_at,id")]
+                """SELECT t.*, s.parent, s.niche_id, coalesce(c.mode,'Owner') AS mode,
+                coalesce(c.priority,2) AS priority FROM franchise_tasks t
+                LEFT JOIN task_scopes s ON s.id=t.account_id LEFT JOIN task_control c ON c.task_id=t.id
+                WHERE t.status!='absorbed' ORDER BY priority,due_date,created_at,t.id""")]
 
     def by_id(self, ident):
         if not self.available or not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident):
@@ -252,7 +319,7 @@ class FranchiseTasks:
                               outputs=outputs, tests=tests, delivery=delivery, delivery_target=target), due.isoformat()))
         created = []
         with self.coordinator._database(write=True) as db:
-            if not db.execute('SELECT 1 FROM income_accounts WHERE id=?', (account,)).fetchone():
+            if not db.execute('SELECT 1 FROM income_accounts WHERE id=? UNION SELECT 1 FROM task_scopes WHERE id=?', (account, account)).fetchone():
                 raise ValueError('Franchise is unavailable.')
             existing = {row['title_key']: dict(row) for row in db.execute(
                 'SELECT * FROM franchise_tasks WHERE account_id=?', (account,))}
@@ -290,6 +357,9 @@ class FranchiseTasks:
                     (id,account_id,title,title_key,plan,due_date,created_at,origin,phase,status,updated_at)
                     VALUES (?,?,?,?,?,?,?,?,'work','queued',?)""",
                     (ident, account, title, key, json.dumps(plan, ensure_ascii=False), due, now(), origin, now()))
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='account_schedule_runs'").fetchone() and db.execute(
+                        "SELECT 1 FROM account_schedule_runs WHERE id=? AND account_id=? AND kind='manager'", (origin, account)).fetchone():
+                    db.execute("INSERT INTO task_control VALUES (?,'Manager',2)", (ident,))
                 created.append(ident)
         return created
 
@@ -313,18 +383,24 @@ class FranchiseTasks:
             db.execute('UPDATE franchise_task_queue SET status=?,current_task=NULL,detail=?,updated_at=? WHERE account_id=?',
                        (status, sanitize(detail)[:600], now(), account))
 
-    def claim(self, account, ident=None):
+    def claim(self, account, ident=None, *, independent=False):
         with self.coordinator._database(write=True) as db:
-            if not db.execute("SELECT 1 FROM franchise_task_queue WHERE account_id=? AND status='running'", (account,)).fetchone():
+            if not independent and not db.execute("SELECT 1 FROM franchise_task_queue WHERE account_id=? AND status='running'", (account,)).fetchone():
                 raise ValueError('Start the task queue first.')
-            if db.execute("SELECT 1 FROM franchise_tasks WHERE account_id=? AND status='running'", (account,)).fetchone():
+            if not independent and db.execute("SELECT 1 FROM franchise_tasks WHERE account_id=? AND status='running'", (account,)).fetchone():
                 raise ValueError('A task is already claimed.')
             sql = "SELECT * FROM franchise_tasks WHERE account_id=? AND status!='absorbed'"
             params = [account]
+            if independent:
+                if not ident:
+                    raise ValueError('Select an individual task.')
+                sql += " AND status!='running'"
             if ident is not None:
                 sql += ' AND id=?'
                 params.append(ident)
-            rows = db.execute(sql + ' ORDER BY due_date,created_at,id', params).fetchall()
+            if ident is None:
+                sql += " AND id NOT IN (SELECT task_id FROM task_control WHERE mode='Removed')"
+            rows = db.execute(sql + ' ORDER BY coalesce((SELECT priority FROM task_control WHERE task_id=franchise_tasks.id),2),due_date,created_at,id', params).fetchall()
             if not rows:
                 return None
             completed = {row[0] for row in db.execute(
@@ -335,8 +411,9 @@ class FranchiseTasks:
             token = uuid4().hex
             db.execute("UPDATE franchise_tasks SET status='running',claim=?,detail=?,updated_at=? WHERE id=?",
                        (token, 'Waiting for execution resources', now(), row['id']))
-            db.execute('UPDATE franchise_task_queue SET current_task=?,detail=?,updated_at=? WHERE account_id=?',
-                       (row['id'], row['title'], now(), account))
+            if not independent:
+                db.execute('UPDATE franchise_task_queue SET current_task=?,detail=?,updated_at=? WHERE account_id=?',
+                           (row['id'], row['title'], now(), account))
             return dict(row, claim=token, status='running')
 
     def _owned(self, db, task):
@@ -362,8 +439,8 @@ class FranchiseTasks:
             self._owned(db, task)
             db.execute('UPDATE franchise_tasks SET detail=?,updated_at=? WHERE id=?',
                        (sanitize(detail)[:500], now(), task['id']))
-            db.execute('UPDATE franchise_task_queue SET detail=?,updated_at=? WHERE account_id=?',
-                       (sanitize(detail)[:500], now(), task['account_id']))
+            db.execute('UPDATE franchise_task_queue SET detail=?,updated_at=? WHERE account_id=? AND current_task=?',
+                       (sanitize(detail)[:500], now(), task['account_id'], task['id']))
 
     def save_turn(self, task, stage, model, effort, instructions, response):
         with self.coordinator._database(write=True) as db:
@@ -425,8 +502,11 @@ class FranchiseTasks:
                                       receipt=receipt,
                                       retained_directory=self._folder(row['account_id'], row['id']).relative_to(self.base).as_posix()),
                                  ensure_ascii=False, sort_keys=True)
-            db.execute('INSERT INTO income_account_history VALUES (?,?,?,?,?)',
-                       (row['account_id'], 'task:' + row['id'], 'task_completed', payload, now()))
+            if row['account_id'].startswith('scope-'):
+                db.execute('INSERT INTO task_outcomes VALUES (?,?,?)', (row['id'], payload, now()))
+            else:
+                db.execute('INSERT INTO income_account_history VALUES (?,?,?,?,?)',
+                           (row['account_id'], 'task:' + row['id'], 'task_completed', payload, now()))
             db.execute("UPDATE franchise_tasks SET status='absorbed',claim=NULL,detail='Verified delivery',updated_at=? WHERE id=?",
                        (now(), row['id']))
 
@@ -453,7 +533,7 @@ class FranchiseTaskRunner:
         self.active = {}
         self.closed = False
 
-    def start(self, account, *, ident=None, instructions='', model='', effort='', attachments=()):
+    def start(self, account, *, independent=False, ident=None, instructions='', model='', effort='', attachments=()):
         validate_model_settings(model, effort)
         attachments = prepare_attachments(self.tasks.coordinator, attachments)
         if attachments and ident is None:
@@ -466,23 +546,32 @@ class FranchiseTaskRunner:
         if ident is not None:
             self.tasks.get(account, ident)
         with self.lock:
-            if self.closed or account in self.active:
+            if independent and not ident:
+                raise ValueError('Select a task.')
+            key = (account, ident) if independent else account
+            if self.closed or key in self.active or account in self.active or (
+                    not independent and any(isinstance(k, tuple) and k[0] == account for k in self.active)):
                 raise ValueError('The queue is already active or unavailable.')
-            self.tasks.begin(account)
+            if not independent:
+                self.tasks.begin(account)
             stop = threading.Event()
-            thread = threading.Thread(target=self._run, args=(account, ident, instructions, model, effort, stop, attachments),
+            thread = threading.Thread(target=self._run, args=(account, ident, instructions, model, effort, stop, attachments, independent),
                                       daemon=True, name='franchise-tasks-' + account[-8:])
-            self.active[account] = (thread, stop)
+            self.active[key] = (thread, stop)
             try:
                 thread.start()
             except BaseException:
-                self.active.pop(account, None)
-                self.tasks.finish_queue(account, 'paused', 'Could not start the task worker.')
+                self.active.pop(key, None)
+                if not independent:
+                    self.tasks.finish_queue(account, 'paused', 'Could not start the task worker.')
                 raise
 
-    def stop(self, account):
+    def stop(self, account, ident=None):
         with self.lock:
-            if account in self.active:
+            for key, (_, event) in self.active.items():
+                if isinstance(key, tuple) and key[0] == account and (ident is None or key[1] == ident):
+                    event.set()
+            if account in self.active and (ident is None or self.tasks.queue_status(account)['current_task'] == ident):
                 self.active[account][1].set()
 
     def stop_all(self):
@@ -574,7 +663,7 @@ class FranchiseTaskRunner:
                    'criteria are met, and checked must exactly list the supplied acceptance criteria. '
                    'Otherwise return kind=owner with unmet criteria. Do not modify files.') + '\n\n' + prompt)
         runner = OfficialExecutor()
-        usage = self.finances.usage_recorder(task['account_id'].replace('-', ':', 1)) if self.finances else lambda *_: None
+        usage = self.finances.usage_recorder(task['account_id'].replace('-', ':', 1)) if self.finances and task['account_id'].startswith('account-') else lambda *_: None
         def emit(event, value):
             if event in {'CODEX_PROGRESS','CODEX_ACTIVITY'} and isinstance(value, str):
                 with self.lock:
@@ -602,13 +691,15 @@ class FranchiseTaskRunner:
             raise ValueError('Independent verification did not read every exact deliverable.')
         return result
 
-    def _run(self, account, ident, instructions, model, effort, stop, attachments=()):
+    def _run(self, account, ident, instructions, model, effort, stop, attachments=(), independent=False):
+        key = (account, ident) if independent else account
         task = None
         try:
             while not self._stopped(stop):
-                task = self.tasks.claim(account, ident)
+                task = self.tasks.claim(account, ident, independent=independent)
                 if task is None:
-                    self.tasks.finish_queue(account, 'complete', 'No remaining tasks.')
+                    if not independent:
+                        self.tasks.finish_queue(account, 'complete', 'No remaining tasks.')
                     return
                 self.tasks.request(task, instructions, model, effort, attachments)
                 if task['phase'] == 'work':
@@ -681,7 +772,8 @@ class FranchiseTaskRunner:
                     self.tasks.complete_local(task)
                 task = None
                 if ident is not None:
-                    self.tasks.finish_queue(account, 'complete', 'Selected task delivered and verified.')
+                    if not independent:
+                        self.tasks.finish_queue(account, 'complete', 'Selected task delivered and verified.')
                     return
             raise InterruptedError('Task queue stopped.')
         except Exception as exc:
@@ -690,7 +782,8 @@ class FranchiseTaskRunner:
                 if task:
                     self.tasks.release(task, 'interrupted' if interrupted else 'blocked', str(exc))
             finally:
-                self.tasks.finish_queue(account, 'paused' if interrupted else 'blocked', str(exc))
+                if not independent:
+                    self.tasks.finish_queue(account, 'paused' if interrupted else 'blocked', str(exc))
         finally:
             with self.lock:
-                self.active.pop(account, None)
+                self.active.pop(key, None)

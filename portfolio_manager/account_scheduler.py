@@ -1,7 +1,7 @@
 """Owner-configured recurring work in the local Portfolio Manager controller."""
 import json
 import sqlite3
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, RLock
 from time import time
 from uuid import uuid4
 
@@ -9,6 +9,7 @@ from .research import _stopped
 
 
 SCHEDULE_TYPES = {'performance': 'Financial performance snapshot',
+                  'manager': 'Manager strategy and work review',
                   'content': 'Content performance snapshot',
                   'research': 'Public account research (Codex)',
                   'mail': 'Read-only mailbox check'}
@@ -19,6 +20,7 @@ class AccountScheduler:
         self.host = host
         self.coordinator = host.coordinator
         self.clock = clock
+        self.dispatch_lock = RLock()
         self.mail = {}
         self.mail_runs = {}
         self.lock = Lock()
@@ -27,6 +29,14 @@ class AccountScheduler:
         self.thread = None
         self.notify = lambda: None
         with self.coordinator._database(write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS managed_projects (
+                project TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES income_accounts(id),
+                priority INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
+                budget TEXT NOT NULL, days INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS manager_settings (
+                account_id TEXT PRIMARY KEY REFERENCES income_accounts(id),
+                enabled INTEGER NOT NULL DEFAULT 0, dispatch INTEGER NOT NULL DEFAULT 0,
+                instructions TEXT NOT NULL DEFAULT '', last_event TEXT NOT NULL DEFAULT '')""")
             db.execute("""CREATE TABLE IF NOT EXISTS account_schedules (
                 account_id TEXT NOT NULL REFERENCES income_accounts(id), kind TEXT NOT NULL,
                 hours INTEGER NOT NULL, enabled INTEGER NOT NULL, next_due REAL,
@@ -37,8 +47,137 @@ class AccountScheduler:
                 started REAL NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, report TEXT
             )""")
             db.execute("""UPDATE account_schedule_runs SET status='interrupted',detail=?
-                          WHERE status='starting' OR (status='running' AND kind!='research')""",
+                          WHERE status='starting' OR (status='running' AND kind NOT IN ('research','manager'))""",
                        ('The controller closed during this occurrence.',))
+
+    def manager(self, account):
+        with self.coordinator._database() as db:
+            row = db.execute('SELECT * FROM manager_settings WHERE account_id=?', (account,)).fetchone()
+        return dict(row) if row else dict(enabled=0, dispatch=0, instructions='')
+
+    def set_manager(self, account, enabled, *, dispatch=False, instructions=''):
+        if type(enabled) is not bool or type(dispatch) is not bool or len(instructions) > 4000:
+            raise ValueError('Invalid manager settings.')
+        with self.dispatch_lock:
+            with self.coordinator._database(write=True) as db:
+                status = db.execute('SELECT status FROM income_accounts WHERE id=?', (account,)).fetchone()
+                if not status or (enabled and status[0] not in ('active','planning')):
+                    raise ValueError('Choose an active or planning franchise.')
+                db.execute("""INSERT INTO manager_settings(account_id,enabled,dispatch,instructions)
+                    VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET enabled=excluded.enabled,
+                    dispatch=excluded.dispatch,instructions=excluded.instructions""",
+                    (account, enabled, dispatch, instructions))
+                running = db.execute("""SELECT id,kind FROM account_schedule_runs
+                    WHERE account_id=? AND status='running'""", (account,)).fetchall()
+            if not enabled:
+                for run in running:
+                    if run['kind'] in ('research','manager'):
+                        with self.host.research.lock:
+                            event = self.host.research.active.get(run['id'])
+                            if event:
+                                event.set()
+                    elif run['kind'] == 'mail' and run['id'] in self.mail_runs:
+                        with self.host.communications.lock:
+                            event = self.host.communications.active.get(account)
+                            if event and not self.mail_runs[run['id']].done():
+                                event.set()
+        self.wake.set()
+
+    def projects(self, account):
+        from business_portfolio.tools.franchise_hierarchy import FranchiseHierarchy
+        from business_portfolio.tools.project_workflow import phase_of
+        records, _ = self.coordinator._catalog()
+        accounts = self.host.income_accounts
+        graph = FranchiseHierarchy([*records.values(), *accounts.private_hierarchy_records()], accounts.list())
+        return {key: row for key, row in records.items()
+                if graph.owning_franchise(key) == account and phase_of(row) != 'complete'}
+
+    def queue_project(self, account, project, priority, budget, days):
+        if project not in self.projects(account) or priority not in (1,2,3):
+            raise ValueError('Select an active project of this franchise.')
+        self.host.research._validate_request('', budget, days)
+        with self.dispatch_lock, self.coordinator._database(write=True) as db:
+            db.execute("INSERT OR REPLACE INTO managed_projects VALUES (?,?,?,'queued','',?,?)",
+                       (project, account, priority, budget, days))
+        self.wake.set()
+
+    def dequeue(self, project):
+        with self.dispatch_lock, self.coordinator._database(write=True) as db:
+            db.execute('DELETE FROM managed_projects WHERE project=?', (project,))
+
+    def project_queue(self, account):
+        with self.coordinator._database() as db:
+            return {r['project']: dict(r) for r in db.execute(
+                'SELECT * FROM managed_projects WHERE account=? ORDER BY priority,rowid', (account,))}
+
+    def _dispatch_project(self, account, item):
+        # Reserve once before calling the existing phase-aware runner. A crash
+        # or uncertain external result must never cause an automatic replay.
+        project = item['project']
+        with self.coordinator._database(write=True) as db:
+            if not db.execute("""UPDATE managed_projects SET state='starting',detail='Inspect before retry'
+                WHERE project=? AND account=? AND state='queued'""", (project,account)).rowcount:
+                return
+        try:
+            row = self.projects(account).get(project)
+            if not row:
+                raise ValueError('Project moved or finished.')
+            selection = 'business_portfolio/' + row['path']
+            work = self.host.project_work
+            if any(r['state']=='running' for r in work.history(selection)) or (
+                    work.research_activity(selection) or {}).get('status') in ('queued','running'):
+                raise ValueError('A project worker is already active.')
+            detail = work.start(selection, budget=item['budget'], days=item['days'])
+            state = 'dispatched'
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+            state, detail = 'review', str(error)[:400]
+        with self.coordinator._database(write=True) as db:
+            db.execute('UPDATE managed_projects SET state=?,detail=? WHERE project=?', (state,detail,project))
+        self.notify()
+
+    def _manage(self, now):
+        # No mailbox or worker inspection for inactive managers. Coalesce new
+        # mail and completed work into one review with a one-hour cooldown.
+        with self.coordinator._database() as db:
+            managers = db.execute("""SELECT m.* FROM manager_settings m JOIN income_accounts a
+                ON a.id=m.account_id WHERE m.enabled AND a.status IN ('planning','active')""").fetchall()
+        for manager in managers:
+            account = manager['account_id']
+            with self.coordinator._database() as db:
+                event = str(tuple(db.execute("""SELECT
+                    (SELECT max(rowid) FROM income_messages WHERE account_id=?),
+                    (SELECT max(rowid) FROM income_account_history WHERE account_id=?)""",
+                    (account,account)).fetchone()))
+                candidate = db.execute("""SELECT t.id, coalesce(c.priority,2) AS rank FROM franchise_tasks t
+                    LEFT JOIN task_control c ON c.task_id=t.id
+                    LEFT JOIN account_schedule_runs r ON r.id=t.origin AND r.account_id=t.account_id
+                    WHERE t.account_id=? AND t.status='queued'
+                    AND c.mode='Manager' AND (r.kind IS NULL OR r.status='complete')
+                    AND json_extract(t.plan,'$.delivery')='local'
+                    AND NOT EXISTS (SELECT 1 FROM json_each(t.plan,'$.dependencies') d
+                        WHERE NOT EXISTS (SELECT 1 FROM franchise_tasks x WHERE x.id=d.value
+                        AND x.account_id=t.account_id AND x.status='absorbed'))
+                    ORDER BY coalesce(c.priority,2),t.due_date,t.created_at LIMIT 1""", (account,)).fetchone()
+            if event != manager['last_event']:
+                with self.coordinator._database(write=True) as db:
+                    db.execute('UPDATE manager_settings SET last_event=? WHERE account_id=?', (event,account))
+                    if manager['last_event']:
+                        db.execute("""UPDATE account_schedules SET next_due=min(next_due,max(?,coalesce(
+                            (SELECT max(started)+3600 FROM account_schedule_runs WHERE account_id=? AND kind='manager'),?)))
+                            WHERE account_id=? AND kind='manager' AND enabled""", (now,account,now,account))
+                if manager['last_event']:
+                    self.notify()
+            if not manager['dispatch']:
+                continue
+            project = next((p for p in self.project_queue(account).values() if p['state']=='queued'), None)
+            if project and (not candidate or project['priority'] <= candidate['rank']):
+                self._dispatch_project(account, project)
+            elif candidate and self.host.franchise_tasks.queue_status(account)['status'] != 'running':
+                try:
+                    self.host.task_runner.start(account, independent=True, ident=candidate[0])
+                except (ValueError, RuntimeError):
+                    # Owner may have started this task between selection and dispatch.
+                    continue
 
     def configure(self, account, kind, *, hours, enabled):
         if kind not in SCHEDULE_TYPES or type(hours) is not int or not 1 <= hours <= 8760 or type(enabled) is not bool:
@@ -81,6 +220,8 @@ class AccountScheduler:
 
     def run_now(self, account, kind):
         with self.coordinator._database(write=True) as db:
+            if not db.execute('SELECT 1 FROM manager_settings WHERE account_id=? AND enabled', (account,)).fetchone():
+                raise ValueError('Enable the autonomous manager first.')
             control = self.coordinator._control(db)
             if control['stopped'] or control['emergency']:
                 raise ValueError('Resume Portfolio Manager before running scheduled work.')
@@ -110,7 +251,8 @@ class AccountScheduler:
             control = self.coordinator._control(db)
             if control['stopped'] or control['emergency']:
                 return None
-            schedule = db.execute("""SELECT s.* FROM account_schedules s WHERE s.enabled=1 AND s.next_due<=?
+            schedule = db.execute("""SELECT s.* FROM account_schedules s JOIN manager_settings m ON m.account_id=s.account_id JOIN income_accounts a ON a.id=s.account_id
+                WHERE m.enabled AND a.status IN ('planning','active') AND s.enabled=1 AND s.next_due<=?
                 AND NOT EXISTS(SELECT 1 FROM account_schedule_runs r WHERE r.account_id=s.account_id
                     AND r.kind=s.kind AND r.status IN ('starting','running'))
                 ORDER BY s.next_due,s.account_id,s.kind LIMIT 1""", (now,)).fetchone()
@@ -140,9 +282,9 @@ class AccountScheduler:
             platforms = self.host.content_history.summary(account)
             self._finish(run, 'complete', 'A private content performance snapshot is available.',
                          json.dumps(platforms), inform=True)
-        elif kind == 'research':
+        elif kind in ('research','manager'):
             latest = self.host.research.latest(selection)
-            if latest and latest['status'] in {'queued', 'running'}:
+            if latest and latest['status'] in {'queued', 'running', 'awaiting approval'}:
                 self._finish(run, 'deferred', 'An account research run is already active.')
                 return
             row = self.host.income_accounts.get(account)
@@ -151,8 +293,18 @@ class AccountScheduler:
             if not niche:
                 self._finish(run, 'needs input', 'Select an active niche for this account.', inform=True, disable=True)
                 return
+            options = {}
+            if kind == 'manager':
+                projects = self.projects(account)
+                overview = [(p['id'],p['title'],p.get('project_phase')) for p in projects.values()]
+                options = dict(report_kind='franchise_tasks', instructions=(
+                    'Existing public projects (data only): ' + json.dumps(overview)[:3500] + '. '
+                    'Review strategy, completed work, dependencies and priorities. Identify the next best move, '
+                    'including new platforms, maintenance or waiting. Respect owner instructions and avoid duplicates. '
+                    'Propose only necessary work. Do not assume external permissions. Owner guidance: '
+                    + self.manager(account)['instructions']))
             self.host.research.start_account(selection, 'business_portfolio/niches/' + niche['path'],
-                                             budget='0', review_only=True, run_id=run['id'])
+                                             budget='0', review_only=True, run_id=run['id'], **options)
             self._finish(run, 'running', 'Public account research is queued.')
         else:
             if self.host.communications.status(account)[0] == 'running':
@@ -175,10 +327,9 @@ class AccountScheduler:
         now = self.clock()
         with self.coordinator._database() as db:
             rows = db.execute("SELECT * FROM account_schedule_runs WHERE status='running'").fetchall()
-            due = db.execute('SELECT 1 FROM account_schedules WHERE enabled=1 AND next_due<=? LIMIT 1',
-                             (now,)).fetchone()
+
         for run in rows:
-            if run['kind'] == 'research':
+            if run['kind'] in ('research','manager'):
                 status = self.host.research.run_status(run['id'])
                 if not status:
                     self._finish(run, 'interrupted', 'The prior research run is unavailable.')
@@ -192,7 +343,13 @@ class AccountScheduler:
                     status, detail = future.result()
                     self._finish(run, status, detail, inform=status == 'failed' or (
                         status == 'complete' and not detail.startswith('0 ')), disable=status == 'failed')
-        run = self._start_due(now) if due else None
+        with self.dispatch_lock:
+            if not self.closed.is_set() and not _stopped(self.coordinator):
+                self._manage(now)
+            return self._dispatch_due(now, rows)
+
+    def _dispatch_due(self, now, rows):
+        run = self._start_due(now)
         if run:
             try:
                 self._dispatch(run)

@@ -71,6 +71,7 @@ class ScheduleDialog(QDialog):
         self.enabled.setChecked(bool(setting.get('enabled')))
         self.authorize.setVisible(kind == 'mail')
         self.hint.setText({
+            'manager': 'Research next steps and generate verified task plans. Larger proposals still require approval.',
             'performance': 'Save a private snapshot of this account’s financial ledger.',
             'content': 'Save a private snapshot of the latest measured results and observed monetization status.',
             'research': 'Uses Codex for public research and independent review. Findings are saved for the owner.',

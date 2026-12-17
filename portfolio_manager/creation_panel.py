@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTabBar,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -27,13 +27,23 @@ class CreationPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QVBoxLayout()
-        row.addWidget(QLabel('Create New'))
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(True)
+        for name in ('Talk', 'Task', 'Project', 'Franchise'):
+            self.tabs.addTab(name)
+        row.addWidget(self.tabs)
+        self.output = QLineEdit('deliverables/result.md')
+        self.output.setToolTip('Expected local output file. Use the Work tab to start the worker.')
+        row.addWidget(self.output)
         self.creation_type = QComboBox()
         self.creation_type.setAccessibleName('Creation type')
-        for label, value in [('Project', 'project'), ('Franchise', 'franchise'), ('None', 'none')]:
+        for label, value in [('Project', 'project'), ('Franchise', 'franchise'), ('Talk', 'none'), ('Task', 'task')]:
             self.creation_type.addItem(label, value)
         self.creation_type.currentIndexChanged.connect(self._mode_changed)
-        row.addWidget(self.creation_type)
+        self.creation_type.hide()
+        self.tabs.currentChanged.connect(lambda index: self.creation_type.setCurrentIndex((2,3,0,1)[index]))
+        self.creation_type.setCurrentIndex(2)
+        self.output.hide()
         self.next_decision = QPushButton('Next Decision')
         self.next_decision.clicked.connect(self._next)
         row.addWidget(self.next_decision)
@@ -148,6 +158,8 @@ class CreationPanel(QWidget):
         applying = bool(latest and latest['stage'] == 'apply' and latest['status'] in {'interrupted', 'failed'})
         self.send.setEnabled(bool(self.selection) and not active and not self.pending and not applying)
         self.creation_type.setEnabled(self.send.isEnabled())
+        self.tabs.setEnabled(self.send.isEnabled())
+        self._mode_changed()
         self.next_decision.setEnabled(self.send.isEnabled())
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
@@ -172,6 +184,12 @@ class CreationPanel(QWidget):
 
     def _mode_changed(self, *_):
         if hasattr(self, 'message'):
+            task = self.creation_type.currentData() == 'task'
+            self.output.setVisible(task)
+            self.send.setText('Create task' if task else 'Send')
+            if task:
+                self.message.setPlaceholderText('Describe one objective and what will count as done. First line becomes the title.')
+                return
             self.message.setPlaceholderText('Ask a question or discuss an idea.' if self.creation_type.currentData() == 'none'
                                             else 'Describe an idea, or leave blank to discover opportunities.')
 
@@ -192,6 +210,14 @@ class CreationPanel(QWidget):
             return
         try:
             settings = self.settings()
+            if self.creation_type.currentData() == 'task':
+                if attachments:
+                    raise ValueError('Share attachments directly with the worker after creating the task.')
+                from .franchise_tasks import FranchiseTasks
+                FranchiseTasks(self.research.coordinator).create(selection, instructions, settings['days'], self.output.text().strip())
+                self.composer.clear()
+                self.status.setText('Task created. Select it in the tree to start its worker.')
+                return
             settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData(),
                             creation_mode=mode or self.creation_type.currentData(), max_attempts=self.attempts.value())
             if account_selection_id(selection):

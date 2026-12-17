@@ -30,6 +30,89 @@ class AccountScheduleTests(unittest.TestCase):
         self.now = 1_800_000_000.0
         self.scheduler = self.host.schedules
         self.scheduler.clock = lambda: self.now
+        self.scheduler.set_manager(self.account, True)
+
+    def test_autonomy_gate_and_owner_dispatch(self):
+        self.scheduler.set_manager(self.account, False)
+        self.scheduler.configure(self.account, 'performance', hours=1, enabled=True)
+        self.now += 7200
+        ident = self.host.franchise_tasks.create(self.selection, 'Prepare a local report', 10)
+        with patch.object(self.host.task_runner, 'start') as start:
+            self.assertFalse(self.scheduler.tick())
+            self.assertIsNone(self._settings('performance')[1])
+            self.scheduler.set_manager(self.account, True, dispatch=True)
+            self.scheduler.tick()
+            start.assert_not_called()
+            self.host.franchise_tasks.control(ident, 'Manager', 1)
+            self.scheduler.tick()
+            start.assert_called_once_with(self.account, independent=True, ident=ident)
+            self.scheduler.set_manager(self.account, False)
+            self.scheduler.tick()
+            self.assertEqual(start.call_count, 1)
+
+    def test_standalone_task(self):
+        sub = self.host.repo / 'business_portfolio/niches/demo/birds'
+        sub.mkdir()
+        (sub / 'NICHE.json').write_text(json.dumps(dict(id='N-birds', path='demo/birds', parent='N-demo')))
+        tasks = self.host.franchise_tasks
+        with self.assertRaises(ValueError):
+            tasks.create('business_portfolio/niches/demo', 'Parent', 7)
+        ident = tasks.create('business_portfolio/niches/demo/birds', 'Draft a script', 7)
+        self.assertEqual(tasks.list_all()[0]['parent'], 'N-birds')
+        self.assertEqual(tasks.by_id(ident)['title'], 'Draft a script')
+
+    def test_project_dispatch_once_and_only_with_matching_owner(self):
+        path = self.host.repo / 'business_portfolio/niches/demo/projects/fake-001.md'
+        path.write_text(path.read_text().replace('"parent_project": null', '"parent_project": null, "account_id": "' + self.account + '"'))
+        other = self.host.income_accounts.create('N-demo','Other')
+        with self.assertRaises(ValueError):
+            self.scheduler.queue_project(other, 'FAKE-001', 1, '0', 7)
+        self.scheduler.queue_project(self.account, 'FAKE-001', 1, '0', 7)
+        with patch.object(self.host.project_work, 'start', return_value='started') as start:
+            self.scheduler.tick()
+            start.assert_not_called()
+            self.scheduler.set_manager(self.account, True, dispatch=True)
+            self.scheduler.tick()
+            self.scheduler.tick()
+            start.assert_called_once_with(path.relative_to(self.host.repo).as_posix(), budget='0', days=7)
+
+    def test_manager_event_is_scoped_and_does_not_disclose_email(self):
+        self.scheduler.configure(self.account, 'manager', hours=24, enabled=True)
+        self.scheduler.tick()
+        message = _message(ORIGINAL, 'fixture','001')
+        self.host.communications.fetcher = lambda *args: [message]
+        self.host.communications.check(self.account,'mail.example.test','owner@example.test',
+                                       'INBOX','fixture-password').result(timeout=10)
+        with patch.object(self.host.research, 'start_account') as start:
+            self.scheduler.tick()
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(start.call_args.kwargs['report_kind'], 'franchise_tasks')
+            self.assertNotIn('reviewed_evidence', start.call_args.kwargs)
+            self.scheduler.tick()
+            self.assertEqual(start.call_count, 1)
+
+    def test_independent_tasks_survive_manager_shutdown(self):
+        ids = [self.host.franchise_tasks.create(self.selection, title, 7) for title in ('First','Second')]
+        started = {key: Event() for key in ids}
+        release = Event()
+        def turn(task, *args, **kwargs):
+            started[task['id']].set()
+            release.wait(5)
+            raise InterruptedError()
+        from portfolio_manager.franchise_tasks import FranchiseTaskRunner
+        runner = FranchiseTaskRunner(self.host.franchise_tasks, turn=turn)
+        try:
+            for key in ids:
+                runner.start(self.account, independent=True, ident=key)
+            for event in started.values():
+                self.assertTrue(event.wait(3))
+            self.scheduler.set_manager(self.account, False)
+            runner.stop(self.account, ids[0])
+            with runner.lock:
+                self.assertFalse(runner.active[self.account,ids[1]][1].is_set())
+        finally:
+            release.set()
+            runner.close()
 
     def _settings(self, kind):
         configured, recent = self.scheduler.settings(self.account)

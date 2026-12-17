@@ -116,6 +116,7 @@ class ProjectWork:
 
     def stop(self, selection):
         _, meta = self._project(selection)
+        self.host.schedules.dequeue(meta['id'])
         for row in self.host.coordinator.project_work_history(meta['id']):
             if row['state'] == 'running':
                 self.host.supervisor.stop(row['worker_id'])

@@ -1007,8 +1007,8 @@ class WorkspaceWindow(QMainWindow):
         self._detail_pages = {}
         layouts = {}
         for key, title in (('progress', 'Progress'), ('overview', 'Overview'), ('chat', 'Work'),
-                           ('create', 'Create New'), ('research', 'Research'),
-                           ('communications', 'Messages'), ('browser', 'Browser'), ('organize', 'Record tools')):
+                           ('create', 'Create'), ('research', 'Research'),
+                           ('communications', 'Inbox'), ('browser', 'Connections'), ('organize', 'Record tools')):
             page = QScrollArea()
             page.setWidgetResizable(True)
             content = QWidget()
@@ -1026,6 +1026,10 @@ class WorkspaceWindow(QMainWindow):
         self.franchise_overview.setOpenExternalLinks(False)
         self.franchise_overview.setMinimumHeight(260)
         self.franchise_overview.hide()
+        from .manager_panel import ManagerPanel
+        self.manager_panel = ManagerPanel(self.host.schedules, self._edit_schedules,
+                                          lambda: (self.research_budget.text().strip(), int(self.project_days.text())))
+        layouts['progress'].addWidget(self.manager_panel)
         self.franchise_status = QTextBrowser()
         self.franchise_status.setOpenExternalLinks(True)
         self.franchise_status.setAccessibleName('Franchise current status')
@@ -1059,7 +1063,7 @@ class WorkspaceWindow(QMainWindow):
         self.record_tools = QPushButton('Record tools…')
         tools = QMenu(self.record_tools)
         for key, label in (('research', 'Existing project research and prompts'), ('organize', 'Record settings'),
-                           ('communications', 'Messages'), ('browser', 'Browser'), ('chat', 'Legacy franchise conversations')):
+                           ('communications', 'Inbox'), ('browser', 'Connections'), ('chat', 'Legacy franchise conversations')):
             action = tools.addAction(label)
             action.triggered.connect(lambda checked=False, name=key: self._open_detail_tab(name))
         self.record_tools.setMenu(tools)
@@ -1145,6 +1149,7 @@ class WorkspaceWindow(QMainWindow):
         self.open_record_folder.setVisible(bool(account or current or private or task or finished))
         self.record_tools.setVisible(bool(account or current or private))
         self.franchise_overview.setVisible(bool(account))
+        self.manager_panel.select(account)
         self.franchise_status.setVisible(bool(account))
         self.project_summary.setVisible(bool(current))
         self.project_progress.setVisible(bool(current))
@@ -1179,7 +1184,7 @@ class WorkspaceWindow(QMainWindow):
             'overview': bool(account or current or private or task or finished or files or archive),
             'chat': active or bool(private) or bool(account) or bool(task),
             'create': create,
-            'research': False, 'communications': False, 'browser': False, 'organize': False,
+            'research': False, 'communications': bool(account), 'browser': bool(account), 'organize': False,
         }
         tool = getattr(self, '_tool_tab', None)
         if tool and not blank and (account or current or private):
@@ -1448,6 +1453,10 @@ class WorkspaceWindow(QMainWindow):
                     account_items[account['id']] = item
                 for task in self._task_rows:
                     parent = account_items.get(task['account_id'])
+                    if task.get('parent'):
+                        parent = nodes.get(niche_paths.get(task['parent']))
+                        if parent is None:
+                            parent = next((n for n in nodes.values() if (n.data(0, PROJECT_RELATION_ROLE) or [None])[0] == task['parent']), None)
                     if parent is None:
                         continue
                     item = QTreeWidgetItem(parent, [task['title'], f'{task_progress(task)}%', task['due_date']])
@@ -1455,7 +1464,7 @@ class WorkspaceWindow(QMainWindow):
                     item.setData(0, RECORD_FILTER_ROLE, ('task', []))
                     item.setIcon(0, self._task_icon)
                     item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
-                    item.setToolTip(0, 'Franchise task · ' + task['phase'].title() + ' · ' + task['status'].title())
+                    item.setToolTip(0, 'Task · ' + task['phase'].title() + ' · ' + task['status'].title())
                     if task['due_date'] < time.strftime('%Y-%m-%d', time.gmtime()):
                         item.setForeground(2, QBrush(QColor(DANGER)))
                 private_items = {}
@@ -2556,11 +2565,17 @@ class WorkspaceWindow(QMainWindow):
             for task in self._task_rows:
                 owner = task['account_id']
                 account = accounts.get(owner)
+                if task.get('mode') == 'Removed':
+                    continue
+                if task.get('parent'):
+                    account = {'niche_id': task['niche_id']}
+                    if selected_account or selected_private or (selected_project and task['parent'] != selected_project):
+                        continue
                 if account is None or (selected_task and selected_task != task['id']):
                     continue
-                if scoped is not None and owner not in scoped:
+                if scoped is not None and owner not in scoped and task.get('parent') not in scoped:
                     continue
-                if scoped is None and not selected_task and (selected_project or selected_private or (selected_account and owner != selected_account)):
+                if scoped is None and not selected_task and not task.get('parent') and (selected_project or selected_private or (selected_account and owner != selected_account)):
                     continue
                 niche_path = niche_paths.get(account['niche_id'], '')
                 if niche_scope and not (niche_path == niche_scope or niche_path.startswith(niche_scope + '/')):
@@ -3158,7 +3173,7 @@ class WorkspaceWindow(QMainWindow):
                 task = task_map.get(task_selection_id(item.data(0, ROLE)))
                 if task:
                     item.setText(1, f'{task_progress(task)}%')
-                    item.setToolTip(0, 'Franchise task · ' + task['phase'].title() + ' · ' + task['status'].title())
+                    item.setToolTip(0, 'Task · ' + task['phase'].title() + ' · ' + task['status'].title())
         selected = account_selection_id(self.workspace_state.get('selection', '')) if self.workspace_state else None
         account = next((row for row in rows if row['id'] == selected), None)
         if account is not None:
@@ -4104,6 +4119,7 @@ class WorkspaceWindow(QMainWindow):
         self._drop_targets = ()
         self.prompt_menu.clear()
         self.record_tools.menu().clear()
+        self.manager_panel.limits = None
         self.creation_panel.settings = None
         self.creation_panel.share_context = None
         self.conversation_panel.work_settings = None

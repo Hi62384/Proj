@@ -41,6 +41,26 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_create_task_under_project(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            path = _record(repo, 'DEMO-095')
+            window = self._open_window(repo, root / 'state')
+            try:
+                self.assertTrue(window.select(path.relative_to(repo).as_posix()))
+                panel = window.creation_panel
+                self.assertEqual([panel.tabs.tabText(i) for i in range(4)], ['Talk','Task','Project','Franchise'])
+                panel.tabs.setCurrentIndex(1)
+                panel.message.setPlainText('Draft a report')
+                panel.send.click()
+                window._sync_account_tree()
+                self.assertEqual(len(window._task_rows), 1, panel.status.text())
+                self.assertTrue(window.select('franchise-task:' + window._task_rows[0]['id']))
+                self.assertEqual(window.tree.currentItem().parent().data(0, ROLE), path.relative_to(repo).as_posix())
+            finally:
+                window._test_close()
+
     def test_tree_working_checks_and_clicking_empty_space(self):
         from PySide6.QtCore import QPoint
         from PySide6.QtTest import QTest
@@ -93,7 +113,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 self.assertIn('Original science videos', window.franchise_overview.toPlainText())
             window._open_detail_tab('create')
             self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
-                              if window.detail_tabs.isTabVisible(i)], ['Current Status', 'Overview', 'Work', 'Create New'])
+                              if window.detail_tabs.isTabVisible(i)], ['Current Status', 'Overview', 'Work', 'Create', 'Inbox', 'Connections'])
             window.creation_panel.message.setPlainText('Research a channel idea')
             window.sync()
             self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['create'])
@@ -101,7 +121,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertIs(window.detail_tabs.currentWidget(), window._detail_pages['progress'])
             self.assertFalse(hasattr(window, 'quick_actions'))
             self.assertEqual([window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
-                              if window.detail_tabs.isTabVisible(i)], ['Progress', 'Overview', 'Work', 'Create New'])
+                              if window.detail_tabs.isTabVisible(i)], ['Progress', 'Overview', 'Work', 'Create'])
             self.assertEqual(window.creation_panel.message.toPlainText(), '')
             self.assertTrue(window.select(account.replace('-', ':', 1)))
             self.assertEqual(window.creation_panel.message.toPlainText(), 'Research a channel idea')

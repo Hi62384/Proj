@@ -123,6 +123,7 @@ class ContentHistoryTests(unittest.TestCase):
                                 'Private task', 'Private notes', '2001-01-01', url, owner):
                     self.assertNotIn(private, exported)
 
+                host.schedules.set_manager(owner, True)
                 host.schedules.configure(owner, 'content', hours=168, enabled=True)
                 host.schedules.run_now(owner, 'content')
                 host.schedules.tick()

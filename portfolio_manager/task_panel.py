@@ -23,6 +23,17 @@ class TaskPanel(QWidget):
         self.drafts = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        controls = QHBoxLayout()
+        self.owner = QComboBox()
+        self.owner.addItems(['Owner', 'Assisted', 'Manager', 'Removed'])
+        self.owner.setToolTip('Only Manager allows automatic dispatch. Removed keeps the task outside the queue.')
+        self.priority = QComboBox()
+        self.priority.addItems(['High', 'Normal', 'Low'])
+        save = QPushButton('Save queue settings')
+        save.clicked.connect(self._save_control)
+        for widget in (self.owner, self.priority, save):
+            controls.addWidget(widget)
+        layout.addLayout(controls)
         self.transcript = ChatTranscript()
         self.transcript.setAccessibleName('Task Work conversation')
         self.transcript.setMinimumHeight(230)
@@ -67,6 +78,11 @@ class TaskPanel(QWidget):
         layout.addLayout(actions)
         self.hide()
 
+    def _save_control(self):
+        if self.task:
+            self.host.franchise_tasks.control(self.task['id'], self.owner.currentText(), self.priority.currentIndex()+1)
+            self.status.setText('Saved. Changes apply to future dispatches.')
+
     def set_task(self, row):
         old = self.task['id'] if self.task else None
         ident = row['id'] if row else None
@@ -78,6 +94,11 @@ class TaskPanel(QWidget):
             self.composer.set_entries(entries)
             self.transcript.clear()
             self.picker.set_scope(ident)
+            if row:
+                self.owner.setCurrentText(row.get('mode', 'Owner'))
+                self.priority.setCurrentIndex(row.get('priority', 2)-1)
+                for index in (1, 2):
+                    self.owner.model().item(index).setEnabled(row['account_id'].startswith('account-'))
         self.task = row
         self.setVisible(row is not None)
         if row:
@@ -89,10 +110,10 @@ class TaskPanel(QWidget):
         self.picker.refresh()
         account, ident = self.task['account_id'], self.task['id']
         queue = self.host.franchise_tasks.queue_status(account)
-        running = queue['status'] == 'running'
+        running = self.task['status'] == 'running' or queue['status'] == 'running'
         self.resume.setEnabled(not running)
         self.send.setEnabled(not running)
-        self.stop.setVisible(running and queue.get('current_task') == ident)
+        self.stop.setVisible(self.task['status'] == 'running')
         plan = json.loads(self.task['plan'])
         external = plan['delivery'] == 'external'
         self.configure_delivery.setVisible(external and not plan.get('delivery_target'))
@@ -162,7 +183,7 @@ class TaskPanel(QWidget):
         if not self.task:
             return
         try:
-            self.host.task_runner.start(self.task['account_id'], ident=self.task['id'],
+            self.host.task_runner.start(self.task['account_id'], independent=True, ident=self.task['id'],
                 instructions=self.composer.editor.toPlainText() if message else '',
                 attachments=self.composer.entries() if message else (),
                 model=self.model.currentData() or '', effort=self.effort.currentData() or '')
@@ -174,7 +195,8 @@ class TaskPanel(QWidget):
 
     def _stop(self):
         if self.task:
-            queue = self.host.franchise_tasks.queue_status(self.task['account_id'])
-            if queue.get('current_task') == self.task['id']:
-                self.host.task_runner.stop(self.task['account_id'])
+            if self.task['status'] == 'running':
+                self.owner.setCurrentText('Owner')
+                self._save_control()
+                self.host.task_runner.stop(self.task['account_id'], self.task['id'])
             self.refresh()

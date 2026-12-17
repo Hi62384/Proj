@@ -120,7 +120,7 @@ class ChatWorkspaces:
         if task:
             retained = db.execute('SELECT account_id,status FROM franchise_tasks WHERE id=?', (task,)).fetchone()
             if retained and retained['status'] == 'absorbed':
-                parent = retained['account_id'].replace('-', ':', 1)
+                parent = '.' if retained['account_id'].startswith('scope-') else retained['account_id'].replace('-', ':', 1)
                 db.execute('UPDATE chat_workspaces SET selection=?,revision=revision+1 WHERE id=?', (parent, row['id']))
                 return db.execute('SELECT * FROM chat_workspaces WHERE id=?', (row['id'],)).fetchone()
             return row

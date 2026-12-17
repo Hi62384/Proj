@@ -1227,7 +1227,7 @@ class ResearchJobs:
                 # The same research operation becomes an approval-gated creation
                 # proposal. No child project/franchise exists before approval.
                 self._update(ident, request=json.dumps(staged), report=proposal, status='awaiting approval',
-                             stage='approval', detail=f'{count} routine tasks saved; larger verified opportunities await review in Create New.')
+                             stage='approval', detail=f'{count} routine tasks saved; larger verified opportunities await review in Create.')
             else:
                 self._update(ident, status='complete', detail=f'Independent review saved; {count} new finite tasks.')
             return

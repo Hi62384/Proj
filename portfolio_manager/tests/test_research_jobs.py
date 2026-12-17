@@ -21,6 +21,11 @@ class ResearchJobTests(unittest.TestCase):
         from portfolio_manager.franchise_tasks import FranchiseTasks
         accounts = Accounts(self.coordinator)
         owner = accounts.create('N-demo', 'Parent operation')
+        from types import SimpleNamespace
+        from portfolio_manager.account_scheduler import AccountScheduler
+        scheduler = AccountScheduler(SimpleNamespace(coordinator=self.coordinator))
+        self.addCleanup(scheduler.close)
+        scheduler.set_manager(owner,True,dispatch=True,adopt=True)
         selection = owner.replace('-', ':', 1)
         stages = []
         def turn(ident, stage, prompt, stop, emit, save):
@@ -42,6 +47,7 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(stages, ['1a', '1b'])
         self.assertEqual(len(FranchiseTasks(self.coordinator).list(owner)), 1)
         self.assertIn('Larger project', jobs.creation_history(selection)[0]['reply'])
+        self.assertFalse(scheduler.project_queue(owner))
         self.assertFalse(any(r['title'] == 'Larger project' for r in
                              load_portfolio(self.repo / 'business_portfolio')['records']))
         jobs.decide_creation(selection, ident, True)
@@ -49,6 +55,7 @@ class ResearchJobTests(unittest.TestCase):
         child, = [r for r in load_portfolio(self.repo / 'business_portfolio')['records']
                   if r['title'] == 'Larger project']
         self.assertEqual(child['account_id'], owner)
+        self.assertEqual(scheduler.project_queue(owner)[child['id']]['state'],'queued')
         self.assertEqual(len(FranchiseTasks(self.coordinator).list(owner)), 1)
         self.assertEqual(stages, ['1a', '1b'])
 

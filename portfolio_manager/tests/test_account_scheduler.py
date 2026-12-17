@@ -22,6 +22,7 @@ class AccountScheduleTests(unittest.TestCase):
         repo = root / 'repo'
         _record(repo, 'FAKE-001')
         self.host = ManagerHost(repo, root / 'state')
+        self.host.resources.memory_probe = lambda: (8192, 4096)  # Synthetic turns only.
         for service in (self.host.communications, self.host.research, self.host.conversations):
             self.addCleanup(service.executor.shutdown, wait=True)
         self.addCleanup(self.host.close)

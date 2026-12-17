@@ -75,6 +75,7 @@ class WorkspaceWindowTests(unittest.TestCase):
                 from PySide6.QtWidgets import QMessageBox
                 panel.tabs.setCurrentIndex(0)
                 self.assertFalse(panel.plan.isHidden())
+                window.host.resources.memory_probe = lambda: (8192, 4096)  # Mock interpreter below.
                 panel.message.setPlainText('Queue the upload task')
                 ok = QMessageBox.StandardButton.Ok
                 with patch.object(window.host.research,'private_draft_turn',

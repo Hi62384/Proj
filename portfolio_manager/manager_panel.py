@@ -200,8 +200,13 @@ def notifications(window):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
             return
         dialog.accept()
-        if window.select(selection) and row['kind'] == 'Inbox':
-            window._open_detail_tab('communications')
+        if window.select(selection):
+            if row['kind'] == 'Inbox':
+                window._open_detail_tab('communications')
+            elif row['kind'] == 'manager':
+                latest = window.host.research.latest(selection)
+                if latest and latest['status'] == 'awaiting approval':
+                    window._open_detail_tab('create')
 
     button.clicked.connect(jump)
     items.itemActivated.connect(jump)

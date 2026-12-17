@@ -79,7 +79,7 @@ class ScheduleDialog(QDialog):
             'research': 'Uses Codex for public research and independent review. Findings are saved for the owner.',
             'youtube': 'Use a YouTube read-only OAuth access token. Share statistics only via review.',
             'tiktok': 'Use an OAuth access token with user.info.stats. Share statistics only via review.',
-            'feed': 'Reads events.json in the private folder from Connections. No external actions.',
+            'feed': 'Reads events.json and events-*.json in the private folder from Connections. No external actions.',
             'mail': 'Checks the saved mailbox while Portfolio Manager runs. Authorize again after restarting the app.',
         }[kind])
         due = setting.get('next_due')

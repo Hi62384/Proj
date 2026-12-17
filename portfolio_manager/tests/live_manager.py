@@ -21,7 +21,7 @@ def check():
             ident = host.franchise_tasks.create(selection,
                 'Write exactly PORTFOLIO TEST in deliverables/result.md with no other content.', 1)
             rows = roster(host.schedules, account)
-            plan = interpret(host, 'Please put the only task in the manager queue without starting it.', rows, Event())
+            plan = interpret(host, 'Assign the only task to the manager queue.', rows, Event())
             if plan != [('queue', rows[0])] or host.franchise_tasks.list_all()[0]['mode'] != 'Owner':
                 raise RuntimeError('The interpreter did not return an unexecuted queue proposal.')
             print('Natural language worker proposal passed.')

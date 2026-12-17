@@ -181,9 +181,9 @@ class AccountScheduleTests(unittest.TestCase):
         self.host.franchise_tasks.create(self.selection, 'Draft script', 7)
         rows = roster(self.scheduler, self.account)
         with patch.object(self.host.research, 'private_draft_turn') as turn:
-            turn.return_value = dict(kind='result', summary='[["queue",0]]')
+            turn.return_value = dict(kind='result', summary='{"actions":[["queue",0]]}')
             self.assertEqual(interpret(self.host, 'Manage my script', rows, Event()), [('queue', rows[0])])
-            for bad in ('[]','[["send",0]]','[["start",1]]','[["start",false]]','[["queue",0],["start",0]]'):
+            for bad in ('[] details','{"actions":[["queue",0]],"other":1}','[]','[["send",0]]','[["start",1]]','[["start",false]]','[["queue",0],["start",0]]'):
                 turn.return_value = dict(kind='result', summary=bad)
                 with self.assertRaises(ValueError):
                     interpret(self.host, 'Manage my script', rows, Event())

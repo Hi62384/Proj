@@ -101,7 +101,7 @@ class GraphicalSession:
 
         Thread(target=receive, daemon=True, name='graphical-worker-output').start()
         try:
-            ready = self._receive(80 if application == 'blender_render' else 22)
+            ready = self._receive({'blender_render': 80, 'blender': 52}.get(application, 22))
             if not ready.get('ready'):
                 raise ValueError('The private display did not open.')
             self.accepts_input = not ready.get('read_only', False)

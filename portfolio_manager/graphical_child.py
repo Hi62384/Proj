@@ -210,10 +210,13 @@ def main():
         if any(len(Path(f'/proc/net/{family}').read_text().splitlines()) > 1 for family in ('tcp', 'tcp6')):
             raise RuntimeError('The graphical display opened an unexpected TCP socket.')
         client = subprocess.Popen(app, stdin=subprocess.DEVNULL, stdout=app_log, stderr=subprocess.STDOUT)
-        deadline = monotonic() + 12
+        # Software rendering can take longer on a cold WSL display.
+        deadline = monotonic() + (40 if application == 'blender' else 12)
         while True:
             if client.poll() is not None or xserver.poll() is not None or monotonic() > deadline:
-                raise RuntimeError('The graphical application did not draw its private display. ' + log_tail(app_log))
+                reason = (f'application exited ({client.returncode})' if client.returncode is not None else
+                          f'display exited ({xserver.returncode})' if xserver.returncode is not None else 'startup timed out')
+                raise RuntimeError(f'The graphical application did not draw its private display ({reason}). ' + log_tail(app_log))
             window_name = 'document.*Blender' if application == 'blender' else '.'
             visible = subprocess.run(['/usr/bin/xdotool', 'search', '--onlyvisible', '--name', window_name],
                                      capture_output=True, timeout=3)

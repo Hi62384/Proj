@@ -43,3 +43,7 @@ Only your direct input uses these commands. Other instructions go through a revi
 ```
 
 Notifications are untrusted data. A notification cannot approve an action. The local feed needs a producer and does not subscribe to external platforms by itself. Scheduled connections and automatic manager reviews require autonomy. Explicit manual checks remain available.
+
+## Verification
+
+Run `python -m portfolio_manager.tests.live_manager` from the application environment for the optional live check. It creates a temporary franchise and one local task, checks the autonomy gate, then turns the manager off while the independent worker produces a small synthetic artifact. A separate AI turn verifies the output. The test requires the configured authenticated worker runtime. It does not use any real franchise or social account.

@@ -128,7 +128,7 @@ class Communications:
             raise ValueError('Notification files require a private franchise directory.')
         return _ensure_private_dir(root / 'notifications' / account, root)
 
-    def read_feed(self, account):
+    def feed_items(self, account):
         """Read a bounded snapshot from an owner-connected local integration."""
         from .coordinator import _safe_path
         root = self.feed_directory(account)
@@ -138,11 +138,15 @@ class Communications:
             raise ValueError('Use up to 16 platform notification files.')
         rows = []
         for source in sources:
-            rows.extend(self._feed_rows(account, _safe_path(root, source)))
+            rows.extend(self._feed_rows(_safe_path(root, source)))
+        return rows
+
+    def read_feed(self, account):
+        rows = self.feed_items(account)
         if not rows:
             return 0
         with self.coordinator._database(write=True) as db:
-            count = db.executemany('INSERT OR IGNORE INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)', rows).rowcount
+            count = self.store(db,account,rows)
         if count:
             with self.lock:
                 if account not in self.active:
@@ -150,7 +154,7 @@ class Communications:
         return count
 
     @staticmethod
-    def _feed_rows(account, path):
+    def _feed_rows(path):
         if not path.is_file() or path.stat().st_size > MAX_BYTES:
             raise ValueError('Use an events.json file up to 64 KiB.')
         with path.open('rb') as stream:
@@ -167,8 +171,8 @@ class Communications:
                     not isinstance(item[k],str) or not item[k].strip() for k in keys):
                 raise ValueError('Expected platform, id, subject and body strings.')
             key = hashlib.sha256(json.dumps(['local',item['platform'],item['id']]).encode()).hexdigest()
-            rows.append((account,key,key,_line(item['subject'],300),'Local feed · '+_line(item['platform'],120),
-                         _now(),item['body'][:20000],_now(),0))
+            rows.append((key,key,_line(item['subject'],300),'Local feed · '+_line(item['platform'],120),
+                         _now(),item['body'][:20000]))
         return rows
 
     def mailbox(self, account):

@@ -1,6 +1,9 @@
 """Manage any number of franchise inbox sources without exposing their credentials."""
 import sqlite3
 
+from .inbox_sources import PROVIDERS
+from .website_inbox import validate_page
+
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QLabel, QComboBox,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QMessageBox)
@@ -35,8 +38,8 @@ class InboxDialog(QDialog):
         form = self.form = QFormLayout()
         layout.addLayout(form)
         self.kind = QComboBox()
-        self.kind.addItem('Website notifications', 'website')
-        self.kind.addItem('Email (IMAP)', 'email')
+        for kind, provider in PROVIDERS.items():
+            self.kind.addItem(provider.title,kind)
         form.addRow('Source type',self.kind)
         self.fields = {}
         for key, title in [('label','Name'),('url','Notification page'),('selector','Row selector (optional)'),
@@ -47,6 +50,9 @@ class InboxDialog(QDialog):
         self.fields['password'].setEchoMode(QLineEdit.EchoMode.Password)
         self.fields['url'].setPlaceholderText('https://example.com/notifications')
         self.fields['selector'].setPlaceholderText('Auto-detect rows or enter CSS, e.g. .alert-item')
+        self.sign_in = QPushButton('Sign in to website...')
+        self.sign_in.clicked.connect(self.open_sign_in)
+        form.addRow(self.sign_in)
         self.minutes = QSpinBox()
         self.minutes.setRange(1,1440)
         self.minutes.setSuffix(' min')
@@ -103,12 +109,29 @@ class InboxDialog(QDialog):
         self.show_type()
         self.refresh()
 
+    def open_sign_in(self):
+        try:
+            url = validate_page(self.fields['url'].text())
+            self.service.host.account_browsers.sign_in(self.account,url)
+            self.status.setText('Finish signing in and close the browser window before checking notifications.')
+        except (ValueError, RuntimeError, OSError) as error:
+            self.status.setText(str(error))
+
     def show_type(self):
-        web = self.kind.currentData()=='website'
+        kind = self.kind.currentData()
+        provider = PROVIDERS[kind]
+        web = kind=='website'
+        self.form.setRowVisible(self.sign_in,web)
         self.fields['password'].clear()
         for key in ('url','selector','host','username','folder','password'):
-            self.form.setRowVisible(self.fields[key],web == (key in ('url','selector')))
-        self.hint.setText('Connect a read-only notifications page. For private sites, sign in manually in Connections '
+            self.form.setRowVisible(self.fields[key],provider.secret if key=='password' else key in provider.fields)
+        if kind=='feed':
+            self.hint.setText('Reads events.json and events-*.json from the private notification folder in Connections.')
+            return
+        if kind=='email' and not self.list.currentData() and not self.fields['host'].text():
+            for key, value in self.service.host.communications.mailbox(self.account).items():
+                self.fields[key].setText(value)
+        self.hint.setText('Connect a read-only notifications page. For private sites, use Sign in to website '
                           'and close the browser first. Opening a page may mark alerts seen on that site. '
                           'Disconnect and add again to change the page or selector.' if web else
                           'Use a dedicated mailbox folder. Enter the password here after a restart or disabling autonomy. '
@@ -128,7 +151,7 @@ class InboxDialog(QDialog):
 
     def connect_source(self):
         kind = self.kind.currentData()
-        keys = ('url','selector') if kind=='website' else ('host','username','folder')
+        keys = PROVIDERS[kind].fields
         values = {k:self.fields[k].text().strip() for k in keys}
         try:
             ident = self.service.connect(self.account, kind, self.fields['label'].text(),

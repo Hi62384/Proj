@@ -67,6 +67,9 @@ class WorkspaceWindowTests(unittest.TestCase):
                 dialog = InboxDialog(window, sources, account['id'])
                 dialog.fields['label'].setText('Channel alerts')
                 dialog.fields['url'].setText('https://example.org/notifications')
+                with patch.object(window.host.account_browsers,'sign_in') as sign_in:
+                    dialog.sign_in.click()
+                    sign_in.assert_called_once_with(account['id'],'https://example.org/notifications')
                 dialog.save.click()
                 self.assertEqual(len(sources.list(account['id'])),1)
                 dialog.buttons[1].click()

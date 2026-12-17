@@ -89,6 +89,41 @@ class InboxTests(unittest.TestCase):
             self.jobs.set_manager(self.account,True)
             self.assertFalse(self.jobs.tick())
 
+    def test_reenable_checks_every_active_source_and_preserves_reviews(self):
+        self.web()
+        self.sources.connect(self.account,'feed','Marketplace')
+        feed = self.inbox.feed_directory(self.account)/'events.json'
+        feed.write_text('[{"platform":"Shop","id":"42","subject":"Order","body":"Example"}]')
+        with patch.object(self.host.account_browsers,'notification_rows',return_value=[['','Alert 3m ago','']]) as check:
+            self.jobs.set_manager(self.account,True)
+            self.drain()
+            self.assertEqual(len(self.inbox.messages(self.account)),2)
+            for row in self.inbox.messages(self.account):
+                self.inbox.review(self.account,row['id'])
+            self.jobs.set_manager(self.account,False)
+            check.return_value = [['','Alert 5m ago','']]
+            self.jobs.set_manager(self.account,True)
+            self.drain()
+            self.assertEqual(check.call_count,2)
+            self.assertEqual(len(self.inbox.messages(self.account)),2)
+            self.assertFalse([r for r in self.jobs.notifications() if r['kind']=='Inbox'])
+
+    def test_disconnected_source_cannot_commit_pending_results(self):
+        self.jobs.set_manager(self.account,True)
+        ident = self.web()
+        read, release = Event(), Event()
+        def late(*args,**kwargs):
+            read.set()
+            release.wait(5)
+            return [['id','Should be ignored','']]
+        with patch.object(self.host.account_browsers,'notification_rows',side_effect=late):
+            self.jobs.tick()
+            self.assertTrue(read.wait(5))
+            self.sources.change(self.account,ident,'remove')
+            release.set()
+            self.drain()
+        self.assertFalse(self.inbox.messages(self.account))
+
     def test_failure_isolation_pause_and_remove(self):
         ident = self.web()
         other = self.host.income_accounts.create('N-demo','Second')

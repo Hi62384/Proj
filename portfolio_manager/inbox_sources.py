@@ -10,6 +10,59 @@ from .runner import SENSITIVE_TEXT
 from .research import _stopped
 
 
+class Website:
+    fields = ('url', 'selector')
+    title = 'Website notifications'
+    secret = False
+
+    @staticmethod
+    def validate(host, config, password):
+        config['url'] = validate_page(config['url'])
+        if len(config['selector']) > 300 or SENSITIVE_TEXT.search(config['selector']):
+            raise ValueError('Use a short CSS selector without secrets.')
+
+    @staticmethod
+    def read(host, account, config, label, stop, password):
+        rows = host.account_browsers.notification_rows(account, stop=stop, **config)
+        return list(messages(config['url'], label, rows))
+
+
+class Email:
+    fields = ('host', 'username', 'folder')
+    title = 'Email (IMAP)'
+    secret = True
+
+    @staticmethod
+    def validate(host, config, password):
+        host.communications.validate_mailbox(password=password, **config)
+        config['host'] = config['host'].lower()
+
+    @staticmethod
+    def read(host, account, config, label, stop, password):
+        if not password:
+            raise CheckProblem('Authorize this email for the session.')
+        rows = host.communications.fetcher(config['host'],config['username'],config['folder'],password,stop)
+        return [(key,thread,subject,label+' - '+sender,date,body)
+                for key,thread,subject,sender,date,body in rows]
+
+
+class LocalFeed:
+    fields = ()
+    title = 'Local notification feeds'
+    secret = False
+
+    @staticmethod
+    def validate(host, config, password):
+        pass
+
+    @staticmethod
+    def read(host, account, config, label, stop, password):
+        return host.communications.feed_items(account)
+
+
+PROVIDERS = {'website':Website, 'email':Email, 'feed':LocalFeed}
+
+
 class InboxSources:
     def __init__(self, scheduler):
         self.scheduler = scheduler
@@ -38,15 +91,10 @@ class InboxSources:
             raise ValueError('Choose an interval between 1 and 1440 minutes.')
         if self.coordinator.db_path.resolve().is_relative_to(self.coordinator.repo):
             raise ValueError('Inbox connections require private controller storage.')
-        if kind == 'website' and set(config)=={'url','selector'}:
-            config['url'] = validate_page(config['url'])
-            if len(config['selector'])>300 or SENSITIVE_TEXT.search(config['selector']):
-                raise ValueError('Use a short CSS selector without secrets.')
-        elif kind == 'email' and set(config)=={'host','username','folder'}:
-            self.host.communications.validate_mailbox(password=password, **config)
-            config['host'] = config['host'].lower()
-        else:
-            raise ValueError('Choose a website or email source.')
+        provider = PROVIDERS.get(kind)
+        if not provider or set(config) != set(provider.fields):
+            raise ValueError('Choose a supported source and supply its connection settings.')
+        provider.validate(self.host, config, password)
         payload = json.dumps(config, sort_keys=True)
         with self.scheduler.dispatch_lock:
             with self.coordinator._database(write=True) as db:
@@ -59,7 +107,7 @@ class InboxSources:
                 db.execute("""INSERT OR REPLACE INTO inbox_sources VALUES (?,?,?,?,?,?,1,0,'Ready')""",
                            (ident,account,kind,label,payload,minutes))
             self._cancel(account,ident)
-            if kind=='email':
+            if provider.secret:
                 self.secrets[ident] = password
         self.scheduler.wake.set()
         return ident
@@ -148,17 +196,8 @@ class InboxSources:
                 return 0
         try:
             config = json.loads(row['config'])
-            if row['kind']=='website':
-                rows = self.host.account_browsers.notification_rows(account,stop=stop,**config)
-                result = list(messages(config['url'],row['label'],rows))
-            elif row['kind']=='email':
-                if not password:
-                    raise CheckProblem('Authorize this email for the session.')
-                result = [(key,thread,subject,row['label']+' · '+sender,date,body)
-                          for key,thread,subject,sender,date,body in inbox.fetcher(
-                              config['host'],config['username'],config['folder'],password,stop)]
-            else:
-                raise CheckProblem('Unavailable source type.')
+            provider = PROVIDERS[row['kind']]
+            result = provider.read(self.host,account,config,row['label'],stop,password)
         except BrowserCapacity:
             delay = 60
             detail = 'Waiting for memory or a browser slot. Retrying in one minute.'

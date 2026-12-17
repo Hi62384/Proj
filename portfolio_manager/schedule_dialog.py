@@ -26,7 +26,11 @@ class ScheduleDialog(QDialog):
             title.setTextFormat(Qt.TextFormat.PlainText)
             layout.addRow(title)
         self.kind = QComboBox()
+        configured, _ = scheduler.settings(account)
         for key, label in SCHEDULE_TYPES.items():
+            # Older installations can still manage their original schedules.
+            if key in ('mail','feed') and key not in configured:
+                continue
             if key == 'content' and not scheduler.host.content_history.supports(account):
                 continue
             self.kind.addItem(label, key)

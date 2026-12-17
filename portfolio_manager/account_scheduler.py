@@ -99,6 +99,9 @@ class AccountScheduler:
                 status = db.execute('SELECT status FROM income_accounts WHERE id=?', (account,)).fetchone()
                 if not status or (enabled and status[0] not in ('active','planning')):
                     raise ValueError('Choose an active or planning franchise.')
+                if enabled and not db.execute('SELECT 1 FROM manager_settings WHERE account_id=? AND enabled',
+                                              (account,)).fetchone():
+                    db.execute('UPDATE inbox_sources SET due=0 WHERE account=? AND enabled', (account,))
                 db.execute("""INSERT INTO manager_settings(account_id,enabled,dispatch,instructions)
                     VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET enabled=excluded.enabled,
                     dispatch=excluded.dispatch,instructions=excluded.instructions""",
@@ -302,7 +305,7 @@ class AccountScheduler:
     def authorize_mail(self, account, password):
         mailbox = self.host.communications.mailbox(account)
         if not mailbox['host'] or not mailbox['username']:
-            raise ValueError('Use Check communications to set up the account mailbox first.')
+            raise ValueError('Use Check email once in Inbox to set up the original mailbox first.')
         if not isinstance(password, str) or not password or len(password) > 1024 or any(ord(char) < 32 for char in password):
             raise ValueError('Enter an IMAP password or app password.')
         with self.lock:

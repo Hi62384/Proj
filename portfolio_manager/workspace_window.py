@@ -518,10 +518,6 @@ class WorkspaceWindow(QMainWindow):
             dialog.deleteLater()
             self.communications_panel.refresh()
 
-    def _mail_settings(self):
-        self._open_detail_tab('communications')
-        self.communications_panel.check.click()
-
     def _open_feed(self):
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtCore import QUrl
@@ -1058,9 +1054,6 @@ class WorkspaceWindow(QMainWindow):
         self.feed = feed = QPushButton('Open notification feed folder…')
         feed.clicked.connect(self._open_feed)
         layouts['browser'].addWidget(feed)
-        self.connect_mail = connect_mail = QPushButton('Connect mailbox or check messages…')
-        connect_mail.clicked.connect(self._mail_settings)
-        layouts['browser'].addWidget(connect_mail)
         self.franchise_overview = QTextBrowser()
         self.franchise_overview.setAccessibleName('Franchise overview and retained outcomes')
         self.franchise_overview.setOpenExternalLinks(False)
@@ -1196,7 +1189,6 @@ class WorkspaceWindow(QMainWindow):
         self.franchise_overview.setVisible(bool(account))
         self.inbox_sources.setVisible(bool(account))
         self.feed.setVisible(bool(account))
-        self.connect_mail.setVisible(bool(account))
         self.manager_panel.select(account)
         self.franchise_status.setVisible(bool(account))
         self.project_summary.setVisible(bool(current))

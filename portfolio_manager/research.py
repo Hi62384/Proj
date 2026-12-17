@@ -344,6 +344,10 @@ class ResearchJobs:
                                 request['strategy'] = json.loads(prior[0]).get('strategy','')[:2000]
                             except (ValueError, AttributeError, TypeError):
                                 pass
+                        if db.execute("SELECT 1 FROM sqlite_master WHERE name='manager_strategy'").fetchone():
+                            current = db.execute('SELECT strategy FROM manager_strategy WHERE account=?',(account_id,)).fetchone()
+                            if current:
+                                request['strategy'] = current[0]
                     if manager and not SENSITIVE_TEXT.search(manager['instructions']):
                         request['standing_instructions'] = manager['instructions']
                         if creation_mode == 'none':
@@ -1211,6 +1215,14 @@ class ResearchJobs:
             with self.coordinator._database() as db:
                 count = db.execute('SELECT COUNT(*) FROM franchise_tasks WHERE account_id=? AND origin=?',
                                    (request['account_id'], ident)).fetchone()[0]
+            if data.get('strategy') and request.get('reviewed_evidence') is None:
+                with self.coordinator._database(write=True) as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='manager_strategy'").fetchone():
+                        db.execute("""INSERT OR REPLACE INTO manager_strategy
+                            SELECT r.account_id,r.id,?,r.started FROM account_schedule_runs r
+                            JOIN manager_settings m ON m.account_id=r.account_id
+                            WHERE r.id=? AND r.kind='manager' AND m.enabled AND r.account_id=?""",
+                            (data['strategy'],ident,request['account_id']))
             if opportunities:
                 # The same research operation becomes an approval-gated creation
                 # proposal. No child project/franchise exists before approval.
@@ -1255,5 +1267,33 @@ class ResearchJobs:
         _, plans = validate_discovery(self.repo, report, ident, request, opened, bound_account=bound_account)
         records = materialize_discovery(self.repo, accounts, plans, request,
                                         lambda: stop.is_set() or _stopped(self.coordinator))
+        if bound_account and request.get('owner_approved'):
+            self._queue_approved(ident, request, records)
         detail = ('Local records: ' + ', '.join(records)) if records else 'Discovery found no approved records to create.'
         self._update(ident, status='complete', detail=detail)
+
+    def _queue_approved(self, run, request, created):
+        """Only records created by this exact approval can enter automatic dispatch."""
+        from business_portfolio.tools.project_workflow import phase_of
+        from business_portfolio.tools.project_ownership import account_owner
+        account = request['account_id']
+        records, _ = self.coordinator._catalog()
+        with self.coordinator._database(write=True) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='manager_settings'").fetchone():
+                return
+            if not db.execute("SELECT 1 FROM manager_settings WHERE account_id=? AND adopt=1 AND enabled=1 AND dispatch=1",
+                              (account,)).fetchone():
+                return
+            for label in created:
+                ident = label.removesuffix(' (existing)')
+                row = records.get(ident)
+                if not row or account_owner(row,records)!=account or phase_of(row)!='working_phase_2':
+                    continue
+                history = row.get('phase_history') or []
+                if not history or history[-1].get('research_run_id')!=run:
+                    continue
+                priority = {'P1':1,'P2':2,'P3':3}.get(row.get('priority'),2)
+                db.execute("""INSERT OR IGNORE INTO managed_projects
+                    (project,account,priority,state,detail,budget,days,follow,phase)
+                    VALUES (?,?,?,'queued','Approved project',?,?,1,'working_phase_2')""",
+                    (ident,account,priority,request['budget'],request['days']))

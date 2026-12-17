@@ -1,12 +1,14 @@
 """Franchise-local controls. Saving a schedule and enabling autonomy are separate decisions."""
 import sqlite3
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget, QComboBox, QDialog, QFormLayout)
 
 
 class ManagerPanel(QWidget):
+    publishing = Signal(str)
+
     def __init__(self, scheduler, schedules, limits):
         super().__init__()
         self.limits = limits
@@ -24,13 +26,19 @@ class ManagerPanel(QWidget):
         queue.clicked.connect(self.projects)
         row.addWidget(queue)
         layout.addLayout(row)
+        publish = QPushButton('Publishing queue...')
+        publish.clicked.connect(lambda: self.publishing.emit(self.account))
+        layout.addWidget(publish)
         pause = QPushButton('Pause manager and workers')
         pause.clicked.connect(self.pause)
         layout.addWidget(pause)
         self.dispatch = QCheckBox('Auto-start managed work')
-        self.dispatch.setToolTip('Starts queued projects and manager-controlled local tasks when autonomy is on.')
+        self.dispatch.setToolTip('Starts queued projects and manager-controlled tasks (external delivery pauses for review) when autonomy is on.')
         layout.addWidget(self.dispatch)
-        hint = QLabel('Manager instructions are shared with Codex for public research. Review before enabling.')
+        self.adopt = QCheckBox('Queue new approved proposals')
+        self.adopt.setToolTip('Queue new projects approved here and follow verified phases, including release and marketing. External approval gates remain in force.')
+        layout.addWidget(self.adopt)
+        hint = QLabel('Manager instructions and reviewed strategy guide managed workers and public research in Codex. Review before enabling.')
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.instructions = QPlainTextEdit()
@@ -114,6 +122,7 @@ class ManagerPanel(QWidget):
             settings = self.scheduler.manager(account)
             self.enabled.setChecked(bool(settings['enabled']))
             self.dispatch.setChecked(bool(settings['dispatch']))
+            self.adopt.setChecked(bool(settings.get('adopt')))
             profile = self.scheduler.host.income_accounts.get(account)
             self.instructions.setPlainText(settings['instructions'] if 'account_id' in settings
                                            else (profile or {}).get('purpose', '')[:4000])
@@ -145,7 +154,7 @@ class ManagerPanel(QWidget):
             if not enabled and len(self.instructions.toPlainText()) > 4000:
                 self.instructions.setPlainText(self.scheduler.manager(self.account)['instructions'])
             self.scheduler.set_manager(self.account, enabled, dispatch=self.dispatch.isChecked(),
-                                       instructions=self.instructions.toPlainText())
+                                       instructions=self.instructions.toPlainText(), adopt=self.adopt.isChecked())
             if first:
                 self.scheduler.run_now(self.account, 'manager')
             self.describe()

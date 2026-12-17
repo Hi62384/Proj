@@ -1056,6 +1056,7 @@ class WorkspaceWindow(QMainWindow):
         from .manager_panel import ManagerPanel
         self.manager_panel = ManagerPanel(self.host.schedules, self._edit_schedules,
                                           lambda: (self.research_budget.text().strip(), int(self.project_days.text())))
+        self.manager_panel.publishing.connect(self._publishing_queue)
         layouts['progress'].addWidget(self.manager_panel)
         self.franchise_status = QTextBrowser()
         self.franchise_status.setOpenExternalLinks(True)
@@ -1083,6 +1084,7 @@ class WorkspaceWindow(QMainWindow):
             lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
             self._share_creation_context)
         self.creation_panel.manual.connect(self._create_direct)
+        self.creation_panel.plan_requested.connect(self._plan_workers)
         self.creation_panel.manage.connect(self._manager_instruction)
         layouts['create'].addWidget(self.creation_panel, 1)
         self.creation_panel.days.textChanged.connect(self.project_days.setText)
@@ -1232,6 +1234,10 @@ class WorkspaceWindow(QMainWindow):
             preferred = 'create' if subniche or category else 'progress' if account or current or task else 'overview'
             self._open_detail_tab(preferred)
 
+    def _plan_workers(self):
+        from .manager_commands import plan_dialog
+        plan_dialog(self)
+
     def _manager_instruction(self, selection, instructions, model, effort):
         try:
             from .manager_commands import command
@@ -1274,6 +1280,10 @@ class WorkspaceWindow(QMainWindow):
             return {}
         evidence = build_evidence(self.host, account)
         return self._review_management_evidence(evidence)
+
+    def _publishing_queue(self, account):
+        from .publishing_queue import show_queue
+        show_queue(self, account)
 
     def _open_delivery_browser(self, provider):
         try:

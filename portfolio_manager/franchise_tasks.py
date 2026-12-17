@@ -388,7 +388,7 @@ class FranchiseTasks:
             db.execute('UPDATE franchise_task_queue SET status=?,current_task=NULL,detail=?,updated_at=? WHERE account_id=?',
                        (status, sanitize(detail)[:600], now(), account))
 
-    def claim(self, account, ident=None, *, independent=False):
+    def claim(self, account, ident=None, *, independent=False, managed=False):
         with self.coordinator._database(write=True) as db:
             if not independent and not db.execute("SELECT 1 FROM franchise_task_queue WHERE account_id=? AND status='running'", (account,)).fetchone():
                 raise ValueError('Start the task queue first.')
@@ -400,6 +400,10 @@ class FranchiseTasks:
                 if not ident:
                     raise ValueError('Select an individual task.')
                 sql += " AND status!='running'"
+            if managed:
+                # Control can change while the worker thread is starting.
+                sql += (" AND status='queued' AND phase='work' AND EXISTS (SELECT 1 FROM task_control c"
+                        " WHERE c.task_id=franchise_tasks.id AND c.mode='Manager')")
             if ident is not None:
                 sql += ' AND id=?'
                 params.append(ident)
@@ -538,7 +542,7 @@ class FranchiseTaskRunner:
         self.active = {}
         self.closed = False
 
-    def start(self, account, *, independent=False, ident=None, instructions='', model='', effort='', attachments=()):
+    def start(self, account, *, independent=False, ident=None, instructions='', model='', effort='', attachments=(), managed=False):
         validate_model_settings(model, effort)
         attachments = prepare_attachments(self.tasks.coordinator, attachments)
         if attachments and ident is None:
@@ -560,7 +564,7 @@ class FranchiseTaskRunner:
             if not independent:
                 self.tasks.begin(account)
             stop = threading.Event()
-            thread = threading.Thread(target=self._run, args=(account, ident, instructions, model, effort, stop, attachments, independent),
+            thread = threading.Thread(target=self._run, args=(account, ident, instructions, model, effort, stop, attachments, independent, managed),
                                       daemon=True, name='franchise-tasks-' + account[-8:])
             self.active[key] = (thread, stop)
             try:
@@ -696,12 +700,12 @@ class FranchiseTaskRunner:
             raise ValueError('Independent verification did not read every exact deliverable.')
         return result
 
-    def _run(self, account, ident, instructions, model, effort, stop, attachments=(), independent=False):
+    def _run(self, account, ident, instructions, model, effort, stop, attachments=(), independent=False, managed=False):
         key = (account, ident) if independent else account
         task = None
         try:
             while not self._stopped(stop):
-                task = self.tasks.claim(account, ident, independent=independent)
+                task = self.tasks.claim(account, ident, independent=independent, managed=managed)
                 if task is None:
                     if not independent:
                         self.tasks.finish_queue(account, 'complete', 'No remaining tasks.')
@@ -754,6 +758,10 @@ class FranchiseTaskRunner:
                 self.tasks.activity(task, 'Verifying delivery and retaining files')
                 plan = json.loads(task['plan'])
                 if plan['delivery'] == 'external':
+                    if managed:
+                        self.tasks.release(task, 'blocked', 'Verified files ready. Review the publishing queue before delivery.')
+                        task = None
+                        return
                     target = plan.get('delivery_target')
                     if not target or not self.delivery_verifier:
                         raise ValueError('External delivery needs an approved target and independently verified result. Configure the target in Work.')

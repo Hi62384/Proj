@@ -132,10 +132,25 @@ class Communications:
         """Read a bounded snapshot from an owner-connected local integration."""
         from .coordinator import _safe_path
         root = self.feed_directory(account)
-        source = root / 'events.json'
-        if not source.exists():
+        sources = sorted(p for p in root.iterdir() if re.fullmatch(
+            r'events(?:-[a-z0-9_-]{1,48})?\.json', p.name))
+        if len(sources) > 16:
+            raise ValueError('Use up to 16 platform notification files.')
+        rows = []
+        for source in sources:
+            rows.extend(self._feed_rows(account, _safe_path(root, source)))
+        if not rows:
             return 0
-        path = _safe_path(root, source)
+        with self.coordinator._database(write=True) as db:
+            count = db.executemany('INSERT OR IGNORE INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)', rows).rowcount
+        if count:
+            with self.lock:
+                if account not in self.active:
+                    self.results[account] = ('complete', f'{count} new platform notifications at {_now()}')
+        return count
+
+    @staticmethod
+    def _feed_rows(account, path):
         if not path.is_file() or path.stat().st_size > MAX_BYTES:
             raise ValueError('Use an events.json file up to 64 KiB.')
         with path.open('rb') as stream:
@@ -154,13 +169,7 @@ class Communications:
             key = hashlib.sha256(json.dumps(['local',item['platform'],item['id']]).encode()).hexdigest()
             rows.append((account,key,key,_line(item['subject'],300),'Local feed · '+_line(item['platform'],120),
                          _now(),item['body'][:20000],_now(),0))
-        with self.coordinator._database(write=True) as db:
-            count = db.executemany('INSERT OR IGNORE INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)', rows).rowcount
-        if count:
-            with self.lock:
-                if account not in self.active:
-                    self.results[account] = ('complete', f'{count} new platform notifications at {_now()}')
-        return count
+        return rows
 
     def mailbox(self, account):
         with self.coordinator._database() as db:

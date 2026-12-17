@@ -45,7 +45,7 @@ class AccountScheduleTests(unittest.TestCase):
             start.assert_not_called()
             self.host.franchise_tasks.control(ident, 'Manager', 1)
             self.scheduler.tick()
-            start.assert_called_once_with(self.account, independent=True, ident=ident)
+            start.assert_called_once_with(self.account, independent=True, ident=ident, managed=True)
             self.scheduler.set_manager(self.account, False)
             self.scheduler.tick()
             self.assertEqual(start.call_count, 1)
@@ -165,6 +165,7 @@ class AccountScheduleTests(unittest.TestCase):
         self.scheduler.tick()
         self.assertEqual(self._settings('manager')[1]['status'],'complete')
         _wait(lambda: not self.host.franchise_tasks.list(self.account))
+        self.assertIn('Prioritize short scripts', self.scheduler.guidance(self.account))
         self.assertEqual(stages,['1a','1b','work','verify'])
         completed, = self.host.franchise_tasks.list(self.account,completed=True)
         self.assertEqual(json.loads(completed['plan'])['priority'],1)
@@ -173,6 +174,81 @@ class AccountScheduleTests(unittest.TestCase):
             self.scheduler.tick()
             self.assertIn('Prioritize short scripts',next_review.call_args.kwargs['instructions'])
         self.assertEqual(self.host.franchise_tasks.list(self.account,completed=True)[0]['status'],'absorbed')
+
+    def test_plan_is_scoped_and_does_not_execute(self):
+        from portfolio_manager.manager_commands import interpret, roster
+        self.host.franchise_tasks.create(self.selection, 'Draft script', 7)
+        rows = roster(self.scheduler, self.account)
+        with patch.object(self.host.research, 'private_draft_turn') as turn:
+            turn.return_value = dict(kind='result', summary='[["queue",0]]')
+            self.assertEqual(interpret(self.host, 'Manage my script', rows, Event()), [('queue', rows[0])])
+            for bad in ('[]','[["send",0]]','[["start",1]]','[["start",false]]','[["queue",0],["start",0]]'):
+                turn.return_value = dict(kind='result', summary=bad)
+                with self.assertRaises(ValueError):
+                    interpret(self.host, 'Manage my script', rows, Event())
+        self.assertEqual(self.host.franchise_tasks.list_all()[0]['mode'],'Owner')
+
+    def test_queue_approved_only_matching_run(self):
+        row = dict(id='DEMO-001',account_id=self.account,workflow_version=3,project_phase='working_phase_2',
+                   phase_history=[dict(research_run_id='fixture')])
+        request = dict(account_id=self.account,budget='0',days=7)
+        queue = self.host.research._queue_approved
+        with patch.object(self.host.coordinator,'_catalog',return_value=({'DEMO-001':row},[])):
+            self.scheduler.set_manager(self.account,True,dispatch=True)
+            queue('fixture',request,['DEMO-001'])
+            self.scheduler.set_manager(self.account,True,dispatch=True,adopt=True)
+            queue('unrelated',request,['DEMO-001'])
+            self.assertFalse(self.scheduler.project_queue(self.account))
+            queue('fixture',request,['DEMO-001'])
+            queue('fixture',request,['DEMO-001'])
+            item, = self.scheduler.project_queue(self.account).values()
+            self.assertEqual((item['follow'],item['state'],item['days']),(1,'queued',7))
+
+    def test_external_auto_preparation_and_stale_delivery(self):
+        from portfolio_manager.publishing_queue import stage
+        tasks = self.host.franchise_tasks
+        target = dict(mode='public',platform='Example',host='example.org',criteria='Published report')
+        plan = dict(title='Article', description='Write article', acceptance=['Complete article'],
+                    outputs=['deliverables/article.md'],delivery='external',delivery_target=target)
+        ident, = tasks.import_report(self.account,'owner',json.dumps(dict(tasks=[plan],report='Review')),7)
+        tasks.control(ident,'Manager',1)
+        path = tasks.folder(self.account,ident)/'deliverables/article.md'
+        def turn(task,step,*args):
+            if step=='work':
+                path.parent.mkdir(exist_ok=True)
+                path.write_text('Done')
+                return dict(kind='result',summary='Saved')
+            return dict(kind='result',summary=json.dumps(dict(verdict='GO',checked=plan['acceptance'],report='Verified')))
+        self.host.task_runner.turn = turn
+        self.scheduler.set_manager(self.account,True,dispatch=True)
+        with patch.object(self.host.task_runner,'delivery_verifier') as verifier:
+            self.scheduler.tick()
+            _wait(lambda: tasks.get(self.account,ident)['status']=='blocked')
+            self.scheduler.tick()
+            verifier.assert_not_called()
+        label, provider = stage(self.host,self.account)[0]
+        self.assertIn('example.org',label)
+        self.assertEqual(provider()['target'],target)
+        path.write_text('Changed')
+        with self.assertRaises(ValueError):
+            provider()
+        self.assertIsNone(stage(self.host,self.account)[0][1])
+
+    def test_changed_task_control_cancels_pending_claim(self):
+        tasks = self.host.franchise_tasks
+        ident = tasks.create(self.selection, 'Draft', 5)
+        tasks.control(ident, 'Manager', 1)
+        tasks.control(ident, 'Owner', 1)
+        self.assertIsNone(tasks.claim(self.account,ident,independent=True,managed=True))
+        self.assertEqual(tasks.get(self.account,ident)['status'],'queued')
+
+    def test_multiple_feed_sources(self):
+        inbox = self.host.communications
+        folder = inbox.feed_directory(self.account)
+        for name in ['youtube','tiktok']:
+            (folder/f'events-{name}.json').write_text(json.dumps([dict(platform=name,id='1',subject='New',body='News')]))
+        self.assertEqual(inbox.read_feed(self.account),2)
+        self.assertEqual(inbox.read_feed(self.account),0)
 
     def test_owner_commands_are_scoped(self):
         from portfolio_manager.manager_commands import command

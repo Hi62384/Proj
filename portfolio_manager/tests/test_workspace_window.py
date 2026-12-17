@@ -72,6 +72,18 @@ class WorkspaceWindowTests(unittest.TestCase):
                 panel.send.click()
                 task, = window.host.franchise_tasks.list(account['id'])
                 self.assertEqual(json.loads(task['plan'])['delivery'],'external')
+                from PySide6.QtWidgets import QMessageBox
+                panel.tabs.setCurrentIndex(0)
+                self.assertFalse(panel.plan.isHidden())
+                panel.message.setPlainText('Queue the upload task')
+                ok = QMessageBox.StandardButton.Ok
+                with patch.object(window.host.research,'private_draft_turn',
+                                  return_value=dict(kind='result',summary='[["queue",0]]')), patch.object(
+                        QMessageBox, 'exec', side_effect=[ok,QMessageBox.StandardButton.Cancel,ok,ok]):
+                    panel.plan.click()
+                    self.assertEqual(window.host.franchise_tasks.list_all()[0]['mode'],'Owner')
+                    panel.plan.click()
+                    self.assertEqual(window.host.franchise_tasks.list_all()[0]['mode'],'Manager',panel.status.text())
                 panel.tabs.setCurrentIndex(2)
                 panel.message.setPlainText('Owls\nDemonstrate silent flight')
                 panel.direct.click()

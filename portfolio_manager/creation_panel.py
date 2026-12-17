@@ -16,6 +16,7 @@ from .research import MAX_CREATION_ATTEMPTS
 
 class CreationPanel(QWidget):
     manual = Signal(str, str)
+    plan_requested = Signal()
     manage = Signal(str, str, str, str)
 
     def __init__(self, research, settings, share_context):
@@ -47,6 +48,9 @@ class CreationPanel(QWidget):
         self.next_decision.setToolTip('Try “status report”, “pause task TITLE”, “prioritize project ID” or “queue project ID”. Other requests start a management review.')
         self.next_decision.clicked.connect(self._next)
         row.addWidget(self.next_decision)
+        self.plan = QPushButton('Plan worker changes...')
+        self.plan.clicked.connect(lambda: self.plan_requested.emit())
+        row.addWidget(self.plan)
         layout.addLayout(row)
         settings_row = QGridLayout()
         initial = settings()
@@ -151,6 +155,7 @@ class CreationPanel(QWidget):
             self.status.clear()
             self.transcript.clear()
         self.next_decision.setVisible(False)
+        self.plan.hide()
         self.refresh()
 
     def refresh(self):
@@ -166,6 +171,7 @@ class CreationPanel(QWidget):
         self.tabs.setEnabled(self.send.isEnabled())
         self._mode_changed()
         self.next_decision.setEnabled(self.send.isEnabled())
+        self.plan.setEnabled(self.send.isEnabled())
         self.approve.setVisible(bool(self.pending))
         self.reject.setVisible(bool(self.pending))
         self.revise.setVisible(bool(self.pending))
@@ -200,6 +206,7 @@ class CreationPanel(QWidget):
     def _mode_changed(self, *_):
         if hasattr(self, 'message'):
             self.next_decision.setVisible(self.mode() == 'none' and bool(account_selection_id(self.selection)))
+            self.plan.setVisible(not self.next_decision.isHidden())
             task = self.mode() == 'task'
             self.output.setVisible(task)
             self.external.setVisible(task and bool(account_selection_id(self.selection)))

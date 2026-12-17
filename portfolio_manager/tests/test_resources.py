@@ -24,7 +24,9 @@ class ResourceTests(unittest.TestCase):
         repo = root / 'repo'
         self.selection = _record(repo, 'FAKE-001').relative_to(repo).as_posix()
         self.coordinator = Coordinator(repo, root / 'state' / 'coordinator.sqlite3')
-        self.resources = ResourceLimits(self.coordinator)
+        # Keep concurrency tests independent of unrelated programs on the host.
+        # The memory admission test below uses its own variable probe.
+        self.resources = ResourceLimits(self.coordinator, memory_probe=lambda: (8192, 4096))
 
     def test_waiting_turn_can_cancel_and_limits_survive_reconnect(self):
         limits = self.resources

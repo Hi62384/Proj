@@ -64,6 +64,9 @@ class AccountScheduler:
                           WHERE status='starting' OR (status='running' AND kind NOT IN ('research','manager'))""",
                        ('The controller closed during this occurrence.',))
 
+        from .inbox_sources import InboxSources
+        self.sources = InboxSources(self)
+
     def notifications(self):
         """Local read model. Never connect to remote accounts to populate it."""
         with self.coordinator._database() as db:
@@ -107,6 +110,7 @@ class AccountScheduler:
                 running = db.execute("""SELECT id,kind FROM account_schedule_runs
                     WHERE account_id=? AND status='running'""", (account,)).fetchall()
             if not enabled:
+                self.sources.stop(account)
                 self.social.forget(account)
                 for run in running:
                     if run['kind'] in ('research','manager'):
@@ -480,9 +484,11 @@ class AccountScheduler:
                     self._finish(run, status, detail, inform=status == 'failed' or (
                         status == 'complete' and not detail.startswith('0 ')), disable=status == 'failed')
         with self.dispatch_lock:
+            checking = False
             if not self.closed.is_set() and not _stopped(self.coordinator):
+                checking = self.sources.tick(now)
                 self._manage(now)
-            return self._dispatch_due(now, rows)
+            return self._dispatch_due(now, rows) or checking
 
     def _dispatch_due(self, now, rows):
         run = self._start_due(now)
@@ -514,12 +520,14 @@ class AccountScheduler:
             self.wake.wait(3 if active else 30)
 
     def forget_mail(self):
+        self.sources.stop()
         self.social.forget()
         with self.lock:
             self.mail.clear()
 
     def close(self):
         self.closed.set()
+        self.sources.close()
         self.social.pool.shutdown(wait=False, cancel_futures=True)
         self.forget_mail()
         self.wake.set()

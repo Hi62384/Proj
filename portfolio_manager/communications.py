@@ -177,7 +177,7 @@ class Communications:
                              (account,)).fetchone()
         return dict(row) if row else {'host': '', 'username': '', 'folder': 'INBOX'}
 
-    def check(self, account, host, username, folder, password):
+    def validate_mailbox(self, host, username, folder, password):
         if _stopped(self.coordinator):
             raise ValueError('Resume Portfolio Manager before checking communications.')
         if self.coordinator.db_path.resolve().is_relative_to(self.coordinator.repo):
@@ -190,6 +190,9 @@ class Communications:
             raise ValueError('Enter a folder name without quotes or control characters.')
         if not password or len(password) > 1024 or any(ord(char) < 32 for char in password):
             raise ValueError('Enter the provider-supported IMAP password or app password.')
+
+    def check(self, account, host, username, folder, password):
+        self.validate_mailbox(host, username, folder, password)
         with self.lock:
             if self.closed or account in self.active:
                 raise ValueError('This account already has a check running or the controller has closed.')
@@ -212,11 +215,8 @@ class Communications:
             messages = self.fetcher(host, username, folder, password, stop)
             if stop.is_set() or _stopped(self.coordinator):
                 raise InterruptedError()
-            added = 0
             with self.coordinator._database(write=True) as db:
-                for message in messages:
-                    added += db.execute("""INSERT OR IGNORE INTO income_messages
-                                           VALUES (?,?,?,?,?,?,?,?,0)""", (account, *message, _now())).rowcount
+                added = self.store(db, account, messages)
             outcome = ('complete', f'{added} new messages saved for review.')
         except InterruptedError:
             outcome = ('interrupted', 'Communication check stopped.')
@@ -228,6 +228,11 @@ class Communications:
                 self.results[account] = outcome
                 self.active.pop(account, None)
         return outcome
+
+    @staticmethod
+    def store(db, account, messages):
+        return db.executemany("INSERT OR IGNORE INTO income_messages VALUES (?,?,?,?,?,?,?,?,0)",
+                              [(account, *message, _now()) for message in messages]).rowcount
 
     def status(self, account):
         with self.lock:

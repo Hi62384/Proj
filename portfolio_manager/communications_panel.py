@@ -21,7 +21,9 @@ class CommunicationsPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         actions = QVBoxLayout()
         layout.addLayout(actions)
-        self.check = QPushButton('Check communications')
+        self.sources = QPushButton('Inbox sources...')
+        actions.addWidget(self.sources)
+        self.check = QPushButton('Check email once')
         self.check.clicked.connect(self._check)
         actions.addWidget(self.check)
         self.toggle = QPushButton('Review messages')
@@ -93,7 +95,7 @@ class CommunicationsPanel(QWidget):
         with QSignalBlocker(self.messages):
             self.messages.clear()
             for index, message in enumerate(rows):
-                self.messages.addItem(('New · ' if not message['reviewed'] else '') + message['subject'], message)
+                self.messages.addItem(('New · ' if not message['reviewed'] else '') + message['sender'][:75] + ' - ' + message['subject'], message)
                 if previous and previous['id'] == message['id']:
                     self.messages.setCurrentIndex(index)
         self._preview()

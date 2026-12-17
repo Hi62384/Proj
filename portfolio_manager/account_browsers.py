@@ -406,6 +406,24 @@ class AccountBrowsers:
         origin(url)
         return url
 
+    def notification_rows(self, account, url, selector, stop):
+        """Reserve an idle profile for a single check. Never navigate an owner's open page."""
+        from .website_inbox import validate_page
+        url = validate_page(url)
+        return self._submit(account, dict(operation='notifications', selector=selector, stop=stop), url=url).result()
+
+    @staticmethod
+    def _notifications(session, command, url):
+        from .website_inbox import read_rows
+        try:
+            if command['stop'].is_set():
+                raise InterruptedError()
+            AccountBrowsers._take_profile(session)
+            session.permissions.origins = {origin(url)}
+            return read_rows(session.browser, url, command['selector'], command['stop'])
+        finally:
+            AccountBrowsers._close_session(session)
+
     def navigate(self, account, url):
         url = self._url(url)
         return self._submit(account, {'operation': 'navigate', 'url': url}, url=url)
@@ -577,7 +595,11 @@ class AccountBrowsers:
             session = self._sessions.get(account)
             if isinstance(account, str) and account.startswith('project-') and not self._valid_profile(account):
                 raise ValueError('The standalone project delivery scope is no longer active.')
+            checking = command and command['operation'] == 'notifications'
             if session is not None:
+                if checking:
+                    from .website_inbox import ProfileBusy
+                    raise ProfileBusy()
                 if agent_token is not None and self.agent_share_token(account) != agent_token:
                     raise ValueError('This account browser is no longer shared with its project worker.')
                 if session.closing is not None:
@@ -594,12 +616,20 @@ class AccountBrowsers:
                 if not self._valid_profile(account):
                     raise ValueError('Select an active delivery project or ongoing account to open its browser.')
                 limits = self.resources.snapshot() if self.resources else {}
+                if checking and (limits.get('memory_pressure') or
+                                 len(self._sessions) >= limits.get('effective_browsers', self.maximum)):
+                    from .website_inbox import BrowserCapacity
+                    raise BrowserCapacity()
                 if limits.get('memory_pressure'):
                     raise ValueError('Available host RAM is below the configured floor. Close unused applications or adjust resource limits.')
                 maximum = limits.get('effective_browsers', self.maximum)
                 if len(self._sessions) >= maximum:
                     raise ValueError(f'The account browser limit is {maximum}. Close an account browser to free a slot.')
                 session = self._sessions[account] = self._new_session(account, manual=manual)
+            if checking:
+                session.action = session.executor.submit(self._notifications, session, command, url)
+                session.closing = session.action
+                return session.action
             if session.action is not None and not session.action.done():
                 raise ValueError('This account browser is busy.')
             if manual:

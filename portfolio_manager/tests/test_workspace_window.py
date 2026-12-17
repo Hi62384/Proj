@@ -58,6 +58,28 @@ class WorkspaceWindowTests(unittest.TestCase):
                 panel.direct.click()
                 account, = window.host.income_accounts.list(child['id'])
                 self.assertFalse(window.manager_panel.enabled.isChecked())
+                from portfolio_manager.inbox_dialog import InboxDialog
+                with patch.object(InboxDialog,'exec',return_value=0) as show:
+                    window.inbox_sources.click()
+                    window.communications_panel.sources.click()
+                    self.assertEqual(show.call_count,2)
+                sources = window.host.schedules.sources
+                dialog = InboxDialog(window, sources, account['id'])
+                dialog.fields['label'].setText('Channel alerts')
+                dialog.fields['url'].setText('https://example.org/notifications')
+                dialog.save.click()
+                self.assertEqual(len(sources.list(account['id'])),1)
+                dialog.buttons[1].click()
+                self.assertFalse(sources.list(account['id'])[0]['enabled'])
+                dialog.list.setCurrentIndex(0)
+                dialog.kind.setCurrentIndex(1)
+                for key, value in dict(label='Orders',host='imap.example.org',username='owner',
+                                       password='fixture').items():
+                    dialog.fields[key].setText(value)
+                dialog.save.click()
+                self.assertEqual(len(sources.list(account['id'])),2)
+                self.assertFalse(dialog.fields['password'].text())
+                dialog.deleteLater()
                 self.assertIn('Produce bird videos',window.manager_panel.instructions.toPlainText())
                 panel.message.setPlainText('Prioritize owl videos')
                 with patch.object(window, '_share_creation_context', return_value={}), patch.object(

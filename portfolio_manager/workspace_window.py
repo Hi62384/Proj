@@ -509,6 +509,15 @@ class WorkspaceWindow(QMainWindow):
         self.sync()
         self._sync.start()
 
+    def _inbox_sources(self):
+        from .inbox_dialog import InboxDialog
+        account = account_selection_id(self.workspace_state['selection'])
+        if account:
+            dialog = InboxDialog(self, self.host.schedules.sources, account, self.account_browser_panel.url.text())
+            dialog.exec()
+            dialog.deleteLater()
+            self.communications_panel.refresh()
+
     def _mail_settings(self):
         self._open_detail_tab('communications')
         self.communications_panel.check.click()
@@ -1042,6 +1051,10 @@ class WorkspaceWindow(QMainWindow):
             self._detail_pages[key] = page
             layouts[key] = layout
             self.detail_tabs.addTab(page, title)
+        self.inbox_sources = QPushButton('Inbox sources...')
+        self.inbox_sources.clicked.connect(self._inbox_sources)
+        layouts['browser'].addWidget(self.inbox_sources)
+        self.communications_panel.sources.clicked.connect(self._inbox_sources)
         self.feed = feed = QPushButton('Open notification feed folder…')
         feed.clicked.connect(self._open_feed)
         layouts['browser'].addWidget(feed)
@@ -1181,6 +1194,7 @@ class WorkspaceWindow(QMainWindow):
         self.open_record_folder.setVisible(bool(account or current or private or task or finished))
         self.record_tools.setVisible(bool(account or current or private))
         self.franchise_overview.setVisible(bool(account))
+        self.inbox_sources.setVisible(bool(account))
         self.feed.setVisible(bool(account))
         self.connect_mail.setVisible(bool(account))
         self.manager_panel.select(account)

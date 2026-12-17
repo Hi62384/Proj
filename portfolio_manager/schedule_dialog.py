@@ -75,6 +75,7 @@ class ScheduleDialog(QDialog):
             'performance': 'Save a private snapshot of this account’s financial ledger.',
             'content': 'Save a private snapshot of the latest measured results and observed monetization status.',
             'research': 'Uses Codex for public research and independent review. Findings are saved for the owner.',
+            'feed': 'Reads events.json in the private folder from Connections. No external actions.',
             'mail': 'Checks the saved mailbox while Portfolio Manager runs. Authorize again after restarting the app.',
         }[kind])
         due = setting.get('next_due')

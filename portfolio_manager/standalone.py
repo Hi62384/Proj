@@ -183,7 +183,7 @@ class PortfolioDesktop(QObject):
         self.show_workspace({key: value for key, value in workspace.items() if key != 'reconnect_key'})
 
     def show_schedule_notice(self):
-        message = 'Open Scheduled reviews on the account to see the result.'
+        message = 'Open Notifications in the Portfolio Manager menu to review recent events.'
         if self.tray is not None:
             self.tray.showMessage('Portfolio Manager scheduled work', message)
         for window in self.windows.values():

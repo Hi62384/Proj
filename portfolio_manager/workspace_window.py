@@ -473,6 +473,7 @@ class WorkspaceWindow(QMainWindow):
         self.finances_action.toggled.connect(self._show_finances)
         menu.addAction('Browse files', lambda: self._change_view('files'))
         menu.addAction('Show project tree', lambda: self._change_view('projects'))
+        menu.addAction('Notifications…', self._notifications)
         menu.addAction('Resource limits…', self._edit_resources)
         menu.addAction('Graphical worker…', self._open_graphical_worker)
         self._worker_stop_all = on_stop_all
@@ -507,6 +508,26 @@ class WorkspaceWindow(QMainWindow):
         self.apply_workspace(workspace)
         self.sync()
         self._sync.start()
+
+    def _mail_settings(self):
+        self._open_detail_tab('communications')
+        self.communications_panel.check.click()
+
+    def _open_feed(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        try:
+            account = account_selection_id(self.workspace_state['selection'])
+            if account:
+                folder = self.host.communications.feed_directory(account)
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        except (ValueError, OSError) as error:
+            self.notice.setText(str(error))
+            self.notice.show()
+
+    def _notifications(self):
+        from .manager_panel import notifications
+        notifications(self)
 
     def _show_worker_manager(self, visible):
         if visible:
@@ -1021,6 +1042,12 @@ class WorkspaceWindow(QMainWindow):
             self._detail_pages[key] = page
             layouts[key] = layout
             self.detail_tabs.addTab(page, title)
+        self.feed = feed = QPushButton('Open notification feed folder…')
+        feed.clicked.connect(self._open_feed)
+        layouts['browser'].addWidget(feed)
+        self.connect_mail = connect_mail = QPushButton('Connect mailbox or check messages…')
+        connect_mail.clicked.connect(self._mail_settings)
+        layouts['browser'].addWidget(connect_mail)
         self.franchise_overview = QTextBrowser()
         self.franchise_overview.setAccessibleName('Franchise overview and retained outcomes')
         self.franchise_overview.setOpenExternalLinks(False)
@@ -1055,6 +1082,8 @@ class WorkspaceWindow(QMainWindow):
             self.host.research,
             lambda: dict(budget=self.research_budget.text().strip(), days=int(self.project_days.text().strip())),
             self._share_creation_context)
+        self.creation_panel.manual.connect(self._create_direct)
+        self.creation_panel.manage.connect(self._manager_instruction)
         layouts['create'].addWidget(self.creation_panel, 1)
         self.creation_panel.days.textChanged.connect(self.project_days.setText)
         self.creation_panel.budget.textChanged.connect(self.research_budget.setText)
@@ -1122,8 +1151,8 @@ class WorkspaceWindow(QMainWindow):
             previous = self._tool_tab
             self._tool_tab = None
             self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[previous]), False)
-        if current in (self._detail_pages['chat'], self._detail_pages['create']):
-            self.host.research.model_catalog.refresh()
+        # Transient tab changes during selection must not launch a background
+        # model discovery process. ModelPicker has an explicit Refresh action.
         if current is self._detail_pages['chat']:
             if not self.task_panel.task:
                 self.conversation_panel.toggle.setChecked(True)
@@ -1144,11 +1173,14 @@ class WorkspaceWindow(QMainWindow):
                         ('/completed_projects/' in selection and selection.endswith('.json')))
         files = self._tree_mode == 'files'
         archive = self._tree_mode == 'history' and selection.endswith('.md')
-        blank = not (account or current or private or task or subniche or finished or files or archive)
+        category = self._tree_mode == 'projects' and any(row[0] == selection and row[6] is None for row in self._niche_entries)
+        blank = not (account or current or private or task or subniche or category or finished or files or archive)
         self.record_header.setVisible(not blank)
         self.open_record_folder.setVisible(bool(account or current or private or task or finished))
         self.record_tools.setVisible(bool(account or current or private))
         self.franchise_overview.setVisible(bool(account))
+        self.feed.setVisible(bool(account))
+        self.connect_mail.setVisible(bool(account))
         self.manager_panel.select(account)
         self.franchise_status.setVisible(bool(account))
         self.project_summary.setVisible(bool(current))
@@ -1178,12 +1210,13 @@ class WorkspaceWindow(QMainWindow):
         if not files and (current or account or task or subniche or blank):
             self.preview.hide()
         create = subniche or bool(account) or active
-        self.creation_panel.set_scope(selection if create else None)
+        talk_only = bool(category or task)
+        self.creation_panel.set_scope(selection if create or talk_only else None, talk_only=talk_only)
         availability = {
             'progress': bool(account or current or task),
             'overview': bool(account or current or private or task or finished or files or archive),
             'chat': active or bool(private) or bool(account) or bool(task),
-            'create': create,
+            'create': create or talk_only,
             'research': False, 'communications': bool(account), 'browser': bool(account), 'organize': False,
         }
         tool = getattr(self, '_tool_tab', None)
@@ -1196,8 +1229,16 @@ class WorkspaceWindow(QMainWindow):
             self.detail_tabs.setTabVisible(self.detail_tabs.indexOf(self._detail_pages[key]), visible)
         index = self.detail_tabs.currentIndex()
         if not blank and (index < 0 or not self.detail_tabs.isTabVisible(index)):
-            preferred = 'create' if subniche else 'progress' if account or current or task else 'overview'
+            preferred = 'create' if subniche or category else 'progress' if account or current or task else 'overview'
             self._open_detail_tab(preferred)
+
+    def _manager_instruction(self, selection, instructions, model, effort):
+        try:
+            if self._manage_franchise_tasks(selection, instructions, model, effort):
+                self.creation_panel.composer.clear()
+                self._open_detail_tab('chat')
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+            self.creation_panel.status.setText(str(error))
 
     def _manage_franchise_tasks(self, selection, instructions, model, effort):
         if selection != self.workspace_state['selection']:
@@ -1216,6 +1257,7 @@ class WorkspaceWindow(QMainWindow):
             instructions=instructions, budget=self.research_budget.text().strip(),
             days=int(self.project_days.text().strip()), review_only=True,
             reviewed_evidence=evidence, report_kind='franchise_tasks', model_choice=model, effort=effort)
+        return True
 
     def _share_creation_context(self, selection):
         from .management_evidence import build_evidence
@@ -2114,7 +2156,7 @@ class WorkspaceWindow(QMainWindow):
         self._tool_tab = None
         self._refresh_detail_workspace()
         if not self.detail_tabs.isHidden():
-            preferred = ('create' if self._is_subniche(selection) and self._tree_mode == 'projects'
+            preferred = ('create' if any(row[0] == selection for row in self._niche_entries) and self._tree_mode == 'projects'
                          else 'progress' if account_selection_id(selection) or task_selection_id(selection) or self._current_project(selection)
                          else 'overview')
             self._open_detail_tab(preferred)
@@ -3543,10 +3585,21 @@ class WorkspaceWindow(QMainWindow):
             dialog.accept()
             self._refresh_integrated_research()
 
-    def _new_income_account(self):
+    def _create_direct(self, kind, text):
+        selection = self.workspace_state['selection']
+        if self.creation_panel.selection != selection:
+            return
+        title = text.splitlines()[0].strip()
+        if kind == 'franchise':
+            self._new_income_account(direct=(title, text))
+        elif kind == 'project':
+            self._new_project(nested=bool(self._current_project(selection)),
+                              for_account=bool(account_selection_id(selection)), direct=(title, text))
+
+    def _new_income_account(self, *, direct=None):
         from .project_management import _niche
         selection = self.workspace_state['selection']
-        title = self.creation_name.text().strip()
+        title = direct[0] if direct else self.creation_name.text().strip()
         if not title:
             title, accepted = QInputDialog.getText(self, 'Create Franchise', 'Franchise name:')
             if not accepted or self.workspace_state['selection'] != selection:
@@ -3576,10 +3629,12 @@ class WorkspaceWindow(QMainWindow):
                 if not niche.get('parent'):
                     raise ValueError('Choose a subniche to create a franchise.')
                 niche_id = niche['id']
-            ident = self.host.income_accounts.create(niche_id, title, self.creation_idea.toPlainText(),
+            ident = self.host.income_accounts.create(niche_id, title, direct[1] if direct else self.creation_idea.toPlainText(),
                                                     parent_id=parent_id)
             self._sync_account_tree()
-            if parent_id:
+            if direct:
+                self.creation_panel.composer.clear()
+            if parent_id or direct:
                 self.select(ident.replace('-', ':', 1))
             else:
                 self._refresh_income_accounts(selection)
@@ -3602,7 +3657,7 @@ class WorkspaceWindow(QMainWindow):
             self.notice.setText(str(error)[:400])
             self.notice.show()
 
-    def _new_project(self, *, nested=False, for_account=False):
+    def _new_project(self, *, nested=False, for_account=False, direct=None):
         """Schedule the expensive index rebuild without freezing the GUI."""
         if self._project_creation is not None:
             return  # Ignore repeated clicks while the first creation is running.
@@ -3617,7 +3672,7 @@ class WorkspaceWindow(QMainWindow):
             niche = next((row[0] for row in self._niche_entries if account and row[4] == account['niche_id']), '')
         if not self._selected_niche(niche) or not self._is_subniche(niche):
             return
-        account_id = self.account_choice.currentData() if for_account else None
+        account_id = (selected_account or self.account_choice.currentData()) if for_account else None
         if for_account and account_id is None:
             return
         self.new_project.setEnabled(False)
@@ -3628,6 +3683,8 @@ class WorkspaceWindow(QMainWindow):
                 options['title'] = self.creation_name.text().strip()
             if self.creation_idea.toPlainText().strip():
                 options['instructions'] = self.creation_idea.toPlainText()
+            if direct:
+                options.update(title=direct[0], instructions=direct[1])
             if account_id is not None:
                 options['account_id'] = account_id
             if nested or for_account:

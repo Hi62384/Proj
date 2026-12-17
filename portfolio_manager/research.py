@@ -281,7 +281,19 @@ class ResearchJobs:
         from .accounts import Accounts
         account_id = account_selection_id(selection)
         parent_project = None
-        if account_id:
+        discussion = {}
+        from .franchise_tasks import selection_id, FranchiseTasks
+        task_id = selection_id(selection)
+        if task_id:
+            if creation_mode != 'none':
+                raise ValueError('Tasks support discussion only.')
+            task = FranchiseTasks(self.coordinator).by_id(task_id)
+            if not task:
+                raise ValueError('The task is unavailable.')
+            discussion = dict(title=task['title'], objective=json.loads(task['plan'])['description'],
+                              status=task['status'], phase=task['phase'], due=task['due_date'])
+            niche_selection = None
+        elif account_id:
             account = Accounts(self.coordinator).get(account_id)
             if not account:
                 raise ValueError('The selected franchise is unavailable.')
@@ -297,12 +309,16 @@ class ResearchJobs:
             if project_phase(meta) == 'complete' or meta.get('privacy') != 'public':
                 raise ValueError('Select an active public parent project.')
             parent_project = meta['id']
+            discussion = {k: meta.get(k) for k in ('title','project_phase','next_action','work_state')}
             niche_selection = 'business_portfolio/niches/' + meta['niche_path']
         else:
             niche_selection = selection
-        folder, niche = _niche(self.repo, niche_selection)
-        if not account_id and not parent_project:
-            if not niche.get('parent'):
+        if task_id:
+            niche = {'path':'task'}
+        else:
+            folder, niche = _niche(self.repo, niche_selection)
+        if not task_id and not account_id and not parent_project:
+            if not niche.get('parent') and creation_mode != 'none':
                 raise ValueError('Choose a subniche for creation research.')
             selection = folder.relative_to(self.repo).as_posix()
         if creation_mode == 'none' and not instructions.strip() and not attachments:
@@ -312,8 +328,20 @@ class ResearchJobs:
                        attempt_limit=attempts, instructions=instructions.strip(), niche=niche['path'],
                        model_choice=model_choice, effort=effort,
                        model=income_model({'niche_path': niche['path']}))
+        if creation_mode == 'none' and discussion:
+            request['discussion'] = discussion
         if account_id:
             request['account_id'] = account_id
+            with self.coordinator._database() as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='manager_settings'").fetchone():
+                    manager = db.execute('SELECT * FROM manager_settings WHERE account_id=?',(account_id,)).fetchone()
+                    if manager and not SENSITIVE_TEXT.search(manager['instructions']):
+                        request['standing_instructions'] = manager['instructions']
+                        if creation_mode == 'none':
+                            request['discussion'] = dict(autonomous=bool(manager['enabled']),
+                                dispatch=bool(manager['dispatch']), tasks=[dict(row) for row in db.execute(
+                                    "SELECT status,count(*) AS count FROM franchise_tasks WHERE account_id=? GROUP BY status",
+                                    (account_id,))])
         if parent_project:
             request['parent_project'] = parent_project
         if reviewed_evidence is not None:
@@ -626,6 +654,8 @@ class ResearchJobs:
                     'No external action is authorized.\n\n' + json.dumps(context, ensure_ascii=False))
         if request.get('creation_mode') == 'none':
             context = dict(selected_niche=request['niche'], owner_instructions=request['instructions'],
+                           selected_record=request.get('discussion', {}),
+                           standing_instructions=request.get('standing_instructions',''),
                            creation_history=request.get('history', []),
                            selected_parent_project=request.get('parent_project'),
                            planning_budget_cad=request['budget'], project_day_limit=request['days'])
@@ -662,6 +692,7 @@ class ResearchJobs:
             )
             if request.get('approval_required'):
                 context['creation_history'] = request.get('history', [])
+                context['standing_instructions'] = request.get('standing_instructions','')
                 rejected = request.get('rejected_attempts', [])
                 context['previous_rejected_attempts'] = _retry_context(rejected)
                 context['rejected_attempt_count'] = len(rejected)

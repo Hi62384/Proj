@@ -88,6 +88,7 @@ class AccountScheduleTests(unittest.TestCase):
             self.assertEqual(start.call_count, 1)
             self.assertEqual(start.call_args.kwargs['report_kind'], 'franchise_tasks')
             self.assertNotIn('reviewed_evidence', start.call_args.kwargs)
+            self.assertIn('Inbox', [item['kind'] for item in self.scheduler.notifications()])
             self.scheduler.tick()
             self.assertEqual(start.call_count, 1)
 
@@ -113,6 +114,59 @@ class AccountScheduleTests(unittest.TestCase):
         finally:
             release.set()
             runner.close()
+
+    def test_feed_off_by_default_and_deduplicated(self):
+        inbox = self.host.communications
+        feed = inbox.feed_directory(self.account) / 'events.json'
+        feed.write_text(json.dumps([dict(id='01',platform='Example',subject='Update',body='Message')]))
+        self.scheduler.configure(self.account,'feed',hours=1,enabled=True)
+        self.scheduler.set_manager(self.account,False)
+        self.now += 3601
+        self.scheduler.tick()
+        self.assertEqual(inbox.messages(self.account),[])
+        self.scheduler.set_manager(self.account,True)
+        self.scheduler.tick()
+        self.now += 3601
+        self.scheduler.tick()
+        self.assertEqual(len(inbox.messages(self.account)),1)
+
+    def test_franchise_pause_stops_workers_but_normal_disable_does_not(self):
+        with patch.object(self.host.task_runner, 'stop') as stop:
+            self.scheduler.set_manager(self.account, False)
+            stop.assert_not_called()
+            self.scheduler.pause_franchise(self.account)
+            stop.assert_called_once_with(self.account)
+
+    def test_autonomous_review_to_verified_local_task(self):
+        stages = []
+        def research(ident, stage, prompt, stop, emit, save):
+            url = 'https://example.test/' + stage
+            emit('RESEARCH_SOURCE_OPENED', url)
+            stages.append(stage)
+            task = dict(title='Script', description='Write script', acceptance=['Script exists'],
+                        outputs=['deliverables/script.md'], deadline_days=2, delivery='local')
+            return dict(kind='result', summary=json.dumps(dict(report='Reviewed ' + url, tasks=[task])))
+        def worker(task, stage, *args):
+            stages.append(stage)
+            if stage == 'work':
+                folder = self.host.franchise_tasks.folder(self.account,task['id'])/'deliverables'
+                folder.mkdir(exist_ok=True)
+                (folder/'script.md').write_text('Test script')
+                return dict(kind='result',summary='Prepared')
+            return dict(kind='result',summary=json.dumps(dict(verdict='GO',checked=['Script exists'],report='Verified')))
+        self.host.research.turn = research
+        self.host.task_runner.turn = worker
+        self.scheduler.set_manager(self.account, True, dispatch=True)
+        self.scheduler.configure(self.account,'manager',hours=24,enabled=True)
+        self.scheduler.run_now(self.account,'manager')
+        with patch.object(self.host.research,'_prompt',return_value='Fixture'):
+            self.scheduler.tick()
+            _wait(lambda: self.host.research.latest(self.selection)['status'] not in ('running','queued'))
+        self.scheduler.tick()
+        self.assertEqual(self._settings('manager')[1]['status'],'complete')
+        _wait(lambda: not self.host.franchise_tasks.list(self.account))
+        self.assertEqual(stages,['1a','1b','work','verify'])
+        self.assertEqual(self.host.franchise_tasks.list(self.account,completed=True)[0]['status'],'absorbed')
 
     def _settings(self, kind):
         configured, recent = self.scheduler.settings(self.account)

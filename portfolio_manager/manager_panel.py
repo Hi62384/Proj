@@ -24,9 +24,15 @@ class ManagerPanel(QWidget):
         queue.clicked.connect(self.projects)
         row.addWidget(queue)
         layout.addLayout(row)
+        pause = QPushButton('Pause manager and workers')
+        pause.clicked.connect(self.pause)
+        layout.addWidget(pause)
         self.dispatch = QCheckBox('Auto-start managed work')
         self.dispatch.setToolTip('Starts queued projects and manager-controlled local tasks when autonomy is on.')
         layout.addWidget(self.dispatch)
+        hint = QLabel('Manager instructions are shared with Codex for public research. Review before enabling.')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self.instructions = QPlainTextEdit()
         self.instructions.setPlaceholderText('Standing instructions for public research. Keep private details out.')
         self.instructions.setMaximumHeight(85)
@@ -39,6 +45,14 @@ class ManagerPanel(QWidget):
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
         self.hide()
+
+    def pause(self):
+        try:
+            self.scheduler.pause_franchise(self.account)
+            self.info.setText('Stop requested for this manager, its tasks and its public project workers.')
+        except (OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+            self.info.setText(str(error))
+        self.enabled.setChecked(bool(self.scheduler.manager(self.account)['enabled']))
 
     def projects(self):
         account = self.account
@@ -94,7 +108,9 @@ class ManagerPanel(QWidget):
             settings = self.scheduler.manager(account)
             self.enabled.setChecked(bool(settings['enabled']))
             self.dispatch.setChecked(bool(settings['dispatch']))
-            self.instructions.setPlainText(settings['instructions'])
+            profile = self.scheduler.host.income_accounts.get(account)
+            self.instructions.setPlainText(settings['instructions'] if 'account_id' in settings
+                                           else (profile or {}).get('purpose', '')[:4000])
             self.describe()
 
     def describe(self):
@@ -130,3 +146,48 @@ class ManagerPanel(QWidget):
         except (ValueError, sqlite3.Error) as error:
             self.enabled.setChecked(bool(self.scheduler.manager(self.account)['enabled']))
             self.info.setText(str(error))
+
+
+def notifications(window):
+    from PySide6.QtWidgets import QListWidget
+    dialog = QDialog(window)
+    dialog.setWindowTitle('Notifications')
+    dialog.resize(650, 440)
+    layout = QVBoxLayout(dialog)
+    items = QListWidget()
+    items.setWordWrap(True)
+    items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    layout.addWidget(items)
+    rows = window.host.schedules.notifications()
+    for row in rows:
+        title = row['franchise'] or 'Task'
+        kind = 'Completed' if row['kind']=='absorbed' else row['kind']
+        items.addItem(f"{title} · {kind} · {row['stamp']}\n{row['detail']}")
+    if not rows:
+        items.addItem('No recent events.')
+    button = QPushButton('Open item')
+    button.setEnabled(bool(rows))
+    layout.addWidget(button)
+    items.setCurrentRow(0)
+
+    def jump():
+        if not rows or items.currentRow() < 0:
+            return
+        row = rows[items.currentRow()]
+        if row['task'] and row['kind'] != 'absorbed':
+            selection = 'franchise-task:' + row['task']
+        elif row['account']:
+            selection = row['account'].replace('-', ':', 1)
+        else:
+            folder = window.host.franchise_tasks.folder(row['account_id'], row['task'])
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+            return
+        dialog.accept()
+        if window.select(selection) and row['kind'] == 'Inbox':
+            window._open_detail_tab('communications')
+
+    button.clicked.connect(jump)
+    items.itemActivated.connect(jump)
+    dialog.exec()

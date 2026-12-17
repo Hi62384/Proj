@@ -1,8 +1,8 @@
 """The same persistent proposal conversation for every eligible parent."""
 import sqlite3
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTabBar,
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QTabBar,
                                QVBoxLayout, QWidget)
 
 from .theme import primary, danger
@@ -15,6 +15,9 @@ from .research import MAX_CREATION_ATTEMPTS
 
 
 class CreationPanel(QWidget):
+    manual = Signal(str, str)
+    manage = Signal(str, str, str, str)
+
     def __init__(self, research, settings, share_context):
         super().__init__()
         self.research = research
@@ -35,16 +38,12 @@ class CreationPanel(QWidget):
         self.output = QLineEdit('deliverables/result.md')
         self.output.setToolTip('Expected local output file. Use the Work tab to start the worker.')
         row.addWidget(self.output)
-        self.creation_type = QComboBox()
-        self.creation_type.setAccessibleName('Creation type')
-        for label, value in [('Project', 'project'), ('Franchise', 'franchise'), ('Talk', 'none'), ('Task', 'task')]:
-            self.creation_type.addItem(label, value)
-        self.creation_type.currentIndexChanged.connect(self._mode_changed)
-        self.creation_type.hide()
-        self.tabs.currentChanged.connect(lambda index: self.creation_type.setCurrentIndex((2,3,0,1)[index]))
-        self.creation_type.setCurrentIndex(2)
+        self.external = QCheckBox('Require verified external delivery')
+        row.addWidget(self.external)
+        self.tabs.currentChanged.connect(self._mode_changed)
+        self.tabs.setAccessibleName('Creation type')
         self.output.hide()
-        self.next_decision = QPushButton('Next Decision')
+        self.next_decision = QPushButton('Send instructions to manager')
         self.next_decision.clicked.connect(self._next)
         row.addWidget(self.next_decision)
         layout.addLayout(row)
@@ -124,14 +123,23 @@ class CreationPanel(QWidget):
         for index, button in enumerate((self.send, self.approve, self.revise, self.reject,
                                         self.resume, self.stop)):
             actions.addWidget(button, index // 2, index % 2)
-        actions.addWidget(self.full_report, 3, 0, 1, 2)
+        self.direct = QPushButton('Create directly')
+        self.direct.clicked.connect(self._manual)
+        actions.addWidget(self.direct, 3, 0, 1, 2)
+        actions.addWidget(self.full_report, 4, 0, 1, 2)
         layout.addLayout(actions)
         self.set_scope(None)
 
-    def set_scope(self, selection):
+    def set_scope(self, selection, *, talk_only=False):
+        if talk_only or selection != self.selection:
+            self.tabs.setCurrentIndex(0)
+        for i in range(1, 4):
+            self.tabs.setTabVisible(i, not talk_only)
         if selection != self.selection:
             if self.selection:
                 self.drafts[self.selection] = (self.message.toPlainText(), self.composer.entries())
+            self.external.setChecked(False)
+            self.output.setText('deliverables/result.md')
             self.selection = selection
             self.model_picker.set_scope(selection)
             self.pending = None
@@ -142,9 +150,6 @@ class CreationPanel(QWidget):
             self.status.clear()
             self.transcript.clear()
         self.next_decision.setVisible(False)
-        nested = bool(account_selection_id(selection) or (selection and selection.endswith('.md')))
-        self.creation_type.setItemText(0, 'Subproject' if nested else 'Project')
-        self.creation_type.setItemText(1, 'Subfranchise' if nested else 'Franchise')
         self.refresh()
 
     def refresh(self):
@@ -157,7 +162,6 @@ class CreationPanel(QWidget):
         self.pending = (latest['id'] if latest and latest['status'] == 'awaiting approval' else None)
         applying = bool(latest and latest['stage'] == 'apply' and latest['status'] in {'interrupted', 'failed'})
         self.send.setEnabled(bool(self.selection) and not active and not self.pending and not applying)
-        self.creation_type.setEnabled(self.send.isEnabled())
         self.tabs.setEnabled(self.send.isEnabled())
         self._mode_changed()
         self.next_decision.setEnabled(self.send.isEnabled())
@@ -182,20 +186,39 @@ class CreationPanel(QWidget):
             chunks.append(('Codex activity', latest['progress'], False))
         self.transcript.render_messages(chunks)
 
+    def mode(self):
+        return ('none', 'task', 'project', 'franchise')[self.tabs.currentIndex()]
+
+    def _manual(self):
+        text = self.message.toPlainText().strip()
+        if not text or self.composer.entries():
+            self.status.setText('Enter a title on the first line, then optional instructions. Direct creation accepts text only.')
+            return
+        self.manual.emit(self.mode(), text)
+
     def _mode_changed(self, *_):
         if hasattr(self, 'message'):
-            task = self.creation_type.currentData() == 'task'
+            self.next_decision.setVisible(self.mode() == 'none' and bool(account_selection_id(self.selection)))
+            task = self.mode() == 'task'
             self.output.setVisible(task)
-            self.send.setText('Create task' if task else 'Send')
+            self.external.setVisible(task and bool(account_selection_id(self.selection)))
+            direct = self.mode() in ('franchise','project')
+            self.direct.setVisible(direct)
+            self.direct.setEnabled(self.send.isEnabled())
+            self.direct.setText('Create ' + self.mode() + ' directly')
+            self.send.setText('Create task' if task else 'Research first' if direct else 'Send')
             if task:
                 self.message.setPlaceholderText('Describe one objective and what will count as done. First line becomes the title.')
                 return
-            self.message.setPlaceholderText('Ask a question or discuss an idea.' if self.creation_type.currentData() == 'none'
-                                            else 'Describe an idea, or leave blank to discover opportunities.')
+            self.message.setPlaceholderText('Ask a question or discuss an idea.' if self.mode() == 'none'
+                                            else 'First line is the name. Add instructions below, or leave blank for research.')
 
     def _next(self):
-        self._submit('Analyze this franchise, review its work and alternatives, and recommend the best next '
-                     'decision for sustainable growth. Propose child projects or franchises only when justified.')
+        if self.composer.entries():
+            self.status.setText('For manager instructions, use text and the reviewed franchise context.')
+            return
+        self.manage.emit(self.selection, self.message.toPlainText(), self.model.currentData() or '',
+                         self.effort.currentData() or '')
 
     def _send(self):
         self._submit(self.message.toPlainText(), use_attachments=True)
@@ -205,21 +228,23 @@ class CreationPanel(QWidget):
         attachments = self.composer.entries() if use_attachments else []
         if attachments and not instructions.strip():
             instructions = 'Review the attached materials and evaluate what to create.'
-        if not selection or (self.creation_type.currentData() == 'none' and not instructions.strip() and not attachments):
+        if not selection or (self.mode() == 'none' and not instructions.strip() and not attachments):
             self.status.setText('Choose a workspace and enter a message for discussion.')
             return
         try:
             settings = self.settings()
-            if self.creation_type.currentData() == 'task':
+            if self.mode() == 'task':
                 if attachments:
                     raise ValueError('Share attachments directly with the worker after creating the task.')
                 from .franchise_tasks import FranchiseTasks
-                FranchiseTasks(self.research.coordinator).create(selection, instructions, settings['days'], self.output.text().strip())
+                FranchiseTasks(self.research.coordinator).create(
+                    selection, instructions, settings['days'], self.output.text().strip(),
+                    external=self.external.isChecked())
                 self.composer.clear()
                 self.status.setText('Task created. Select it in the tree to start its worker.')
                 return
             settings.update(model_choice=self.model.currentData() or "", effort=self.effort.currentData(),
-                            creation_mode=mode or self.creation_type.currentData(), max_attempts=self.attempts.value())
+                            creation_mode=mode or self.mode(), max_attempts=self.attempts.value())
             if account_selection_id(selection):
                 reviewed = self.share_context(selection)
                 if reviewed is None or self.selection != selection:

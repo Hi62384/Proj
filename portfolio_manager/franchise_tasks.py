@@ -106,13 +106,15 @@ class FranchiseTasks:
                 task_id TEXT PRIMARY KEY REFERENCES franchise_tasks(id),
                 mode TEXT NOT NULL, priority INTEGER NOT NULL)""")
 
-    def create(self, selection, instructions, days, output='deliverables/result.md'):
+    def create(self, selection, instructions, days, output='deliverables/result.md', *, external=False):
         from .workspace import account_selection_id
         from .project_management import _niche
         from .project_lifecycle import record_path, project_phase
         from business_portfolio.tools.build_browser import parse_project
         description = clean(instructions, 12000)
         account = account_selection_id(selection)
+        if external and not account:
+            raise ValueError('External delivery requires a franchise connection.')
         if not account:
             if selection.endswith('.md'):
                 path = record_path(self.coordinator.repo, selection)
@@ -130,7 +132,7 @@ class FranchiseTasks:
                            ('scope-' + uuid4().hex, parent, niche_id))
                 account = db.execute('SELECT id FROM task_scopes WHERE parent=?', (parent,)).fetchone()[0]
         plan = dict(title=description.splitlines()[0][:160], description=description,
-                    acceptance=[description[:990]], outputs=[output], delivery='local')
+                    acceptance=[description[:990]], outputs=[output], delivery='external' if external else 'local')
         ids = self.import_report(account, 'owner', json.dumps(dict(report='Owner task', tasks=[plan])), days)
         if not ids:
             raise ValueError('A task with this title already exists here.')
@@ -520,7 +522,7 @@ class FranchiseTasks:
 
 
 class FranchiseTaskRunner:
-    """Sequential task execution and independent review using restricted Codex."""
+    """Independent task workers and a mutually exclusive sequential batch mode."""
     def __init__(self, tasks, *, resources=None, turn=None, delivery_verifier=None, verifier=None, finances=None):
         self.delivery_verifier = delivery_verifier
         self.verifier = verifier

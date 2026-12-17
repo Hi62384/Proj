@@ -1,5 +1,7 @@
 # Portfolio Manager workflow
 
+See [Managers, workers and inboxes](PORTFOLIO_MANAGERS.md) for the Create tabs, autonomous mode, worker controls and notification setup.
+
 ## Start Portfolio Manager on Windows
 
 Run [Setup_Portfolio_Manager.cmd](../Setup_Portfolio_Manager.cmd) once to install dependencies and Chromium. Open [Start_Portfolio_Manager.cmd](../Start_Portfolio_Manager.cmd) to launch the standalone host. The project explorer, research, account browser, worker manager, and existing Portfolio Manager chat tools use the local controller.

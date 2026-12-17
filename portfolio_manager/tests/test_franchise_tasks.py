@@ -28,6 +28,25 @@ class FranchiseTaskTests(unittest.TestCase):
             acceptance=['Provide the actual summary'], outputs=['deliverables/summary.md'],
             deadline_days=due, delivery=delivery)]))
 
+    def test_prior_foreign_keys_migrate_with_history(self):
+        root = Path(self.tmp.name)
+        coordinator = Coordinator(self.coordinator.repo, root/'legacy'/'state.sqlite')
+        account = Accounts(coordinator).create('N-demo','Original')
+        with self.coordinator._database() as original, coordinator._database(write=True) as db:
+            for table in ('franchise_tasks','franchise_task_queue','franchise_task_turns'):
+                sql = original.execute("SELECT sql FROM sqlite_master WHERE name=?", (table,)).fetchone()[0]
+                db.execute(sql.replace('account_id TEXT NOT NULL,','account_id TEXT NOT NULL REFERENCES income_accounts(id),')
+                              .replace('account_id TEXT PRIMARY KEY,','account_id TEXT PRIMARY KEY REFERENCES income_accounts(id),'))
+            ident = 'a'*32
+            db.execute("""INSERT INTO franchise_tasks
+                (id,account_id,title,title_key,plan,due_date,created_at,origin,phase,status,updated_at)
+                VALUES (?,?,'Task','task','{}','2030-01-01','now','x','work','queued','now')""",(ident,account))
+            db.execute("INSERT INTO franchise_task_turns VALUES ('turn',?,'work','','','x','result','now')",(ident,))
+        migrated = FranchiseTasks(coordinator)
+        self.assertEqual(migrated.history(account,ident)[0]['response'],'result')
+        with coordinator._database() as db:
+            self.assertEqual(list(db.execute('PRAGMA foreign_key_check')),[])
+
     def test_dedup_due_order_and_recovery(self):
         first, = self.tasks.import_report(self.account, 'r1', self.report(due=3), 21)
         second, = self.tasks.import_report(self.account, 'r2', self.report('Earlier', due=1), 21)

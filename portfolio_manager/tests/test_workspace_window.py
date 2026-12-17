@@ -41,6 +41,47 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_direct_create_and_manager_defaults(self):
+        from portfolio_manager.project_management import create_niche
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-098')
+            self._copy_templates(repo)
+            child = create_niche(repo, 'business_portfolio/niches/demo', 'Birds')
+            window = self._open_window(repo, root / 'state')
+            try:
+                self.assertTrue(window.select(child['path']))
+                panel = window.creation_panel
+                panel.tabs.setCurrentIndex(3)
+                panel.message.setPlainText('Bird World\nProduce bird videos')
+                panel.direct.click()
+                account, = window.host.income_accounts.list(child['id'])
+                self.assertFalse(window.manager_panel.enabled.isChecked())
+                self.assertIn('Produce bird videos',window.manager_panel.instructions.toPlainText())
+                panel.message.setPlainText('Prioritize owl videos')
+                with patch.object(window, '_share_creation_context', return_value={}), patch.object(
+                        window.host.research, 'start_account') as start:
+                    panel.next_decision.click()
+                    self.assertEqual(start.call_args.kwargs['instructions'],'Prioritize owl videos')
+                    self.assertEqual(start.call_args.kwargs['report_kind'],'franchise_tasks')
+                    self.assertFalse(window.host.schedules.manager(account['id'])['enabled'])
+                panel.tabs.setCurrentIndex(1)
+                panel.message.setPlainText('Verify upload')
+                panel.external.setChecked(True)
+                panel.send.click()
+                task, = window.host.franchise_tasks.list(account['id'])
+                self.assertEqual(json.loads(task['plan'])['delivery'],'external')
+                panel.tabs.setCurrentIndex(2)
+                panel.message.setPlainText('Owls\nDemonstrate silent flight')
+                panel.direct.click()
+                window._project_creation[1].result(timeout=10)
+                window.sync()
+                meta = window._current_project()[2]
+                self.assertEqual((meta['account_id'],meta['title']),(account['id'],'Owls'))
+            finally:
+                window._test_close()
+
     def test_create_task_under_project(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -2176,7 +2217,8 @@ class WorkspaceWindowTests(unittest.TestCase):
             self.assertEqual(item.parent().child(0).data(0, ROLE), selection)
             tabs = [window.detail_tabs.tabText(i) for i in range(window.detail_tabs.count())
                     if window.detail_tabs.isTabVisible(i)]
-            self.assertEqual(tabs, ['Progress', 'Overview', 'Work'])
+            self.assertEqual(tabs, ['Progress', 'Overview', 'Work', 'Create'])
+            self.assertFalse(window.creation_panel.tabs.isTabVisible(1))
             self.assertIn('Check earlier', window.task_overview.toPlainText())
             self.assertEqual(window.task_panel.task['id'], earlier)
             self.assertEqual(record_folder(window.host, selection), tasks.folder(account, earlier))

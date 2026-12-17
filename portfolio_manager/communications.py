@@ -5,6 +5,7 @@ from email import policy
 from email.parser import BytesParser
 import hashlib
 import imaplib
+import json
 import re
 import ssl
 import threading
@@ -119,6 +120,47 @@ class Communications:
                 latest_message TEXT NOT NULL, updated_at TEXT NOT NULL,
                 PRIMARY KEY(account_id,thread_key)
             )""")
+
+    def feed_directory(self, account):
+        from .runner import _ensure_private_dir
+        root = self.coordinator.db_path.parent
+        if root.resolve().is_relative_to(self.coordinator.repo) or not re.fullmatch(r'account-[a-f0-9]{32}', account):
+            raise ValueError('Notification files require a private franchise directory.')
+        return _ensure_private_dir(root / 'notifications' / account, root)
+
+    def read_feed(self, account):
+        """Read a bounded snapshot from an owner-connected local integration."""
+        from .coordinator import _safe_path
+        root = self.feed_directory(account)
+        source = root / 'events.json'
+        if not source.exists():
+            return 0
+        path = _safe_path(root, source)
+        if not path.is_file() or path.stat().st_size > MAX_BYTES:
+            raise ValueError('Use an events.json file up to 64 KiB.')
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise ValueError('Notification file exceeds 64 KiB.')
+        events = json.loads(raw)
+        if not isinstance(events, list) or len(events) > 100:
+            raise ValueError('Provide up to 100 notification objects.')
+        rows = []
+        for item in events:
+            keys = {'platform','id','subject','body'}
+            if not isinstance(item,dict) or set(item)!=keys or any(
+                    not isinstance(item[k],str) or not item[k].strip() for k in keys):
+                raise ValueError('Expected platform, id, subject and body strings.')
+            key = hashlib.sha256(json.dumps(['local',item['platform'],item['id']]).encode()).hexdigest()
+            rows.append((account,key,key,_line(item['subject'],300),'Local feed · '+_line(item['platform'],120),
+                         _now(),item['body'][:20000],_now(),0))
+        with self.coordinator._database(write=True) as db:
+            count = db.executemany('INSERT OR IGNORE INTO income_messages VALUES (?,?,?,?,?,?,?,?,?)', rows).rowcount
+        if count:
+            with self.lock:
+                if account not in self.active:
+                    self.results[account] = ('complete', f'{count} new platform notifications at {_now()}')
+        return count
 
     def mailbox(self, account):
         with self.coordinator._database() as db:

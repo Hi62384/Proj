@@ -134,7 +134,7 @@ class TaskPanel(QWidget):
                 chunks.append(('Codex · ' + row['stage'].title(), row['response'], True))
         if self.task['checkpoint']:
             chunks.append(('Checkpoint', self.task['checkpoint'], False))
-        if running and queue.get('current_task') == ident:
+        if self.task['status'] == 'running':
             progress = self.host.task_runner.activity_snapshot(ident)
             if progress.get('progress') or progress.get('activity'):
                 chunks.append(('Codex · ' + progress.get('stage','work').title(),

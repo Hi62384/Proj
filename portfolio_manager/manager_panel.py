@@ -69,26 +69,32 @@ class ManagerPanel(QWidget):
             priority.addItems(['High', 'Normal', 'Low'])
             priority.setCurrentIndex(1)
             layout.addRow('Priority', priority)
+            follow = QCheckBox('Continue after verified phase changes')
+            layout.addRow(follow)
+            warning = QLabel('Following phases may start release and marketing workers. Existing approval requirements apply.')
+            warning.setWordWrap(True)
+            layout.addRow(warning)
             status = QLabel()
             status.setTextFormat(Qt.TextFormat.PlainText)
             status.setWordWrap(True)
             layout.addRow(status)
             def update():
                 item = self.scheduler.project_queue(account).get(choice.currentData())
+                follow.setChecked(bool(item and item['follow']))
                 status.setText(item['state'] + ' · ' + item['detail'] if item else 'Owner controlled')
                 priority.setCurrentIndex(item['priority'] - 1 if item else 1)
             def change(queue):
                 try:
                     if queue:
                         self.scheduler.queue_project(account, choice.currentData(), priority.currentIndex()+1,
-                                                     *self.limits())
+                                                     *self.limits(), follow=follow.isChecked())
                     else:
                         self.scheduler.dequeue(choice.currentData())
                     update()
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     status.setText(str(exc))
             choice.currentIndexChanged.connect(update)
-            for title, add in [('Queue next worker run', True), ('Remove from queue', False)]:
+            for title, add in [('Queue project', True), ('Remove from queue', False)]:
                 button = QPushButton(title)
                 button.setEnabled(bool(projects))
                 button.clicked.connect(lambda checked=False, add=add: change(add))

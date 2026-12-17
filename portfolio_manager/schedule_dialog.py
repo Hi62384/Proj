@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QPushButton, QSpinBox)
 
 from .account_scheduler import SCHEDULE_TYPES
+from .social_checks import ENDPOINTS
 from .finances import EFFORT, EVENTS, SUMMARY, format_amount
 
 
@@ -69,12 +70,15 @@ class ScheduleDialog(QDialog):
         setting, result = schedules.get(kind, {}), recent.get(kind, {})
         self.hours.setValue(setting.get('hours', 168))
         self.enabled.setChecked(bool(setting.get('enabled')))
-        self.authorize.setVisible(kind == 'mail')
+        self.authorize.setVisible(kind == 'mail' or kind in ENDPOINTS)
+        self.authorize.setText('Authorize platform for this session…' if kind in ENDPOINTS else 'Authorize mailbox for this session…')
         self.hint.setText({
             'manager': 'Research next steps and generate verified task plans. Larger proposals still require approval.',
             'performance': 'Save a private snapshot of this account’s financial ledger.',
             'content': 'Save a private snapshot of the latest measured results and observed monetization status.',
             'research': 'Uses Codex for public research and independent review. Findings are saved for the owner.',
+            'youtube': 'Use a YouTube read-only OAuth access token. Share statistics only via review.',
+            'tiktok': 'Use an OAuth access token with user.info.stats. Share statistics only via review.',
             'feed': 'Reads events.json in the private folder from Connections. No external actions.',
             'mail': 'Checks the saved mailbox while Portfolio Manager runs. Authorize again after restarting the app.',
         }[kind])
@@ -123,6 +127,17 @@ class ScheduleDialog(QDialog):
             self.refresh()
 
     def _authorize_mail(self):
+        kind = self.kind.currentData()
+        if kind in ENDPOINTS:
+            token, accepted = QInputDialog.getText(self, SCHEDULE_TYPES[kind], 'Session access token',
+                                                  QLineEdit.EchoMode.Password)
+            if accepted:
+                try:
+                    self.scheduler.social.authorize(self.account,kind,token)
+                    self.status.setText('Token held for this session. Enable the schedule and run a check to verify.')
+                except ValueError as error:
+                    self.status.setText(str(error))
+            return
         password, accepted = QInputDialog.getText(self, 'Authorize mailbox for this session',
                                                  'IMAP password or app password', QLineEdit.EchoMode.Password)
         if accepted:

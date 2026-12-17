@@ -1234,6 +1234,14 @@ class WorkspaceWindow(QMainWindow):
 
     def _manager_instruction(self, selection, instructions, model, effort):
         try:
+            from .manager_commands import command
+            if selection != self.workspace_state['selection']:
+                raise ValueError('The selected franchise changed.')
+            result = command(self.host.schedules, account_selection_id(selection), instructions, self.manager_panel.limits)
+            if result is not None:
+                self.creation_panel.status.setText(result)
+                self.creation_panel.composer.clear()
+                return
             if self._manage_franchise_tasks(selection, instructions, model, effort):
                 self.creation_panel.composer.clear()
                 self._open_detail_tab('chat')
@@ -2874,6 +2882,8 @@ class WorkspaceWindow(QMainWindow):
             section_layout.addWidget(choice)
             lines = []
             for key, value in values.items():
+                if key == 'checked_unix':
+                    value = time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime(value))
                 if type(value) is bool:
                     value = 'Yes' if value else 'No'
                 elif isinstance(value, list):

@@ -6,12 +6,15 @@ from time import time
 from uuid import uuid4
 
 from .research import _stopped
+from .social_checks import ENDPOINTS, SocialChecks
 
 
 SCHEDULE_TYPES = {'performance': 'Financial performance snapshot',
                   'manager': 'Manager strategy and work review',
                   'content': 'Content performance snapshot',
                   'research': 'Public account research (Codex)',
+                  'youtube': 'YouTube channel statistics',
+                  'tiktok': 'TikTok account statistics',
                   'feed': 'Local platform notifications',
                   'mail': 'Read-only mailbox check'}
 
@@ -22,6 +25,7 @@ class AccountScheduler:
         self.coordinator = host.coordinator
         self.clock = clock
         self.dispatch_lock = RLock()
+        self.social = SocialChecks()
         self.mail = {}
         self.mail_runs = {}
         self.lock = Lock()
@@ -34,6 +38,10 @@ class AccountScheduler:
                 project TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES income_accounts(id),
                 priority INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
                 budget TEXT NOT NULL, days INTEGER NOT NULL)""")
+            columns = {row[1] for row in db.execute('PRAGMA table_info(managed_projects)')}
+            if 'follow' not in columns:
+                db.execute('ALTER TABLE managed_projects ADD COLUMN follow INTEGER DEFAULT 0')
+                db.execute('ALTER TABLE managed_projects ADD COLUMN phase TEXT')
             db.execute("""CREATE TABLE IF NOT EXISTS manager_settings (
                 account_id TEXT PRIMARY KEY REFERENCES income_accounts(id),
                 enabled INTEGER NOT NULL DEFAULT 0, dispatch INTEGER NOT NULL DEFAULT 0,
@@ -87,6 +95,7 @@ class AccountScheduler:
                 running = db.execute("""SELECT id,kind FROM account_schedule_runs
                     WHERE account_id=? AND status='running'""", (account,)).fetchall()
             if not enabled:
+                self.social.forget(account)
                 for run in running:
                     if run['kind'] in ('research','manager'):
                         with self.host.research.lock:
@@ -109,13 +118,15 @@ class AccountScheduler:
         return {key: row for key, row in records.items()
                 if graph.owning_franchise(key) == account and phase_of(row) != 'complete'}
 
-    def queue_project(self, account, project, priority, budget, days):
-        if project not in self.projects(account) or priority not in (1,2,3):
+    def queue_project(self, account, project, priority, budget, days, *, follow=False):
+        from business_portfolio.tools.project_workflow import phase_of
+        record = self.projects(account).get(project)
+        if not record or priority not in (1,2,3) or type(follow) is not bool:
             raise ValueError('Select an active project of this franchise.')
         self.host.research._validate_request('', budget, days)
         with self.dispatch_lock, self.coordinator._database(write=True) as db:
-            db.execute("INSERT OR REPLACE INTO managed_projects VALUES (?,?,?,'queued','',?,?)",
-                       (project, account, priority, budget, days))
+            db.execute("INSERT OR REPLACE INTO managed_projects VALUES (?,?,?,'queued','',?,?,?,?)",
+                       (project, account, priority, budget, days, follow, phase_of(record)))
         self.wake.set()
 
     def dequeue(self, project):
@@ -139,6 +150,9 @@ class AccountScheduler:
             row = self.projects(account).get(project)
             if not row:
                 raise ValueError('Project moved or finished.')
+            from business_portfolio.tools.project_workflow import phase_of
+            if item.get('phase') and item['phase'] != phase_of(row):
+                raise ValueError('Project phase changed before dispatch. Review the queue.')
             selection = 'business_portfolio/' + row['path']
             work = self.host.project_work
             if any(r['state']=='running' for r in work.history(selection)) or (
@@ -151,6 +165,37 @@ class AccountScheduler:
         with self.coordinator._database(write=True) as db:
             db.execute('UPDATE managed_projects SET state=?,detail=? WHERE project=?', (state,detail,project))
         self.notify()
+
+    def _advance_queue(self, account):
+        from business_portfolio.tools.project_workflow import phase_of, PHASES
+        pending = [p for p in self.project_queue(account).values() if p['follow'] and p['state']=='dispatched']
+        if not pending:
+            return
+        records = self.projects(account)
+        for item in pending:
+            project = item['project']
+            record = records.get(project)
+            phase = phase_of(record) if record else None
+            if phase == item['phase']:
+                continue
+            state, detail = 'review', 'Project moved, completed or changed outside the verified workflow.'
+            if record:
+                selection = 'business_portfolio/' + record['path']
+                work = self.host.project_work
+                if any(r['state']=='running' for r in work.history(selection)) or (
+                        work.research_activity(selection) or {}).get('status') in ('queued','running'):
+                    continue
+                history = record.get('phase_history') or []
+                last = history[-1] if isinstance(history,list) and history and isinstance(history[-1],dict) else {}
+                if (last.get('actor')=='codex' and last.get('workflow_version')==3 and last.get('evidence')
+                        and last.get('from')==item['phase'] and last.get('to')==phase
+                        and item['phase'] in PHASES and PHASES.index(phase)==PHASES.index(item['phase'])+1):
+                    state, detail = 'queued', 'Verified phase handoff.'
+            with self.coordinator._database(write=True) as db:
+                db.execute("""UPDATE managed_projects SET state=?,detail=?,phase=? WHERE project=?
+                    AND account=? AND state='dispatched' AND phase=?""",
+                    (state,detail,phase,project,account,item['phase']))
+            self.notify()
 
     def pause_franchise(self, account):
         settings = self.manager(account)
@@ -195,6 +240,7 @@ class AccountScheduler:
                     self.notify()
             if not manager['dispatch']:
                 continue
+            self._advance_queue(account)
             project = next((p for p in self.project_queue(account).values() if p['state']=='queued'), None)
             if project and (not candidate or project['priority'] <= candidate['rank']):
                 self._dispatch_project(account, project)
@@ -296,6 +342,9 @@ class AccountScheduler:
         selection = account.replace('-', ':', 1)
         if self.closed.is_set() or _stopped(self.coordinator):
             self._finish(run, 'interrupted', 'Portfolio Manager was stopped before dispatch.')
+        elif kind in ENDPOINTS:
+            self.social.start(run)
+            self._finish(run, 'running', 'Checking platform statistics.')
         elif kind == 'feed':
             count = self.host.communications.read_feed(account)
             self._finish(run, 'complete', f'{count} new platform notifications.', inform=bool(count))
@@ -333,7 +382,8 @@ class AccountScheduler:
                 memory = ''
                 if prior:
                     try:
-                        memory = json.loads(prior[0]).get('report','')[:2500]
+                        previous = json.loads(prior[0])
+                        memory = (previous.get('strategy','') + ' ' + previous.get('report',''))[:2500]
                     except (ValueError, AttributeError, TypeError):
                         memory = ''
                 options = dict(report_kind='franchise_tasks', instructions=(
@@ -378,6 +428,18 @@ class AccountScheduler:
                 elif status['status'] not in {'queued', 'running'}:
                     self._finish(run, status['status'], status['detail'], status['report'], inform=True,
                                  disable=status['status'] == 'failed')
+            elif run['kind'] in ENDPOINTS:
+                with self.dispatch_lock:
+                    try:
+                        metrics = self.social.result(run['id'])
+                    except InterruptedError:
+                        self._finish(run, 'interrupted', 'Account check stopped.')
+                    except Exception:
+                        self._finish(run, 'needs input', 'Check access token and permissions.', inform=True, disable=True)
+                    else:
+                        if metrics is not None:
+                            self._finish(run, 'complete', 'New statistics available in Schedules.',
+                                         json.dumps(metrics), inform=True)
             else:
                 future = self.mail_runs.get(run['id'])
                 if future and future.done():
@@ -420,11 +482,13 @@ class AccountScheduler:
             self.wake.wait(3 if active else 30)
 
     def forget_mail(self):
+        self.social.forget()
         with self.lock:
             self.mail.clear()
 
     def close(self):
         self.closed.set()
+        self.social.pool.shutdown(wait=False, cancel_futures=True)
         self.forget_mail()
         self.wake.set()
         if self.thread:

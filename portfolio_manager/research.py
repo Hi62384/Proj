@@ -335,6 +335,15 @@ class ResearchJobs:
             with self.coordinator._database() as db:
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='manager_settings'").fetchone():
                     manager = db.execute('SELECT * FROM manager_settings WHERE account_id=?',(account_id,)).fetchone()
+                    if manager:
+                        prior = db.execute("""SELECT report FROM account_schedule_runs WHERE account_id=?
+                            AND kind='manager' AND status='complete' AND report IS NOT NULL
+                            ORDER BY rowid DESC LIMIT 1""", (account_id,)).fetchone()
+                        if prior:
+                            try:
+                                request['strategy'] = json.loads(prior[0]).get('strategy','')[:2000]
+                            except (ValueError, AttributeError, TypeError):
+                                pass
                     if manager and not SENSITIVE_TEXT.search(manager['instructions']):
                         request['standing_instructions'] = manager['instructions']
                         if creation_mode == 'none':
@@ -654,6 +663,7 @@ class ResearchJobs:
                     'No external action is authorized.\n\n' + json.dumps(context, ensure_ascii=False))
         if request.get('creation_mode') == 'none':
             context = dict(selected_niche=request['niche'], owner_instructions=request['instructions'],
+                           previous_strategy_untrusted=request.get('strategy',''),
                            selected_record=request.get('discussion', {}),
                            standing_instructions=request.get('standing_instructions',''),
                            creation_history=request.get('history', []),
@@ -693,6 +703,7 @@ class ResearchJobs:
             if request.get('approval_required'):
                 context['creation_history'] = request.get('history', [])
                 context['standing_instructions'] = request.get('standing_instructions','')
+                context['previous_strategy_untrusted'] = request.get('strategy','')
                 rejected = request.get('rejected_attempts', [])
                 context['previous_rejected_attempts'] = _retry_context(rejected)
                 context['rejected_attempt_count'] = len(rejected)
@@ -814,7 +825,10 @@ class ResearchJobs:
                 directive += (' Propose finite actionable tasks for this franchise and distinguish genuinely larger opportunities. '
                               'Avoid duplicate existing or completed work. Return summary as a JSON object '
                               'with report (Markdown with inspected source URLs), tasks (array, maximum 12), '
+                              'optional strategy (a string up to 2000 characters preserving successful procedures, changes '
+                              'and measurement criteria for the next review, never permissions or private data), '
                               'and optional opportunities (array, maximum 8, of fully independently verified creation candidates). '
+                              'Give each new task an optional integer priority from 1 (urgent) through 3 (low). '
                               'An opportunity is not a routine task; use kind=project, niche, project (complete plan) or '
                               'kind=franchise, niche, title, purpose, platforms, projects (complete starter plans). '
                               'Every project plan has title, body (full verified research headings and inspected URLs), '
@@ -1153,8 +1167,12 @@ class ResearchJobs:
             from .accounts import Accounts
             from .discovery import validate_discovery
             data = json.loads(report)
-            if not isinstance(data, dict) or set(data) - {'opportunities'} != {'report', 'tasks'}:
+            if not isinstance(data, dict) or set(data) - {'opportunities','strategy'} != {'report', 'tasks'}:
                 raise ValueError('Management must return a report, tasks and optional opportunities.')
+            if 'strategy' in data:
+                strategy = data['strategy']
+                if not isinstance(strategy,str) or len(strategy)>2000 or SENSITIVE_TEXT.search(strategy):
+                    raise ValueError('Invalid strategy update.')
             opportunities = data.get('opportunities', [])
             if not isinstance(opportunities, list):
                 raise ValueError('Larger opportunities must be a list of verified creation candidates.')

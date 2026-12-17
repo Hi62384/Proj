@@ -145,7 +145,7 @@ class AccountScheduleTests(unittest.TestCase):
             stages.append(stage)
             task = dict(title='Script', description='Write script', acceptance=['Script exists'],
                         outputs=['deliverables/script.md'], deadline_days=2, delivery='local')
-            return dict(kind='result', summary=json.dumps(dict(report='Reviewed ' + url, tasks=[task])))
+            return dict(kind='result', summary=json.dumps(dict(report='Reviewed ' + url, tasks=[dict(task,priority=1)], strategy='Prioritize short scripts')))
         def worker(task, stage, *args):
             stages.append(stage)
             if stage == 'work':
@@ -166,7 +166,70 @@ class AccountScheduleTests(unittest.TestCase):
         self.assertEqual(self._settings('manager')[1]['status'],'complete')
         _wait(lambda: not self.host.franchise_tasks.list(self.account))
         self.assertEqual(stages,['1a','1b','work','verify'])
+        completed, = self.host.franchise_tasks.list(self.account,completed=True)
+        self.assertEqual(json.loads(completed['plan'])['priority'],1)
+        self.now += 86400
+        with patch.object(self.host.research,'start_account') as next_review:
+            self.scheduler.tick()
+            self.assertIn('Prioritize short scripts',next_review.call_args.kwargs['instructions'])
         self.assertEqual(self.host.franchise_tasks.list(self.account,completed=True)[0]['status'],'absorbed')
+
+    def test_owner_commands_are_scoped(self):
+        from portfolio_manager.manager_commands import command
+        ident = self.host.franchise_tasks.create(self.selection, 'Write script', 5)
+        other = self.host.income_accounts.create('N-demo','Other')
+        with self.assertRaises(ValueError):
+            command(self.scheduler, other, 'pause task Write script', None)
+        for action in ('queue','prioritize'):
+            command(self.scheduler,self.account,action+' task Write script',None)
+        self.assertIn('Manager · P1',command(self.scheduler,self.account,'status report',None))
+        command(self.scheduler,self.account,'remove task '+ident,None)
+        self.assertEqual(self.host.franchise_tasks.list_all()[0]['mode'],'Removed')
+
+    def test_follow_only_verified_handoffs(self):
+        record = dict(id='FAKE-001',path='niches/demo/projects/fake-001.md',project_phase='working_phase_1',workflow_version=3)
+        self.scheduler.set_manager(self.account,True,dispatch=True)
+        with patch.object(self.scheduler,'projects',return_value={'FAKE-001':record}), patch.object(
+                self.host.project_work,'start',return_value='started') as start:
+            self.scheduler.queue_project(self.account,'FAKE-001',1,'0',7,follow=True)
+            self.scheduler.tick()
+            self.scheduler.tick()
+            self.assertEqual(start.call_count,1)
+            for phase, actor in [(2,'codex'),(3,'user')]:
+                target = f'working_phase_{phase}'
+                record['phase_history'] = [{'actor':actor,'from':record['project_phase'],'to':target,
+                                            'workflow_version':3,'evidence':'fixture'}]
+                record['project_phase'] = target
+                self.scheduler.tick()
+                self.assertEqual(start.call_count,2)
+            self.assertEqual(self.scheduler.project_queue(self.account)['FAKE-001']['state'],'review')
+
+    def test_platform_tokens_ephemeral_and_metrics_filtered(self):
+        from portfolio_manager.social_checks import snapshot
+        with patch('portfolio_manager.social_checks.http.client.HTTPSConnection') as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"items":[{"statistics":{"videoCount":"5","extra":"private"}}]}'
+            self.assertEqual(snapshot('youtube','fixture-token'),{'videoCount':5})
+            response.read.return_value = b'{"data":{"user":{"follower_count":8}}}'
+            self.assertEqual(snapshot('tiktok','fixture-token'),{'follower_count':8})
+            response.status = 302
+            with self.assertRaises(ValueError):
+                snapshot('youtube','fixture-token')
+            response.status = 200
+            response.read.return_value = b'{"data":{"user":{"follower_count":8,"likes_count":13,"video_count":2}}}'
+            self.scheduler.social.authorize(self.account,'tiktok','fixture-token')
+            self.scheduler.configure(self.account,'tiktok',hours=1,enabled=True)
+            self.scheduler.run_now(self.account,'tiktok')
+            self.scheduler.tick()
+            _wait(lambda: next(iter(self.scheduler.social.pending.values()))[1].done())
+            self.scheduler.tick()
+            from portfolio_manager.management_evidence import build_evidence
+            self.assertEqual(build_evidence(self.host,self.account)['tiktok_statistics'],
+                             dict(followers=8,likes=13,videos=2,checked_unix=int(self.now)))
+            self.scheduler.set_manager(self.account,False)
+            self.assertFalse(self.scheduler.social.tokens)
+            self.assertNotIn(b'fixture-token',self.host.coordinator.db_path.read_bytes())
 
     def _settings(self, kind):
         configured, recent = self.scheduler.settings(self.account)

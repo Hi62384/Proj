@@ -44,6 +44,7 @@ class CreationPanel(QWidget):
         self.tabs.setAccessibleName('Creation type')
         self.output.hide()
         self.next_decision = QPushButton('Send instructions to manager')
+        self.next_decision.setToolTip('Try “status report”, “pause task TITLE”, “prioritize project ID” or “queue project ID”. Other requests start a management review.')
         self.next_decision.clicked.connect(self._next)
         row.addWidget(self.next_decision)
         layout.addLayout(row)

@@ -263,9 +263,12 @@ class FranchiseTasks:
         seen = set()
         for plan in plans:
             required = {'title', 'description', 'acceptance', 'outputs', 'delivery'}
-            optional = {'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes', 'delivery_target', 'tests'}
+            optional = {'priority', 'deadline_days', 'deadline', 'dependencies', 'requirements', 'notes', 'delivery_target', 'tests'}
             if not isinstance(plan, dict) or not required <= set(plan) or set(plan) - required - optional:
                 raise ValueError('Invalid finite task proposal.')
+            priority = plan.get('priority',2)
+            if type(priority) is not int or not 1 <= priority <= 3:
+                raise ValueError('Choose a task priority between 1 and 3.')
             title = clean(plan['title'], 180)
             title_key = ' '.join(title.casefold().split())
             if title_key in seen:
@@ -316,7 +319,7 @@ class FranchiseTasks:
                 if delivery != 'external':
                     raise ValueError('A local task does not require an external target.')
                 target = validate_delivery_target(target)
-            validated.append((title, title_key, dict(description=description, acceptance=acceptance,
+            validated.append((title, title_key, dict(description=description, priority=priority, acceptance=acceptance,
                               requirements=requirements, notes=notes, dependencies=deps,
                               outputs=outputs, tests=tests, delivery=delivery, delivery_target=target), due.isoformat()))
         created = []
@@ -361,7 +364,7 @@ class FranchiseTasks:
                     (ident, account, title, key, json.dumps(plan, ensure_ascii=False), due, now(), origin, now()))
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='account_schedule_runs'").fetchone() and db.execute(
                         "SELECT 1 FROM account_schedule_runs WHERE id=? AND account_id=? AND kind='manager'", (origin, account)).fetchone():
-                    db.execute("INSERT INTO task_control VALUES (?,'Manager',2)", (ident,))
+                    db.execute("INSERT INTO task_control VALUES (?,'Manager',?)", (ident,plan['priority']))
                 created.append(ident)
         return created
 

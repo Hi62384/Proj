@@ -5,6 +5,8 @@ from .content_history import METRICS
 
 
 FIELDS = {
+    'youtube_statistics': {'subscribers': int, 'views': int, 'videos': int, 'checked_unix': int},
+    'tiktok_statistics': {'followers': int, 'likes': int, 'videos': int, 'checked_unix': int},
     'profile': {'title': str, 'purpose': str, 'status': str, 'platforms': list},
     'notes': {'items': list},
     'completed_work': {'items': list},
@@ -51,6 +53,8 @@ def checked_evidence(value):
                              and not SENSITIVE_TEXT.search(item))
             elif rule is bool:
                 valid = type(item) is bool
+            elif section.endswith('_statistics'):
+                valid = type(item) is int and 0 <= item < 10**20
             elif rule is int:
                 valid = type(item) is int and 0 <= item <= 10_000_000
             elif section == 'notes' and key == 'items':
@@ -209,4 +213,17 @@ def build_evidence(host, account):
             'outstanding_invoices_recorded': any(row.get('outstanding', 0) > 0 for row in totals),
             'operating_contribution': ('mixed' if len(directions) > 1 else next(iter(directions), 'unmeasured')),
         }
+    # Show only complete, numeric snapshots for explicit per-review disclosure.
+    import json
+    from .social_checks import ENDPOINTS
+    with host.coordinator._database() as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='account_schedule_runs'").fetchone():
+            for kind, (_, _, keys) in ENDPOINTS.items():
+                latest = db.execute("""SELECT report,started FROM account_schedule_runs WHERE account_id=?
+                    AND kind=? AND status='complete' ORDER BY rowid DESC LIMIT 1""",(account,kind)).fetchone()
+                if latest:
+                    section = kind + '_statistics'
+                    metrics = json.loads(latest['report'])
+                    if all(key in metrics for key in keys):
+                        evidence[section] = dict(zip(FIELDS[section], [metrics[key] for key in keys]+[int(latest['started'])]))
     return checked_evidence(evidence)

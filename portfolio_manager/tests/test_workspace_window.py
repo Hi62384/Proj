@@ -41,6 +41,47 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_portfolio_chat(self):
+        from portfolio_manager.portfolio_chat import inventory, shared
+        from portfolio_manager.conversations import GLOBAL
+        from portfolio_manager.tests.test_runner import _wait
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-098')
+            window = self._open_window(repo, root / 'state')
+            try:
+                service = window.host.conversations
+                service.native_turn = service.resources = None
+                window.portfolio_chat_button.click()
+                dialog = window.portfolio_chat
+                panel = dialog.panel
+                self.assertEqual(panel.scope, GLOBAL)
+                rows = inventory(window.host)
+                target = next(i for i, row in enumerate(rows) if row['kind'] == 'project')
+                dialog.approved = shared(rows)
+                proposal = dict(target=target, op='research_chat', text='Explore birds')
+                service.turn = lambda *args: dict(summary='PORTFOLIO_ACTION ' + json.dumps(proposal))
+                panel.message.setPlainText('Start a research chat')
+                panel.send.click()
+                thread = panel.threads.currentData()
+                _wait(lambda: service.messages(thread, GLOBAL)[-1]['status'] == 'complete')
+                dialog.refresh()
+                self.assertTrue(dialog.action.isVisible())
+                service.turn = lambda *args: dict(summary='Ideas')
+                with patch.object(dialog, '_approve', return_value=False):
+                    dialog.action.click()
+                self.assertFalse(service.list('project:DEMO-098'))
+                with patch.object(dialog, '_approve', return_value=True):
+                    dialog.action.click()
+                self.assertEqual(panel.scope, 'project:DEMO-098')
+                self.assertIsNone(panel.project_work)
+                dialog.back.click()
+                self.assertEqual(panel.threads.currentData(), thread)
+                self.assertFalse(dialog.action.isVisible())
+            finally:
+                window._test_close()
+
     def test_direct_create_and_manager_defaults(self):
         from portfolio_manager.project_management import create_niche
         with TemporaryDirectory() as temp:

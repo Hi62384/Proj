@@ -600,12 +600,12 @@ class ResearchJobs:
     def private_draft_turn(self, ident, stage, prompt, stop, emit, save_thread):
         return self._runtime_turn(prompt, stop, emit, save_thread, private_draft=True)
 
-    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort='', images=()):
+    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort='', images=(), private_draft=False):
         if not isinstance(conversation, str) or not re.fullmatch('[0-9a-f]{32}', conversation):
             raise ValueError('Invalid conversation runtime identity.')
         owner = self.coordinator.db_path.parent.resolve().as_uri()
         key = uuid5(NAMESPACE_URL, owner + '/' + conversation).hex
-        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id,
+        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id, private_draft=private_draft,
                                   model_choice=model_choice, effort=effort, images=images)
 
     @staticmethod

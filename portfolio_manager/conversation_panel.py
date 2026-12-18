@@ -5,7 +5,7 @@ import json
 from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
-from .conversations import PURPOSES
+from .conversations import GLOBAL, PURPOSES
 from .theme import primary, danger
 from .attachment_composer import AttachmentComposer
 from .chat_attachments import attachment_label
@@ -229,6 +229,7 @@ class ConversationPanel(QWidget):
             return
         ident = self.threads.currentData()
         rows = self.conversations.messages(ident, self.scope) if ident else []
+        self.latest_turn = rows[-1] if rows else None
         status = rows[-1]['status'] if rows else ''
         live = status in {'queued', 'running'}
         self.send.setEnabled((bool(ident) or self.single_project) and not live)
@@ -243,6 +244,8 @@ class ConversationPanel(QWidget):
                 chunks.append(('Codex activity', 'Activity: ' + row['activity'], False))
             if row['reply']:
                 chunks.append(('Codex', row['reply'], True))
+                if row.get('outcome'):
+                    chunks.append(('Portfolio Manager', row['outcome'], False))
             elif row['progress'] and row['status'] == 'running':
                 chunks.append(('Codex is responding', row['progress'], False))
             elif row['detail']:
@@ -412,7 +415,7 @@ class ConversationPanel(QWidget):
                 ident = self.conversations.project_chat(self.selection)
                 self._reload(ident)
             options = {}
-            if self.single_project or (self.scope and self.scope.startswith('account:')):
+            if self.single_project or self.scope == GLOBAL or (self.scope and self.scope.startswith('account:')):
                 model = self.model.currentText().strip()
                 options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
             attachments = self.composer.entries()
@@ -420,6 +423,8 @@ class ConversationPanel(QWidget):
             if attachments:
                 options['attachments'] = attachments
                 message = message if message.strip() else 'Review the attached materials.'
+            if self.scope == GLOBAL:
+                options['portfolio_context'] = self.portfolio_snapshot()
             self.conversations.send(ident, self.scope, message, **options)
             self.composer.clear()
             self.status.clear()

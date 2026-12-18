@@ -455,6 +455,10 @@ class WorkspaceWindow(QMainWindow):
         self.chat_label.setAccessibleName('Current project or chat')
         self.chat_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(self.chat_label)
+        self.portfolio_chat = None
+        self.portfolio_chat_button = QPushButton('Portfolio chat')
+        self.portfolio_chat_button.clicked.connect(self._open_portfolio_chat)
+        header.addWidget(self.portfolio_chat_button)
         self.resume_after_stop = QPushButton('Resume after stop')
         self.resume_after_stop.setAccessibleName('Resume after stop')
         self.resume_after_stop.setToolTip('Clear the stopped state without starting background workers.')
@@ -1140,6 +1144,12 @@ class WorkspaceWindow(QMainWindow):
         self.detail_tabs.currentChanged.connect(self._detail_tab_changed)
         self.conversation_panel.conversation_opened.connect(lambda: self._open_detail_tab('chat'))
         details.addWidget(self.detail_tabs, 1)
+
+    def _open_portfolio_chat(self):
+        from .portfolio_chat_dialog import PortfolioDialog
+        if self.portfolio_chat is None:
+            self.portfolio_chat = PortfolioDialog(self)
+        self.portfolio_chat.open_portfolio()
 
     def _open_detail_tab(self, key):
         page = self._detail_pages[key]
@@ -4191,6 +4201,8 @@ class WorkspaceWindow(QMainWindow):
                 event.ignore()
                 return
         self._closing = True
+        if self.portfolio_chat:
+            self.portfolio_chat.close()
         self._sync.stop()
         if self.worker_manager_panel is not None:
             self.worker_manager_panel.shutdown()

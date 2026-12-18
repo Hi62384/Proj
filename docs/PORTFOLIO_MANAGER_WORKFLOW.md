@@ -2,6 +2,22 @@
 
 See [Managers, workers and inboxes](PORTFOLIO_MANAGERS.md) for the Create tabs, autonomous mode, worker controls and notification setup.
 
+## Portfolio chat
+
+Open **Portfolio chat** in the header from any view. Each named conversation keeps its own history and draft while switching records. Use **New conversation** for a separate discussion. Try these requests.
+
+- “What needs my attention across all franchises and tasks?”
+- “Brainstorm three videos for Bird World.”
+- “Start a research chat for Bird World about migration season.”
+- “Send ‘Compare the two release options’ to the Launch planning chat.”
+- “Turn on autonomous mode for Bird World.”
+
+**View shared context** shows the index sent to hosted Codex. Review it before sending and whenever it changes. It includes private titles, relationships, deadlines, progress, activity and conversation names. Record bodies, other transcripts, inbox contents and account credentials are excluded. The global conversation uses the private drafting runtime. Global brainstorming does not start a worker.
+
+For an action, review the proposed target and details, then choose **Confirm action**. A later message supersedes an unused proposal. The manager keeps its saved dispatch and adoption choices. Enabling it starts enabled checks and schedules, with a daily review by default. Disabling it leaves independent workers running.
+
+Research chats on projects and franchises open a planning conversation. Use **Back to portfolio chat** to return. Tasks and niche folders continue in **Create → Talk**. Integrated research is a separate action for eligible Phase 1 projects or project discovery under a subniche or franchise. It uses the current planning ceiling and day limit. Each destination uses its own disclosure rules and history.
+
 ## Start Portfolio Manager on Windows
 
 Run [Setup_Portfolio_Manager.cmd](../Setup_Portfolio_Manager.cmd) once to install dependencies and Chromium. Open [Start_Portfolio_Manager.cmd](../Start_Portfolio_Manager.cmd) to launch the standalone host. The project explorer, research, account browser, worker manager, and existing Portfolio Manager chat tools use the local controller.

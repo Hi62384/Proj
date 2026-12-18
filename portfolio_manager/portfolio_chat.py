@@ -66,12 +66,13 @@ def inventory(host):
             if chat['scope'].startswith('project:'):
                 context = 'public record' if records[parent].get('privacy') == 'public' else 'messages only'
             add('conversation', chat, scopes[chat['scope']], parent=parent, purpose=chat['purpose'], context=context)
+    rows.extend(host.research.library.chat_rows())
     return rows
 
 
 def allowed(row):
     kind = row['kind']
-    if kind == 'finished task':
+    if kind in ('finished task', 'research'):
         return []
     if kind == 'conversation':
         return ['chat', 'message']
@@ -95,7 +96,8 @@ def shared(rows):
 
 
 def prompt_for(payload):
-    return (
+    from .research_tools import INSTRUCTIONS
+    return (INSTRUCTIONS + ' ' +
         'You are the global chat embedded in the Windows Portfolio Manager app. '
         'Your relay_workspace tool can list, search and read program source on demand. For requests to '
         'change Portfolio Manager itself, inspect the relevant files. When tracker_devtools is available, '
@@ -114,7 +116,8 @@ def prompt_for(payload):
         'research_chat starts a planning conversation, '
         'research runs integrated phase 1 or project discovery. Supply text only for message and both research ops, '
         'using only the authorized question for that target. Ask if unclear.\n\n'
-        + json.dumps(dict(payload, context=shared(payload['context'])), ensure_ascii=False, separators=(',', ':')))
+        + json.dumps(dict(payload, context=[r if r['kind']!='research' else
+              {k:r[k] for k in ('id','category','title','state','date')} for r in shared(payload['context'])]), ensure_ascii=False, separators=(',', ':')))
 
 
 def parse_reply(reply, rows):

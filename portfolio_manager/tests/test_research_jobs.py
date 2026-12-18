@@ -77,6 +77,7 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(self.terminal(jobs, selection)['status'], 'awaiting approval')
         self.assertEqual(stages, ['1a', '1b'])
         self.assertIn('Project: Verified child', jobs.creation_history(selection)[0]['reply'])
+        self.assertEqual(jobs.library.opportunities(jobs.library.rows())[0]['state'], 'Verified')
         self.assertFalse(any(row['title'] == 'Verified child' for row in
                              load_portfolio(self.repo / 'business_portfolio')['records']))
         with self.assertRaises(ValueError):
@@ -88,6 +89,8 @@ class ResearchJobTests(unittest.TestCase):
         child, = [row for row in load_portfolio(self.repo / 'business_portfolio')['records']
                   if row['title'] == 'Verified child']
         self.assertEqual(child['parent_project'], self.project['id'])
+        converted = jobs.library.opportunities(jobs.library.rows())[0]
+        self.assertEqual((converted['state'],converted['project']), ('Converted',child['id']))
         self.assertFalse(child['execution_authorized'])
         with self.assertRaises(ValueError):
             jobs.decide_creation(selection, ident, True)

@@ -364,6 +364,7 @@ class Conversations:
                     if portfolio:
                         from .program_source import ProgramSource
                         program = ProgramSource(self.repo, stop, images, self.coordinator)
+                        program.research_rows = [r for r in context if r['kind'] == 'research']
                         options['program'] = program
                     if images:
                         options['images'] = images
@@ -390,6 +391,8 @@ class Conversations:
                     reply, proposal = parse_reply(reply, context)
                     if program and program.tracker_ops:
                         reply += '\n\nTask Tracker DevTools - ' + ', '.join(dict.fromkeys(program.tracker_ops))
+                    if program and program.research_note:
+                        proposal = json.dumps(dict(op='note', note=program.research_note))
                     if program and program.changes:
                         proposal = json.dumps(dict(op='program', changes=program.changes))
                 db.execute("""UPDATE scope_turns SET status='complete',detail='',reply=?,proposal=?,portfolio_context='',updated_at=?

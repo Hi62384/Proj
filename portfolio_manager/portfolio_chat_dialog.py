@@ -154,6 +154,10 @@ class PortfolioDialog(QDialog):
         self.action.setVisible(bool(pending))
         if pending:
             request = json.loads(turn['proposal'])
+            if request['op'] == 'note':
+                self.action.setText('Review research note')
+                self.action.setProperty('turn', turn['id'])
+                return
             if request['op'] == 'program':
                 count = len(request['changes'])
                 self.action.setText(f"Review program changes ({count} file{'s' if count != 1 else ''})")
@@ -215,6 +219,17 @@ class PortfolioDialog(QDialog):
             self.refresh()
             return
         request = json.loads(turn['proposal'])
+        if request['op'] == 'note':
+            from .portfolio_chat import claim_review
+            try:
+                if self._approve('Save this private research note?\n' + json.dumps(request['note'], ensure_ascii=False, indent=2)):
+                    claim_review(self.host, turn)
+                    self.host.research.library.save('.', **request['note'])
+                    receipt(self.host, turn, 'Saved a private research note.')
+            except ERRORS as error:
+                QMessageBox.warning(self, 'Research note', str(error))
+            self.refresh()
+            return
         if request['op'] == 'program':
             try:
                 self._program_review(turn, request['changes'])

@@ -115,6 +115,8 @@ class ProgramSource:
         self.names = None
         self.changes = {}
         self.tracker_ops = []
+        self.research_rows = []
+        self.research_note = None
 
     def tracker_grant(self):
         if self.names is None:

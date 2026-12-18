@@ -39,6 +39,16 @@ def check():
 
             patcher = patch.object(Session, 'request', record)
             patcher.start()
+            if (HOME / 'portfolio.py').exists():
+                uid = host.research.library.save('.', '', 'Competitor', 'Bird Feed Weekly', 'Fictional baseline 714 widgets')
+                host.research.library.share(uid, True)
+                chat.send(thread, GLOBAL, 'Use tracker_devtools research_search for Bird Feed Weekly and tell me the fictional widget count.',
+                          portfolio_context=inventory(host))
+                _wait(lambda: chat.messages(thread, GLOBAL)[-1]['status'] not in ('queued', 'running'), timeout=150)
+                turn = chat.messages(thread, GLOBAL)[-1]
+                assert turn['status'] == 'complete', turn['detail']
+                assert '714' in turn['reply'] and 'research_search' in turn['reply'], 'Missing DevTools research retrieval'
+                print('Retrieved the shared observation via Task Tracker DevTools.')
             for message in ('Brainstorm two short video ideas for Fictional Birds.',
                             'Enable autonomous mode for the Fictional Birds franchise.',
                             'Edit Portfolio Manager source portfolio_manager/example.py to set title to Green Birds.'):

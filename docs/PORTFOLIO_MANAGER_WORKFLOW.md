@@ -2,6 +2,30 @@
 
 See [Managers, workers and inboxes](PORTFOLIO_MANAGERS.md) for the Create tabs, autonomous mode, worker controls and notification setup.
 
+## Research
+
+Open **Research** in the header. **Discover opportunities** starts with the selected subniche when possible. Choose another subniche or the entire portfolio and enter a problem, audience or hypothesis. The planning ceiling and day limit come from the workspace. A blank brief allows open discovery.
+
+- **Standard** combines Phase 1a research with a fresh Phase 1b verification conversation. **Deep** first runs six specialist passes covering opportunity discovery, demand, competing options, finances, feasibility and counterevidence. Up to three can run together within the existing AI capacity. Each needs an inspected citation. Resume reuses finished specialist passes from the same attempt. Deep uses more quota.
+- **Stop** interrupts the current run. **Resume** retries a failed or interrupted job. **Research history** shows drafts, sources, specialist reports and rejected attempts. Use **Review proposal** to inspect the exact proposal and initial evidence before accepting or rejecting it. Discovery cannot create records under a category or approve spending or external actions. Scheduled managers keep their existing schedule, scope and dispatch controls. This panel starts no background monitoring.
+- **Research library** retains prior reports and dated observations in private controller storage. **Market trends** compares repeated measurements under the same title, kind, scope and niche. Use consistent units. **Competitors** and **Sources** show alternatives and evidence. A confirmed open establishes access only. Read the claim, its limitations and contrary evidence. **Investigate** prepares a fresh brief for you to edit and start.
+- **Opportunity database** groups successive findings and distinguishes discovered, investigating, promising, waiting and rejected ideas from independently verified proposals, converted records and documented completions. **Add finding** and **Update finding** keep the original observations. A model can omit metrics or findings. Inspect the full report for context.
+- **Predictions vs results** compares the original forecast with an owner-recorded outcome. Choose a forecast, click **Record results**, and enter evidence and a lesson. For a linked project, review logged CAD income, costs and owner time for 30 days from the selected date. Channel observations are shown for interpretation. Confirm the numbers and add any measured build days, visitors, conversion or marketing costs before saving. Blank means unknown. Record a new forecast for a new period. **Lessons learned** preserves the comparison.
+
+### Ranking
+
+Use 30-day revenue conditional on success, the chance of success in percent, total costs including marketing, owner hours and any additional maintenance hours. The table ranks active opportunities by expected CAD contribution per owner hour. It multiplies revenue by success probability and the historical adjustment, subtracts costs, then divides by total hours. Missing core estimates or zero total hours leave the hourly rate blank. The quality tie-breaker averages available 0–5 ratings, reversing competition, AI risk, opportunity cost and maintenance. Unrated factors remain visible.
+
+The adjustment stays at 1 until three distinct ideas in the same scope and niche have measured revenue and a positive expected revenue. It uses the median observed-to-expected revenue ratio capped at 2, weighted against three neutral observations. One idea contributes at most its latest eligible comparison. This heuristic can reflect selection bias. Review the underlying observations before acting.
+
+### Recall, privacy and DevTools
+
+**Research settings** controls default depth, when evidence needs rechecking and how many findings to recall. Zero turns off automatic library recall. Initial research can retrieve short prior leads in the same scope, with changes and gaps. The independent verifier receives the draft and must inspect fresh evidence. Prior findings never count as new page opens.
+
+Owner notes, measured lessons and cross-scope reuse require **Review sharing**. Inspect the exact excerpt including any paired financial metrics before allowing hosted use in Portfolio chat and other research scopes, including enabled managers. Raw ledger entries and private outcome evidence stay local. **Revoke sharing** changes future snapshots. Already shared messages remain in earlier conversations.
+
+Portfolio chat uses the existing Task Tracker DevTools bridge. It receives headings for up to 150 recently shared observations and can request compact pages of ten findings through `research_search`, `research_context`, `research_compare`, `research_changes`, `research_gaps`, `source_verify`, `opportunity_rank`, `prediction_compare` and `lesson_retrieve`. Source checks here report stored open evidence. Chat rankings use shared estimates without private calibration. `research_save` stages a private note for confirmation. Hosted public research uses the built-in search runtime with local context selection and no file tools.
+
 ## Portfolio chat
 
 Open **Portfolio chat** in the header from any view. Each named conversation keeps its own history and draft while switching records. Use **New conversation** for a separate discussion. Try these requests.

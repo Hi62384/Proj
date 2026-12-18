@@ -48,8 +48,14 @@ class DevToolsTests(unittest.TestCase):
             self.assertNotIn(NAME, scope.extra_tools)
             scope.tracker_grant = lambda: (root, workspace.paths, (), workspace.call)
             with bind(scope, base/'session', stop):
+                scope.research_rows = [dict(category='Lesson', title='Scoped finding', id='1')]
+                scope.tracker_ops = []
                 self.assertEqual(call('discover')['role'], 'verifier')
+                self.assertIn('research_search', call('discover')['research_ops'])
+                self.assertEqual(call('research_search',query='scoped')['total'],1)
+                self.assertTrue(call('research_save',kind='Demand',title='Birds',detail='Test')['staged'])
                 self.assertNotIn('edit', call('discover')['ops'])
                 self.assertTrue(call('multi_search', terms=['value'])['ok'])
                 stop.set()
                 self.assertFalse(call('read', file='out.py')['ok'])
+                self.assertFalse(call('research_search')['ok'])

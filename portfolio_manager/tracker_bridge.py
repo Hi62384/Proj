@@ -143,13 +143,26 @@ def bind(workspace, state, stop):
         if name != NAME:
             return previous(name, args)
         try:
+            if stop.is_set():
+                return dict(ok=False, error='CANCELLED')
+            if hasattr(workspace, 'research_rows'):
+                from .research_tools import TOOLS, dispatch as research_dispatch
+                request = json.loads(args.get('request', '{}'))
+                if isinstance(request, dict) and request.get('op') in TOOLS:
+                    result = research_dispatch(workspace, request)
+                    workspace.tracker_ops.append(request['op'])
+                    return result
             result = session.request(args)
             if result.get('ok') and hasattr(workspace, 'tracker_ops'):
                 op = json.loads(args['request']).get('op')
+                if op == 'discover' and hasattr(workspace, 'research_rows'):
+                    result['research_ops'] = list(TOOLS)
                 if op in READ.split() + WRITE.split() + ['open', 'patch']:
                     workspace.tracker_ops.append(op)
             return result
-        except (OSError, ValueError, KeyError):
+        except (TypeError, ValueError, KeyError) as error:
+            return dict(ok=False, error=str(error)[:180])
+        except OSError:
             session.close()
             return dict(ok=False, error='Tracker unavailable. Use scoped relay_workspace.')
 

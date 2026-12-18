@@ -458,6 +458,10 @@ class WorkspaceWindow(QMainWindow):
         self.portfolio_chat = None
         self.portfolio_chat_button = QPushButton('Portfolio chat')
         self.portfolio_chat_button.clicked.connect(self._open_portfolio_chat)
+        self.research_center = None
+        self.research_button = QPushButton('Research')
+        self.research_button.clicked.connect(self._open_research_center)
+        header.addWidget(self.research_button)
         header.addWidget(self.portfolio_chat_button)
         self.resume_after_stop = QPushButton('Resume after stop')
         self.resume_after_stop.setAccessibleName('Resume after stop')
@@ -1144,6 +1148,12 @@ class WorkspaceWindow(QMainWindow):
         self.detail_tabs.currentChanged.connect(self._detail_tab_changed)
         self.conversation_panel.conversation_opened.connect(lambda: self._open_detail_tab('chat'))
         details.addWidget(self.detail_tabs, 1)
+
+    def _open_research_center(self):
+        from .research_center import ResearchCenter
+        if self.research_center is None:
+            self.research_center = ResearchCenter(self)
+        self.research_center.open_center()
 
     def _open_portfolio_chat(self):
         from .portfolio_chat_dialog import PortfolioDialog
@@ -4203,6 +4213,8 @@ class WorkspaceWindow(QMainWindow):
         self._closing = True
         if self.portfolio_chat:
             self.portfolio_chat.close()
+        if self.research_center is not None:
+            self.research_center.close()
         self._sync.stop()
         if self.worker_manager_panel is not None:
             self.worker_manager_panel.shutdown()

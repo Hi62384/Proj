@@ -159,6 +159,8 @@ def validate_discovery(repo, report, run_id, request, opened, *, bound_account=N
         if not isinstance(niche, str) or niche not in niches or (
                 scope and niche != scope and not niche.startswith(scope + '/')):
             raise ValueError('A candidate lies outside the selected research scope.')
+        if request.get('library_discovery') and not niches[niche].get('parent'):
+            raise ValueError('Only a subniche may receive a new opportunity.')
         if parent_project and niche != scope:
             raise ValueError('Parent project research must stay in its exact niche.')
         if bound_account and bound_account['niche_id'] != niches[niche]['id']:

@@ -41,6 +41,31 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_research_center(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-001')
+            window = self._open_window(repo, root / 'state')
+            try:
+                window.research_button.click()
+                view = window.research_center
+                view.lib.save('.', '', 'Opportunity', 'Bird guide', 'Test hypothesis',
+                              metrics=dict(revenue_cad=80,cost_cad=10,success_pct=50,owner_hours=2))
+                view.menu.setCurrentRow(1)
+                self.assertIn('15.00/h', view.items.item(0).text())
+                view.recheck.click()
+                self.assertIn('Bird guide', view.brief.toPlainText())
+                for index in range(2,10):
+                    view.menu.setCurrentRow(index)
+                view.count.setValue(3)
+                view.configure()
+                self.assertEqual(view.lib.preferences()['recall'], 3)
+                view.close()
+                self.assertFalse(view.timer.isActive())
+            finally:
+                window._test_close()
+
     def test_program_edit_and_reload(self):
         from portfolio_manager.conversations import GLOBAL
         from portfolio_manager.tests.test_runner import _wait

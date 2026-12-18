@@ -67,7 +67,7 @@ class ConversationPanel(QWidget):
         content.addWidget(self.private_notice)
 
         self.model_options = QWidget()
-        model_row = QHBoxLayout(self.model_options)
+        model_row = QGridLayout(self.model_options)
         model_row.setContentsMargins(0, 0, 0, 0)
         self.model = QComboBox()
         self.model.setEditable(True)
@@ -78,8 +78,11 @@ class ConversationPanel(QWidget):
         for label, value in [('Default effort', ''), ('Low', 'low'), ('Medium', 'medium'),
                              ('High', 'high'), ('Extra high', 'xhigh')]:
             self.effort.addItem(label, value)
-        model_row.addWidget(self.model, 1)
-        model_row.addWidget(self.effort)
+        model_row.addWidget(QLabel('Model'), 0, 0)
+        model_row.addWidget(self.model, 1, 0)
+        model_row.addWidget(QLabel('Thinking effort'), 0, 1)
+        model_row.addWidget(self.effort, 1, 1)
+        model_row.setColumnStretch(0, 1)
         content.addWidget(self.model_options)
         self.model_options.hide()
         self.model_picker = ModelPicker(self.model, self.effort, catalog) if catalog else None
@@ -165,7 +168,7 @@ class ConversationPanel(QWidget):
         self.single_project = enabled
         self.threads.setVisible(not enabled)
         self.new_conversation.setVisible(not enabled)
-        self.model_options.setVisible(enabled or bool(self.scope and self.scope.startswith('account:')))
+        self.model_options.setVisible(enabled or bool(self.scope))
         self.run_work.setVisible(bool(enabled and self.project_work))
         self.open_execution_files.setVisible(bool(enabled and self.project_work))
         self.open_delivery.setVisible(bool(enabled and self.project_work))
@@ -184,7 +187,7 @@ class ConversationPanel(QWidget):
                                         'Enter a public research or planning question')
         if scope != self.scope:
             self.scope = scope
-            self.model_options.setVisible(self.single_project or bool(scope and scope.startswith('account:')))
+            self.model_options.setVisible(bool(scope))
             if self.model_picker:
                 self.model_picker.set_scope(scope)
             self.transcript.clear()
@@ -415,7 +418,7 @@ class ConversationPanel(QWidget):
                 ident = self.conversations.project_chat(self.selection)
                 self._reload(ident)
             options = {}
-            if self.single_project or self.scope == GLOBAL or (self.scope and self.scope.startswith('account:')):
+            if self.scope:
                 model = self.model.currentText().strip()
                 options = dict(model_choice='' if model == 'Codex default' else model, effort=self.effort.currentData())
             attachments = self.composer.entries()

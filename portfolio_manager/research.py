@@ -600,12 +600,12 @@ class ResearchJobs:
     def private_draft_turn(self, ident, stage, prompt, stop, emit, save_thread):
         return self._runtime_turn(prompt, stop, emit, save_thread, private_draft=True)
 
-    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort='', images=(), private_draft=False):
+    def _conversation_turn(self, conversation, thread_id, prompt, stop, emit, save_thread, *, model_choice='', effort='', images=(), private_draft=False, program=None):
         if not isinstance(conversation, str) or not re.fullmatch('[0-9a-f]{32}', conversation):
             raise ValueError('Invalid conversation runtime identity.')
         owner = self.coordinator.db_path.parent.resolve().as_uri()
-        key = uuid5(NAMESPACE_URL, owner + '/' + conversation).hex
-        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id, private_draft=private_draft,
+        key = uuid5(NAMESPACE_URL, owner + ('/program/' if program else '/') + conversation).hex
+        return self._runtime_turn(prompt, stop, emit, save_thread, conversation=key, thread_id=thread_id, private_draft=private_draft, program=program,
                                   model_choice=model_choice, effort=effort, images=images)
 
     @staticmethod
@@ -625,7 +625,7 @@ class ResearchJobs:
             yield
 
     def _runtime_turn(self, prompt, stop, emit, save_thread, *, conversation=None, thread_id=None, private_draft=False,
-                      model_choice='', effort='', discover_models=False, images=()):
+                      model_choice='', effort='', discover_models=False, images=(), program=None):
         private = self.coordinator.db_path.parent
         if private.resolve().is_relative_to(self.repo):
             raise ValueError('Integrated research requires private controller storage outside the repository.')
@@ -636,16 +636,17 @@ class ResearchJobs:
             instructions = workspace / 'AGENTS.md'
             if not instructions.exists():
                 with instructions.open('x', encoding='utf-8') as file:
-                    file.write('Private draft only. Do not perform public research.\n' if private_draft else
+                    file.write('Portfolio Manager source review only. Use relay_workspace for staged edits.\n' if program else
+                               'Private draft only. Do not perform public research.\n' if private_draft else
                                'Public research only. Return results through the conversation.\n')
             staged = SimpleNamespace(root=workspace, run_dir=workspace, repo=self.repo)
-            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not private_draft,
+            runner = OfficialExecutor(codex_factory=lambda config: Codex(config, research=not (private_draft or program),
                                                                         no_workspace_tools=private_draft))
             with runner.session(staged, stop, conversation=conversation) as config:
                 config.model = model_choice or config.model
                 config.reasoning_effort = effort or config.reasoning_effort
                 config.discover_models = discover_models
-                return runner._turn(config, prompt, SimpleNamespace(paths=(), image_inputs=images), stop, emit, save_thread,
+                return runner._turn(config, prompt, program or SimpleNamespace(paths=(), image_inputs=images), stop, emit, save_thread,
                                     thread_id=thread_id)
 
     def _prompt(self, request, draft=None, *, attachments=()):

@@ -60,8 +60,12 @@ def main():
     if args.standalone:
         from portfolio_manager.standalone import PortfolioDesktop
         desktop=PortfolioDesktop(app, ROOT, state, background=args.background)
-        try:return app.exec()
-        finally:lock.unlock()
+        try:
+            result = app.exec()
+        finally:
+            lock.unlock()
+        desktop.program_reload.launch()
+        return result
     from bridge.migration import backup_state
     backup_state(state)
     if not args.bridge_only:

@@ -63,6 +63,11 @@ class Conversations:
                 conversation_id TEXT PRIMARY KEY REFERENCES scope_conversations(id),
                 thread_id TEXT NOT NULL
             )""")
+            # Existing drafting-only threads cannot acquire dynamic tools on resume.
+            if 'program_capable' not in {r['name'] for r in db.execute('PRAGMA table_info(scope_runtime_threads)')}:
+                db.execute('ALTER TABLE scope_runtime_threads ADD COLUMN program_capable INTEGER DEFAULT 0')
+                db.execute('DELETE FROM scope_runtime_threads WHERE conversation_id IN '
+                           '(SELECT id FROM scope_conversations WHERE scope=?)', (GLOBAL,))
             db.execute("""UPDATE scope_turns SET status='interrupted', detail=?
                           WHERE status IN ('running','queued')""",
                        ('Portfolio Manager closed before the turn finished.',))
@@ -134,7 +139,9 @@ class Conversations:
     def messages(self, conversation, scope):
         with self.coordinator._database() as db:
             rows = db.execute("""SELECT t.id,t.conversation_id,t.message,t.reply,t.status,t.detail,t.runtime_thread,
-                                t.updated_at,t.model_choice,t.effort,t.attachment_names,t.proposal,t.outcome
+                                t.updated_at,t.model_choice,t.effort,t.attachment_names,t.outcome,
+                                CASE WHEN t.outcome='' AND t.rowid=(SELECT MAX(x.rowid) FROM scope_turns x
+                                    WHERE x.conversation_id=t.conversation_id) THEN t.proposal ELSE '' END AS proposal
                                 FROM scope_turns t JOIN scope_conversations c
                                 ON c.id=t.conversation_id WHERE c.id=? AND c.scope=? ORDER BY t.rowid""",
                               (conversation, scope)).fetchall()
@@ -322,6 +329,7 @@ class Conversations:
                     record_usage(event, value)
 
             reported_thread = None
+            program = None
 
             def save_thread(value):
                 nonlocal reported_thread
@@ -335,8 +343,8 @@ class Conversations:
                 # A restarted controller must still know which thread to resume.
                 with self.coordinator._database(write=True) as db:
                     if self.native_turn:
-                        db.execute('INSERT OR IGNORE INTO scope_runtime_threads VALUES (?,?)',
-                                   (conversation['id'], value))
+                        db.execute('INSERT OR IGNORE INTO scope_runtime_threads(conversation_id,thread_id,program_capable) VALUES (?,?,?)',
+                                   (conversation['id'], value, int(portfolio)))
                         associated = db.execute('SELECT thread_id FROM scope_runtime_threads WHERE conversation_id=?',
                                                 (conversation['id'],)).fetchone()
                         if associated['thread_id'] != value:
@@ -354,7 +362,9 @@ class Conversations:
                 if self.native_turn:
                     options = {key: turn[key] for key in ('model_choice', 'effort') if turn[key]}
                     if portfolio:
-                        options['private_draft'] = True
+                        from .program_source import ProgramSource
+                        program = ProgramSource(self.repo, stop, images, self.coordinator)
+                        options['program'] = program
                     if images:
                         options['images'] = images
                     result = self.native_turn(conversation['id'], thread_id, prompt, stop, emit, save_thread, **options)
@@ -378,6 +388,10 @@ class Conversations:
                 if portfolio:
                     from .portfolio_chat import parse_reply
                     reply, proposal = parse_reply(reply, context)
+                    if program and program.tracker_ops:
+                        reply += '\n\nTask Tracker DevTools - ' + ', '.join(dict.fromkeys(program.tracker_ops))
+                    if program and program.changes:
+                        proposal = json.dumps(dict(op='program', changes=program.changes))
                 db.execute("""UPDATE scope_turns SET status='complete',detail='',reply=?,proposal=?,portfolio_context='',updated_at=?
                               WHERE id=?""", (reply, proposal, _now(), ident))
         except InterruptedError as error:

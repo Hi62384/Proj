@@ -41,6 +41,78 @@ class WorkspaceWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_program_edit_and_reload(self):
+        from portfolio_manager.conversations import GLOBAL
+        from portfolio_manager.tests.test_runner import _wait
+        from portfolio_manager.portfolio_chat import shared, inventory
+        from portfolio_manager.program_reload import busy_reason, ProgramReload
+        from PySide6.QtCore import QObject
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / 'repo'
+            _record(repo, 'DEMO-090')
+            name = 'portfolio_manager/view.py'
+            source = repo / name
+            source.parent.mkdir()
+            source.write_text('value = 1')
+            window = self._open_window(repo, root / 'state')
+            host = window.host
+            desktop = QObject()
+            desktop.host, desktop.windows = host, {window.workspace_id: window}
+            reload = ProgramReload(desktop)
+            reload.watch_edits(True)
+            reload.loaded[source] = reload.signature(source)
+            source.write_text('invalid = (')
+            reload.scan()
+            reload.scan()
+            self.assertFalse(reload.timer.isActive())
+            source.write_text('value = 1\n')
+            reload.scan()
+            reload.scan()
+            self.assertTrue(reload.timer.isActive())
+            reload.watch_edits(False)
+            self.assertFalse(reload.timer.isActive())
+            source.write_text('value = 1')
+            def respond(conversation, thread, prompt, stop, emit, save_thread, **options):
+                self.assertEqual(options['model_choice'], 'gpt-5')
+                self.assertEqual(options['effort'], 'high')
+                tool = options['program']
+                sha = tool.call(dict(operation='read', path=name))['sha256']
+                tool.call(dict(operation='replace', path=name, query='1', content='2', sha256=sha))
+                save_thread('test')
+                return dict(summary='Review the program change.')
+            host.conversations.native_turn = respond
+            host.conversations.resources = None
+            catalog = host.research.model_catalog
+            catalog.record({'gpt-5': ['high']})
+            with patch('portfolio_manager.program_source.tracked', return_value={name}):
+                try:
+                    window._open_portfolio_chat()
+                    dialog = window.portfolio_chat
+                    panel = dialog.panel
+                    panel.model.setCurrentIndex(panel.model.findData('gpt-5'))
+                    panel.effort.setCurrentIndex(panel.effort.findData('high'))
+                    panel.model.activated.emit(panel.model.currentIndex())
+                    self.assertEqual(catalog.preference(GLOBAL), ('gpt-5', 'high'))
+                    dialog.approved = shared(inventory(host))
+                    panel.message.setPlainText('Edit value')
+                    self.assertTrue(busy_reason(host, [window]))
+                    panel.send.click()
+                    thread = panel.threads.currentData()
+                    _wait(lambda: host.conversations.messages(thread, GLOBAL)[0]['status'] == 'complete')
+                    dialog.refresh()
+                    with patch.object(dialog, '_approve', return_value=True):
+                        dialog.action.click()
+                    self.assertEqual(source.read_text(), 'value = 2')
+                    self.assertTrue(reload.timer.isActive())
+                    self.assertFalse(busy_reason(host, [window]))
+                    with patch('portfolio_manager.program_reload.QApplication.quit') as quit_app:
+                        reload.try_reload()
+                        quit_app.assert_called_once()
+                    self.assertEqual(reload.restore[0][2], thread)
+                finally:
+                    window._test_close()
+
     def test_portfolio_chat(self):
         from portfolio_manager.portfolio_chat import inventory, shared
         from portfolio_manager.conversations import GLOBAL
@@ -53,6 +125,7 @@ class WorkspaceWindowTests(unittest.TestCase):
             try:
                 service = window.host.conversations
                 service.native_turn = service.resources = None
+                window.host.research.model_catalog.record({})
                 window.portfolio_chat_button.click()
                 dialog = window.portfolio_chat
                 panel = dialog.panel

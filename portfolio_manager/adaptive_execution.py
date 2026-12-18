@@ -167,6 +167,7 @@ class AdaptiveExecutor:
             restricted = SimpleNamespace(paths=('PROJECT.md',), call=relay,
                                          extra_tools={FILE_NAME: FILE_TOOL}, call_extra=binary,
                                          image_inputs=image_inputs(attachments))
+            restricted.tracker_grant = lambda: (root, allowed, outputs, relay)
             prompt = json.dumps(dict(task='Complete the actual approved local milestone. Read PROJECT.md. '
                 'Create all exact outputs and inspect any declared prior inputs. Do not create only a status report '
                 'when the approved milestone requires a functional deliverable. Keep inputs unchanged. '
@@ -235,6 +236,8 @@ class AdaptiveExecutor:
             return value
         reviewer = SimpleNamespace(paths=('PROJECT.md',), call=readonly,
                                    extra_tools={FILE_NAME: FILE_TOOL}, call_extra=lambda _n,a: files.call(a))
+        # Indexed reads must never count as the independent verifier's full-file review.
+        reviewer.tracker_grant = lambda: (root, allowed, (), workspace.call)
         prompt = json.dumps(dict(task='Independently assess the exact actual deliverables against PROJECT.md and all '
             'approved milestone acceptance criteria. Read the record and every input/output in full. '
             'Do not modify anything. Confirm tests only as recorded by the host; candidate-authored tests alone '

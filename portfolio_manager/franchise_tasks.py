@@ -683,6 +683,8 @@ class FranchiseTaskRunner:
         staged = SimpleNamespace(root=root, run_dir=run, repo=self.tasks.coordinator.repo)
         restricted = SimpleNamespace(paths=tuple(plan['outputs']), call=scoped_call,
                                      extra_tools={FILE_TOOL_NAME: FILE_TOOL}, call_extra=lambda name, args: files.call(args))
+        restricted.tracker_grant = lambda: (root, plan['outputs'], plan['outputs'] if stage == 'work' else (),
+                                             scoped_call if stage == 'work' else workspace.call)
         restricted.image_inputs = image_inputs(attachments)
         try:
             with runner.session(staged, stop) as config:

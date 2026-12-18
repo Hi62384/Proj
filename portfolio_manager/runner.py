@@ -367,6 +367,7 @@ class OfficialExecutor:
         # Candidate paths do not need filesystem grants or model-visible command access.
         restricted = SimpleNamespace(paths=tuple(sorted(workspace.paths - DRAFTS)), call=workspace.call,
                                      extra_tools=workspace.extra_tools, call_extra=workspace.call_extra)
+        restricted.tracker_grant = lambda: (workspace.root, workspace.paths, DRAFTS, workspace.call)
         restricted.image_inputs = image_inputs(work.get('attachments', []))
         return self._turn(config, prompt, restricted, cancelled, emit, save_session)
 
@@ -442,6 +443,7 @@ class OfficialExecutor:
         restricted = SimpleNamespace(paths=tuple(sorted(existing)), call=workspace.call,
                                      extra_tools=getattr(workspace, 'extra_tools', {}),
                                      call_extra=getattr(workspace, 'call_extra', None))
+        restricted.tracker_grant = lambda: (workspace.root, workspace.paths, workspace.scope.edit_paths, workspace.call)
         restricted.image_inputs = image_inputs(work.get('attachments', []))
         with self.session(workspace, cancelled) as config:
             if work.get('model_choice'):
@@ -483,6 +485,7 @@ class OfficialExecutor:
             def independently_review(expected, manifest, read_only):
                 scope = SimpleNamespace(paths=tuple(sorted(expected)), call=read_only,
                                         extra_tools={}, call_extra=None)
+                scope.tracker_grant = lambda: (workspace.root, expected, (), workspace.call)
                 review_prompt = json.dumps({
                     'task': 'Independently audit the full approved Phase 2 plan and actual implementation. '
                             'Read PROJECT.md and every exact candidate file. Check functional acceptance, security, '
@@ -523,7 +526,9 @@ class OfficialExecutor:
             if cancelled.is_set():
                 raise InterruptedError('Stopped before starting Codex.')
             task = {'thread_id': thread_id} if thread_id else {}
-            return codex.run(task, prompt, restricted, cancelled, emit, save_session)
+            from .tracker_bridge import bind
+            with bind(restricted, getattr(config, 'data_dir', None), cancelled) as bound:
+                return codex.run(task, prompt, bound, cancelled, emit, save_session)
         finally:
             done.set()
             interrupter.join(timeout=1)

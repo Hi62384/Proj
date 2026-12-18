@@ -171,7 +171,9 @@ class PortfolioDesktop(QObject):
         self.approvals = ApprovalPopup(self, self.host.coordinator)
         self.host.schedules.start(self.schedule_ready.emit)
         self.host.restore()
-        if not background:
+        from .program_reload import ProgramReload
+        self.program_reload = ProgramReload(self)
+        if not self.program_reload.reopen() and not background:
             self.open_root()
 
     def _tray_activate(self, reason):

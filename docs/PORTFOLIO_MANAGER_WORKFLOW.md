@@ -12,11 +12,27 @@ Open **Portfolio chat** in the header from any view. Each named conversation kee
 - “Send ‘Compare the two release options’ to the Launch planning chat.”
 - “Turn on autonomous mode for Bird World.”
 
-**View shared context** shows the index sent to hosted Codex. Review it before sending and whenever it changes. It includes private titles, relationships, deadlines, progress, activity and conversation names. Record bodies, other transcripts, inbox contents and account credentials are excluded. The global conversation uses the private drafting runtime. Global brainstorming does not start a worker.
+**View shared context** shows the index sent to hosted Codex. Review it before sending and whenever it changes. It includes private titles, relationships, deadlines, progress, activity and conversation names. Record bodies, other transcripts, inbox contents and account credentials are excluded. The global conversation uses an isolated Codex session with a tool for app source files. Global brainstorming does not start a worker.
 
 For an action, review the proposed target and details, then choose **Confirm action**. A later message supersedes an unused proposal. The manager keeps its saved dispatch and adoption choices. Enabling it starts enabled checks and schedules, with a daily review by default. Disabling it leaves independent workers running.
 
 Research chats on projects and franchises open a planning conversation. Use **Back to portfolio chat** to return. Tasks and niche folders continue in **Create → Talk**. Integrated research is a separate action for eligible Phase 1 projects or project discovery under a subniche or franchise. It uses the current planning ceiling and day limit. Each destination uses its own disclosure rules and history.
+
+### Edit Portfolio Manager from chat
+
+Choose **Model** and **Thinking effort** before sending. The picker uses models and effort levels reported by your Codex login. **Refresh** retries discovery. Preferences are saved locally per chat scope. The portfolio conversations share one preference.
+
+Ask a question such as "Where is the project tree built?" or request an edit such as "Add a shortcut for opening Portfolio chat." Codex can inspect relevant tracked source, tests, UI files, launchers, templates, prompts and documentation in this checkout. It can stage precise replacements and new Portfolio Manager Python modules. It has no general shell or access to private account storage through these tools. Keep credentials out of the source tree.
+
+Click **Review program changes** to inspect the diff before sending another message. **Apply program changes** verifies the original file hashes and checks Python syntax and JSON. Review the code carefully because it runs with your Windows permissions. These checks cannot guarantee correct behavior. Originals are saved under the controller's private `portfolio-manager/program-backups/<turn ID>/` directory. If a change breaks startup, restore each original to its matching checkout path before launching again. Newly created files have no original. Changes stay local until explicitly published.
+
+Standalone Portfolio Manager automatically reopens after applying a change. It waits for active work, dialogs, browser sessions and pending drafts. Save other in-progress settings before applying. The window and global conversation reopen with the new code. The legacy Computer Bridge host needs a manual restart. Enable **Watch local edits** only for a trusted checkout to also run changes to loaded Python modules from other editors. This preference persists locally. Changes from outside chat have no app-generated diff or backup.
+
+### Task Tracker DevTools
+
+Portfolio Manager detects `%USERPROFILE%/Documents/Downloads/TaskTracker Codex/shared_devtools/portfolio.py`. Keep the installed Task Tracker folder intact. A separate local Python process runs the shared version 1 engine. No Task Tracker login or new network service is required.
+
+Portfolio chat shows availability and lists successful DevTools operations below replies. The relay prefers grouped reads, targeted search and compact patches when appropriate. The original relay file tools remain available. Project and task workers receive only their assigned inputs and writable drafts. Verification uses read-only grants and still requires original evidence checks. Research-only sessions and autonomous managers receive no program-editing access. No automatic external action is authorized.
 
 ## Start Portfolio Manager on Windows
 

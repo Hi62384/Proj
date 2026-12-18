@@ -432,11 +432,28 @@ class ResearchLibrary:
         settings = self.preferences()
         if not settings['recall']:
             return []
-        rows = [r for r in self.rows(scope=scope) if r['kind'] != 'Source'
-                and (not exclude or r['run'] != exclude)
-                and (r['shared'] or (r['stage'] not in ('Owner','Outcome') and r['kind'] != 'Report')
-                     or (r['kind'] == 'Report' and r['stage'] == '1b' and scope.startswith('business_portfolio/niches/')
-                         and r['run_status'] in ('complete','rejected') and r['opened']))]
+        candidates = self.rows(scope=scope)
+        # Disclosure of attachments and franchise evidence is specific to one run.
+        with self.coordinator._database() as db:
+            restricted = {r[0] for r in db.execute("""SELECT r.id FROM portfolio_research r
+                WHERE r.scope=? AND (EXISTS (SELECT 1 FROM portfolio_chat_attachments a
+                    WHERE a.owner='research' AND a.turn_id=r.id)
+                    OR CASE WHEN json_valid(r.request) THEN
+                        json_type(r.request,'$.reviewed_evidence') IS NOT NULL ELSE 1 END)""", (scope,))}
+        rows = []
+        for row in candidates:
+            if row['kind']=='Source' or (exclude and row['run']==exclude):
+                continue
+            if not row['shared']:
+                if row['stage'] in ('Owner','Outcome') or row['run'] in restricted:
+                    continue
+                if row['run_status'] in ('running','queued','interrupted','failed'):
+                    continue
+                if row['kind']=='Report' and not (
+                        row['stage']=='1b' and scope.startswith('business_portfolio/niches/')
+                        and row['run_status'] in ('complete','rejected') and row['opened']):
+                    continue
+            rows.append(row)
         from .research_tools import contextualize
         return contextualize(rows, query, niche, settings)
 

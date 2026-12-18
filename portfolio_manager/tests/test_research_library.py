@@ -123,3 +123,10 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(len(self.lib.sources(rows)),8)
         self.assertEqual(self.lib.opportunities(rows)[0]['state'],'Rejected')
         self.assertIn('Skeptic',self.lib.run_text(ident))
+        self.lib.share(uid,False)
+        self.assertTrue(self.lib.context('.','Seed',''))
+        with self.host.coordinator._database(write=True) as db:
+            db.execute("INSERT INTO portfolio_chat_attachments VALUES ('research',?,'[]')",(ident,))
+        self.assertFalse(self.lib.context('.','Seed',''))
+        self.lib.share(next(r['id'] for r in rows if r['kind']=='Opportunity'),True)
+        self.assertEqual(len(self.lib.context('.','Seed','')),1)

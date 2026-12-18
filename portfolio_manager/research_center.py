@@ -64,6 +64,9 @@ class ResearchCenter(QDialog):
         self.menu = QListWidget()
         self.menu.addItems(PAGES)
         self.menu.setFixedWidth(225)
+        self.menu.setWordWrap(True)
+        self.menu.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.menu.setStyleSheet('QListWidget::item { padding: 8px 4px; } QListWidget::item:selected { color: #edc477; background: #30496d; }')
         layout.addWidget(self.menu)
         self.stack = QStackedWidget()
         layout.addWidget(self.stack, 1)
@@ -107,6 +110,7 @@ class ResearchCenter(QDialog):
         split = QSplitter(Qt.Orientation.Vertical)
         panel.addWidget(split, 1)
         self.items = QListWidget()
+        self.items.setSpacing(3)
         self.items.setWordWrap(True)
         self.items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.items.currentRowChanged.connect(self.describe)
@@ -135,6 +139,7 @@ class ResearchCenter(QDialog):
         button(config, 'Save settings', self.configure)
         config.addStretch()
         self.visible_rows = []
+        self.data = []
         self.describe()
         self.menu.currentRowChanged.connect(self.reload)
 
@@ -272,7 +277,8 @@ class ResearchCenter(QDialog):
                 label = f"{r['status']} · {r['opened']} · {r['url']}"
             self.items.addItem(label)
         self.items.setCurrentRow(0)
-        self.describe()
+        if not self.visible_rows:
+            self.describe()
 
     def current(self):
         i = self.items.currentRow()
@@ -287,7 +293,8 @@ class ResearchCenter(QDialog):
         self.share.setVisible('kind' in r)
         self.share.setText('Revoke sharing' if r.get('shared') else 'Review sharing')
         if not r:
-            text = 'No matching research.'
+            text = ('No matching research.' if self.search.text().strip() else
+                    'No entries yet. Start a discovery run or add a finding to the library.')
         elif 'kind' not in r:
             text = self.lib.run_text(r['id']) if 'scope' in r else pretty(r)
         else:
